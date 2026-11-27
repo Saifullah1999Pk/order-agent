@@ -7,6 +7,7 @@ from loguru import logger
 
 from order_agent.config import Settings, load_settings, pick_model
 from order_agent.controller import CallController
+from order_agent.controller.speech import spoken_text_transform
 from order_agent.heads.voice.bridge import register_events
 from order_agent.heads.voice.hooks import PipecatHooks
 from order_agent.heads.voice.llm_factory import build_bot_llm
@@ -18,6 +19,7 @@ from pipecat.evals.transport import EvalTransportParams
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker, ProcessorUnusablePolicy
 from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_text_processor import LLMTextProcessor
 from pipecat.processors.aggregators.llm_response_universal import (
     LLMContextAggregatorPair,
     LLMUserAggregatorParams,
@@ -68,6 +70,9 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     # 2. Brain: text -> text (and tool calls), via a free tier (Gemini by default, Groq optional).
     llm = build_bot_llm(settings, controller.instructions, gemini_model=model)
 
+    # 2b. Drop any sentence that looks like code or log output before it is spoken or recorded (spec 003).
+    llm_text = LLMTextProcessor(text_transforms=[("*", spoken_text_transform)])
+
     # 3. Mouth: text -> speech, locally (model files auto-download on first run).
     tts = KokoroTTSService(settings=KokoroTTSService.Settings(voice="af_heart"))
 
@@ -84,6 +89,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
             stt,
             user_aggregator,
             llm,
+            llm_text,
             tts,
             transport.output(),
             assistant_aggregator,

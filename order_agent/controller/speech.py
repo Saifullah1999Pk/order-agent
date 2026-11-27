@@ -1,0 +1,32 @@
+"""What the agent may say out loud: never text that looks like code or log output (spec 003, FR-002).
+
+Why: in run 20261127-235449 (price_over_budget, attempt 2) the LLM produced, and the bot spoke,
+"oz.py:1: UserWarning: The order is over budget (2900 PKR > 2500 PKR budget)...". No such text exists
+in our code or logs: the LLM made it up. Phone speech never contains file names, exception names,
+tool names, brackets or comparison signs, so a sentence that does is dropped, not spoken.
+"""
+
+import re
+
+from loguru import logger
+
+_CODE_LIKE = re.compile(
+    r"\b\w+\.(?:py|js|json|ya?ml|log)\b"  # a file name
+    r"|\b\w*(?:Warning|Error|Exception)\s*:"  # UserWarning:, RuntimeError:
+    r"|\bTraceback\b"
+    r"|\b[A-Za-z]+_[A-Za-z_]+\b"  # an identifier such as set_fees or not_ordered
+    r"|[{}\[\]<>=`]"  # brackets, comparison and assignment signs, backticks
+)
+
+
+def looks_like_code(text: str) -> bool:
+    """Whether text looks like code or log output rather than something a person says on the phone."""
+    return bool(_CODE_LIKE.search(text))
+
+
+async def spoken_text_transform(text: str, text_type: str) -> str:
+    """A Pipecat text transform: drops a code-like sentence (an empty result is not spoken or recorded)."""
+    if looks_like_code(text):
+        logger.warning(f"Dropped code-like LLM text instead of speaking it: {text!r}")
+        return ""
+    return text

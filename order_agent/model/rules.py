@@ -194,11 +194,17 @@ class OrderSession:
         lines = [line] if line is not None else [
             ln for ln in self.brief.wanted if any(i.line_item == ln.item for i in self.items)
         ]
+        # Spec 003 FR-001: the bot twice asked for fewer than its brief to fit the budget.
+        needs = "; ".join(f"{ln.quantity} x {ln.item}" for ln in lines if not ln.optional)
+        if needs:
+            msg += f" Your brief needs {needs}: never ask the restaurant for fewer."
         subs = [s for ln in lines for s in self._unused_substitutes(ln, exclude)]
+        # Spec 003 FR-003: the stated reason must be the budget, not unavailability.
+        end = "or tell the restaurant it is over your budget and end the call as not_ordered."
         if subs:
-            msg += f" Otherwise you may ask for {' or '.join(subs)} instead, or end the call as not_ordered."
+            msg += f" Otherwise you may ask for {' or '.join(subs)} instead, {end}"
         else:
-            msg += " Otherwise ask the restaurant for a cheaper price or end the call as not_ordered."
+            msg += f" Otherwise ask the restaurant for a cheaper price, {end}"
         return ToolResult(False, msg)
 
     # -- tools -------------------------------------------------------------

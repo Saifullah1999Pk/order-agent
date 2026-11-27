@@ -1,0 +1,6 @@
+# Tasks: 003 call conduct
+
+- [x] T001 FR-001: the over-budget refusal names the brief quantity and forbids asking for fewer; prompt line. Tests: `tests/test_call_conduct.py`.
+- [x] T002 FR-002: `controller/speech.py`, wired into the voice pipeline with `LLMTextProcessor`. Tests: `tests/test_call_conduct.py`.
+- [x] T003 FR-003: the refusal and the prompt say to give the budget as the reason. Tests: `tests/test_call_conduct.py`.
+- [ ] T004 LIVE: run `price_over_budget` and `happy_path`, scored by `gpt-oss-120b`, once its daily budget allows.
