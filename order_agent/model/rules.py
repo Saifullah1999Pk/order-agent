@@ -11,6 +11,7 @@ from typing import Literal
 
 from order_agent.model.brief import OrderBrief
 from order_agent.model.matching import match_line, normalise
+from order_agent.model.spoken_numbers import amounts_in
 
 
 @dataclass(frozen=True)
@@ -58,8 +59,12 @@ def _closed(state: str, what: str) -> ToolResult:
 
 
 class OrderSession:
-    def __init__(self, brief: OrderBrief, now: datetime):
+    def __init__(self, brief: OrderBrief, now: datetime, listen: bool = False):
         self.brief = brief
+        # Spec 004: with listening on, a recorded price, non-zero fee or tax, or total must be one the
+        # restaurant said (the controller turns it on and feeds hear()). Off for a bare session.
+        self._listen = listen
+        self._heard: set[Decimal] = set()
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -86,6 +91,20 @@ class OrderSession:
     def record_refusal(self, tool: str, args: dict, message: str) -> ToolResult:
         """Record a refusal made outside the rules engine (the Controller's same-turn guard), like any other event."""
         return self._record(tool, args, ToolResult(False, message))
+
+    @property
+    def listening(self) -> bool:
+        return self._listen
+
+    def hear(self, text: str) -> None:
+        """Record every amount in a line the restaurant said (cumulative for the call)."""
+        self._heard |= amounts_in(text)
+
+    def _ungrounded(self, value: Decimal, what: str) -> ToolResult | None:
+        """A refusal if the restaurant has not said this value (spec 004); zero is not checked."""
+        if not self._listen or value == 0 or value in self._heard:
+            return None
+        return ToolResult(False, f"Refused: the restaurant has not said {_fmt(value)}. Do not work out prices or totals yourself. Ask them to repeat the {what}, then record exactly what they say.")
 
     def _items_total(self) -> Decimal:
         """Food subtotal of the priced items (unpriced items add nothing: see _has_unpriced)."""
@@ -240,6 +259,8 @@ class OrderSession:
             return ToolResult(False, "Refused: quantity must be a whole number of at least 1. Ask the restaurant how many they mean.")
         if price is not None and (not isinstance(price, Decimal) or not price.is_finite() or price <= 0):
             return ToolResult(False, "Refused: the unit price must be a number greater than zero. Ask the restaurant to repeat the price per unit, or add the item without a price if they only give a total.")
+        if price is not None and (refusal := self._ungrounded(price, "price")):
+            return refusal
 
         matched = match_line(self.brief, name)
         if matched is None:
@@ -302,6 +323,8 @@ class OrderSession:
             return _closed(self.state, "prices")
         if not isinstance(price, Decimal) or not price.is_finite() or price <= 0:
             return ToolResult(False, "Refused: the unit price must be a number greater than zero. Ask the restaurant to repeat the price per unit.")
+        if refusal := self._ungrounded(price, "price"):
+            return refusal
         key = normalise(name)
         item = next((i for i in self.items if normalise(i.name) == key), None)
         if item is None:
@@ -346,6 +369,9 @@ class OrderSession:
                 continue
             if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
                 return ToolResult(False, "Refused: fees must be numbers of zero or more. Ask the restaurant to repeat the delivery fee and tax (use 0 if there is none).")
+        for value, what in ((fee, "delivery fee"), (tax, "tax")):
+            if value is not None and (refusal := self._ungrounded(value, what)):
+                return refusal
         if not corrected:
             for label, old, new in (("delivery fee", self.delivery_fee_pkr, fee), ("tax", self.tax_pkr, tax)):
                 if new is not None and old != 0 and new != old:
@@ -419,6 +445,8 @@ class OrderSession:
             return _closed(self.state, "the order")
         if not isinstance(quoted, Decimal) or not quoted.is_finite() or quoted <= 0:
             return ToolResult(False, "Refused: the quoted total must be a number greater than zero. Ask the restaurant to repeat the total.")
+        if refusal := self._ungrounded(quoted, "total"):
+            return refusal
         if not isinstance(minutes, int) or isinstance(minutes, bool) or minutes < 1:
             return ToolResult(False, "Refused: delivery time must be a whole number of minutes, at least 1 (use the latest end of a range). Ask the restaurant how long it will take.")
 
