@@ -10,6 +10,7 @@ from order_agent.controller import CallController
 from order_agent.controller.speech import SpokenTextGuard
 from order_agent.heads.voice.bridge import register_events
 from order_agent.heads.voice.hooks import PipecatHooks
+from order_agent.heads.voice.listener import RestaurantTextObserver
 from order_agent.heads.voice.llm_factory import build_bot_llm
 from order_agent.heads.voice.probe import make_probe
 from order_agent.heads.voice.tools import build_tools
@@ -101,6 +102,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
         params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
         idle_timeout_secs=runner_args.pipeline_idle_timeout_secs,
         processor_unusable_policy=ProcessorUnusablePolicy.END,
+        observers=[RestaurantTextObserver(controller)],  # eval text turns reach the controller (spec 004 G1)
     )
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)
