@@ -15,6 +15,7 @@ NAMES = {"add_item", "remove_item", "set_fees", "set_minimum_order", "confirm_or
 async def test_handlers_register_and_run(brief, tmp_path):
     controller = CallController(brief, reports_dir=tmp_path, now=brief.call_time)
     session = controller.session
+    session.hear("Biryani is Rs 900.")  # spec 004: the restaurant stated the amounts these tests record
 
     context = LLMContext(tools=build_tools(controller))
     llm = GoogleLLMService(api_key="test-key", settings=GoogleLLMService.Settings(model="gemini-2.5-flash"))

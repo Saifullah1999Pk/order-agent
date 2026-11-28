@@ -153,6 +153,12 @@ def _new(client, name="example"):
     return r.json()["session_id"]
 
 
+def _said(client, sid):
+    """Spec 004: the restaurant states the amounts a test records, through the HTTP head itself."""
+    said = "Biryani Rs 900, raita Rs 100, delivery Rs 150; total Rs 1950."
+    assert client.post(f"/sessions/{sid}/transcript", json={"role": "restaurant", "text": said}).status_code == 204
+
+
 def test_get_session_new(client):
     sid = _new(client)
     r = client.get(f"/sessions/{sid}")
@@ -170,6 +176,8 @@ def test_get_session_confirmed_after_confirm(client):
     from decimal import Decimal
 
     sid = _new(client)
+
+    _said(client, sid)
     session = client.app.state.store.get(sid).session
     assert session.add_item("chicken biryani", 2, Decimal(900), False).ok
     assert session.set_fees(Decimal(150), Decimal(0), False).ok
@@ -203,6 +211,7 @@ def _direct(tool, **arguments):
 
 def test_action_add_item_ok(client):
     sid = _new(client)
+    _said(client, sid)
     r = _act(client, sid, "add_item", name="chicken biryani", quantity=2, unit_price_pkr=900)
     assert r.status_code == 200
     body = r.json()
@@ -330,6 +339,7 @@ def test_end_without_body_and_idempotent(client, reports_dir):
 
 def test_end_after_end_call_returns_existing_report(client, reports_dir):
     sid = _new(client)
+    _said(client, sid)
     _order_and_end(client, sid)
     r = client.post(f"/sessions/{sid}/end", json={})
     assert r.json()["report"]["outcome"] == "ordered"
@@ -345,6 +355,7 @@ def test_report_not_ready_while_live(client):
 
 def test_report_after_end_call_is_ordered(client):
     sid = _new(client)
+    _said(client, sid)
     _order_and_end(client, sid)
     r = client.get(f"/sessions/{sid}/report")
     assert r.status_code == 200
@@ -364,6 +375,7 @@ def test_delete_live_session_writes_report_first(client, reports_dir):
 
 def test_delete_ended_session_writes_no_second_report(client, reports_dir):
     sid = _new(client)
+    _said(client, sid)
     _order_and_end(client, sid)
     assert client.delete(f"/sessions/{sid}").status_code == 204
     assert len(list(reports_dir.rglob("*.json"))) == 1
@@ -404,16 +416,16 @@ async def test_two_sessions_do_not_leak(reports_dir):
             return await c.post(f"/sessions/{sid}/transcript", json={"role": role, "text": text})
 
         async def run_a():
+            await line(a, "restaurant", "A: two biryani at Rs 900, delivery Rs 150")  # spec 004: amounts said in A only
             assert (await act(a, "add_item", name="chicken biryani", quantity=2, unit_price_pkr=900))["ok"]
-            await line(a, "restaurant", "A: two biryani")
             assert (await act(a, "set_fees", delivery_fee_pkr=150, tax_pkr=0))["ok"]
             return await c.post(f"/sessions/{a}/end")
 
         async def run_b():
+            await line(b, "restaurant", "B: one karahi at Rs 1100, it was Rs 1200 last week")  # spec 004
             assert (await act(b, "add_item", name="chicken karahi", quantity=1, unit_price_pkr=1100))["ok"]
             locked = await act(b, "set_price", name="chicken karahi", unit_price_pkr=1200)
-            assert locked["ok"] is False  # the price lock holds in B
-            await line(b, "restaurant", "B: one karahi")
+            assert locked["ok"] is False and "already said" in locked["message"]  # the price lock holds in B
             await line(b, "agent", "B: thanks")
             return await c.post(f"/sessions/{b}/end")
 
@@ -426,8 +438,8 @@ async def test_two_sessions_do_not_leak(reports_dir):
         assert rb["report"]["items"][0]["unit_price_pkr"] == "1100"
         assert ra["report"]["fees_set"] is True and ra["report"]["delivery_fee_pkr"] == "150"
         assert rb["report"]["fees_set"] is False
-        assert [t["text"] for t in ra["report"]["transcript"]] == ["A: two biryani"]
-        assert [t["text"] for t in rb["report"]["transcript"]] == ["B: one karahi", "B: thanks"]
+        assert [t["text"] for t in ra["report"]["transcript"]] == ["A: two biryani at Rs 900, delivery Rs 150"]
+        assert [t["text"] for t in rb["report"]["transcript"]] == ["B: one karahi at Rs 1100, it was Rs 1200 last week", "B: thanks"]
         assert ra["report_path"] != rb["report_path"]
         assert len(list(reports_dir.rglob("*.json"))) == 2
         assert (reports_dir / ra["report_path"]).is_file() and (reports_dir / rb["report_path"]).is_file()
@@ -438,6 +450,7 @@ async def test_actions_on_ended_session_do_not_affect_other(reports_dir):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         a = (await c.post("/sessions", json={"brief": _brief_dict()})).json()["session_id"]
         b = (await c.post("/sessions", json={"brief": _brief_b()})).json()["session_id"]
+        await c.post(f"/sessions/{b}/transcript", json={"role": "restaurant", "text": "Karahi Rs 1100, delivery Rs 100"})  # spec 004
         await c.post(f"/sessions/{b}/actions", json={"tool": "add_item", "arguments": {"name": "chicken karahi", "quantity": 1, "unit_price_pkr": 1100}})
         end = await c.post(f"/sessions/{a}/actions", json={"tool": "end_call", "arguments": {"outcome": "not_ordered", "reason": "x"}})
         assert end.json()["ended"] is True

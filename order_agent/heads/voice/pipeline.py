@@ -7,8 +7,10 @@ from loguru import logger
 
 from order_agent.config import Settings, load_settings, pick_model
 from order_agent.controller import CallController
+from order_agent.controller.speech import SpokenTextGuard
 from order_agent.heads.voice.bridge import register_events
 from order_agent.heads.voice.hooks import PipecatHooks
+from order_agent.heads.voice.listener import RestaurantTextObserver
 from order_agent.heads.voice.llm_factory import build_bot_llm
 from order_agent.heads.voice.probe import make_probe
 from order_agent.heads.voice.tools import build_tools
@@ -18,6 +20,7 @@ from pipecat.evals.transport import EvalTransportParams
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker, ProcessorUnusablePolicy
 from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_text_processor import LLMTextProcessor
 from pipecat.processors.aggregators.llm_response_universal import (
     LLMContextAggregatorPair,
     LLMUserAggregatorParams,
@@ -68,6 +71,9 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     # 2. Brain: text -> text (and tool calls), via a free tier (Gemini by default, Groq optional).
     llm = build_bot_llm(settings, controller.instructions, gemini_model=model)
 
+    # 2b. Before speech: drop code-like text and repeats of the goodbye line (spec 003).
+    llm_text = LLMTextProcessor(text_transforms=[("*", SpokenTextGuard())])
+
     # 3. Mouth: text -> speech, locally (model files auto-download on first run).
     tts = KokoroTTSService(settings=KokoroTTSService.Settings(voice="af_heart"))
 
@@ -84,6 +90,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
             stt,
             user_aggregator,
             llm,
+            llm_text,
             tts,
             transport.output(),
             assistant_aggregator,
@@ -95,6 +102,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
         params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
         idle_timeout_secs=runner_args.pipeline_idle_timeout_secs,
         processor_unusable_policy=ProcessorUnusablePolicy.END,
+        observers=[RestaurantTextObserver(controller)],  # eval text turns reach the controller (spec 004 G1)
     )
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)

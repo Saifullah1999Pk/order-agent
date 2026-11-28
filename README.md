@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 742 passing |
+| Unit tests | 813 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -209,6 +209,7 @@ The code is split into layers so the rules and the conversation logic can be use
 |---|---|---|
 | `order_agent/model/brief.py` | Model | The order brief: what to order and the hard rules |
 | `order_agent/model/matching.py` | Model | Item-name matching (case, word order, plurals) |
+| `order_agent/model/spoken_numbers.py` | Model | Every amount a line of speech could mean (digits, number words, lakh/crore); domain-free |
 | `order_agent/model/rules.py` | Model | The rules engine; every tool call is checked here |
 | `order_agent/model/report.py` | Model | The per-call report (JSON and plain-English summary) |
 | `order_agent/controller/session.py` | Controller | `CallController`: one conversation, independent of the channel |
@@ -216,7 +217,9 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/controller/toolspecs.py` | Controller | The tool definitions the LLM sees |
 | `order_agent/controller/prompt.py` | Controller | The agent's instructions, built from the brief |
 | `order_agent/controller/nudge.py` | Controller | When to nudge the agent after an empty reply |
+| `order_agent/controller/speech.py` | Controller | Before speech: drops code- or log-like text and repeats of the over-budget goodbye line |
 | `order_agent/heads/voice/pipeline.py` | Voice head | Pipecat pipeline: speech to text, LLM, text to speech |
+| `order_agent/heads/voice/listener.py` | Voice head | Passes eval text turns (RTVI send-text) to the controller as restaurant speech |
 | `order_agent/heads/voice/bridge.py` | Voice head | Maps each Pipecat event to one Controller call |
 | `order_agent/heads/voice/hooks.py` | Voice head | The two things only the pipeline can do (`inject`: speak a developer message and run the LLM, used for the opening and nudges; `hangup`) |
 | `order_agent/heads/voice/tools.py` | Voice head | Pipecat tool schemas built from the Controller's specs |
@@ -296,6 +299,7 @@ tests/                 unit tests
 - **The agent's LLM sometimes ignores a rule or a refusal.**
   - `gemini-3.5-flash-lite` occasionally loops after a refusal, or adds a stray word ("data", "möchtest") to the start of a reply: about once in 20 calls.
   - The code still blocks a wrong order, but the conversation can suffer.
+- **Numbers must be ones the restaurant said (spec 004).** A unit price, a non-zero fee or tax, or a quoted total is refused unless the restaurant said that number in the call. The reader handles digits, English number words and lakh/crore. Zero fees are not checked. In real calls, a number that speech-to-text mishears is refused until the restaurant repeats it.
 - **The read-back check trusts the LLM.** `confirm_order` compares the restaurant's read-back (`restaurant_items`) with the cart. The code cannot hear the call, though, so an LLM that misreports what the restaurant said gets past this check.
 - **The judge budget is small.** Groq's free tier gives `gpt-oss-120b` about 200k tokens a day. That is roughly one full suite (33 judged calls) plus a little more.
 - **Not tested yet:** holding ("one minute please"), silence, real accents and noise. Ingredient claims ("the biryani has beef") can't be verified by code.

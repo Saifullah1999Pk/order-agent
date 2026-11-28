@@ -7,7 +7,9 @@ from order_agent.heads.voice.tools import build_tools
 
 @pytest.fixture
 def controller(brief, tmp_path):
-    return CallController(brief, reports_dir=tmp_path)
+    c = CallController(brief, reports_dir=tmp_path)
+    c.session.hear("Biryani Rs 900; that's Rs 1800 for two.")  # spec 004: the restaurant stated the amounts these tests record
+    return c
 
 
 def _shape(schema):

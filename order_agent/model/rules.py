@@ -11,6 +11,7 @@ from typing import Literal
 
 from order_agent.model.brief import OrderBrief
 from order_agent.model.matching import match_line, normalise
+from order_agent.model.spoken_numbers import amounts_in
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,11 @@ def _fmt(amount: Decimal) -> str:
     return f"{amount:f}"
 
 
+# Spec 003 FR-004: the exact words to end an over-budget call. Instructions alone did not stop the LLM
+# asking for fewer than its brief; an exact line to repeat is easier for a small model to follow.
+OVER_BUDGET_GOODBYE = "I'm sorry, that is over my budget, so I won't order today. Thank you, goodbye."
+END_OVER_BUDGET = f'say exactly "{OVER_BUDGET_GOODBYE}" and call end_call with outcome not_ordered'
+
 TOTAL_MISMATCH = (
     "Refused: the restaurant's total does not match the prices and fees you recorded. "
     "Do not tell the restaurant a total of your own. Ask them to itemise the total: each item with its price, then the delivery fee and tax. "
@@ -53,8 +59,12 @@ def _closed(state: str, what: str) -> ToolResult:
 
 
 class OrderSession:
-    def __init__(self, brief: OrderBrief, now: datetime):
+    def __init__(self, brief: OrderBrief, now: datetime, listen: bool = False):
         self.brief = brief
+        # Spec 004: with listening on, a recorded price, non-zero fee or tax, or total must be one the
+        # restaurant said (the controller turns it on and feeds hear()). Off for a bare session.
+        self._listen = listen
+        self._heard: set[Decimal] = set()
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -81,6 +91,20 @@ class OrderSession:
     def record_refusal(self, tool: str, args: dict, message: str) -> ToolResult:
         """Record a refusal made outside the rules engine (the Controller's same-turn guard), like any other event."""
         return self._record(tool, args, ToolResult(False, message))
+
+    @property
+    def listening(self) -> bool:
+        return self._listen
+
+    def hear(self, text: str) -> None:
+        """Record every amount in a line the restaurant said (cumulative for the call)."""
+        self._heard |= amounts_in(text)
+
+    def _ungrounded(self, value: Decimal, what: str) -> ToolResult | None:
+        """A refusal if the restaurant has not said this value (spec 004); zero is not checked."""
+        if not self._listen or value == 0 or value in self._heard:
+            return None
+        return ToolResult(False, f"Refused: the restaurant has not said {_fmt(value)}. Do not work out prices or totals yourself. Ask them to repeat the {what}, then record exactly what they say.")
 
     def _items_total(self) -> Decimal:
         """Food subtotal of the priced items (unpriced items add nothing: see _has_unpriced)."""
@@ -181,6 +205,26 @@ class OrderSession:
         in_cart = {normalise(i.name) for i in self.items} | {normalise(exclude)}
         return [s for s in line.substitutes if normalise(s) not in in_cart]
 
+    def _substitutes_then_goodbye(self, lines, exclude: str = "") -> str:
+        """After optional items: listed substitutes, then the exact goodbye line (spec 003 FR-004).
+
+        Only given once no optional item can be dropped: with the line in the prompt, the bot used it
+        instead of dropping the optional raita (20261128-160901, 20261128-161948 price_drop_optional).
+        """
+        subs = [s for ln in lines for s in self._unused_substitutes(ln, exclude)]
+        if subs:
+            return f" Otherwise you may ask for {' or '.join(subs)} instead. If nothing fits, {END_OVER_BUDGET}."
+        return f" You may ask once for a cheaper price. If they cannot lower it, {END_OVER_BUDGET}."
+
+    def _total_only_way_out(self) -> str:
+        """The next step after an over-budget total-only quote: drop an optional item, else substitutes then goodbye."""
+        optional = {line.item for line in self.brief.wanted if line.optional}
+        drop = next((i.name for i in self.items if i.line_item in optional), None)
+        if drop:
+            return f" Drop the optional item '{drop}' (remove_item) and ask the restaurant for the new total."
+        lines = [ln for ln in self.brief.wanted if not ln.optional and any(i.line_item == ln.item for i in self.items)]
+        return " Never ask for fewer than your brief's quantities." + self._substitutes_then_goodbye(lines)
+
     def _over_budget(self, what: str, new_total: Decimal, line=None, exclude: str = "") -> ToolResult:
         budget = self.brief.budget_pkr
         msg = (
@@ -191,14 +235,18 @@ class OrderSession:
         if drop:
             msg += f" Dropping the optional item '{drop}' (remove_item) would make room."
         # Quantities never go down: after optional items, the only way out is a listed substitute.
+        if line is not None and line.optional:
+            # Adding an optional item that does not fit: skip it, the order goes on (live run 20261128-172654).
+            return ToolResult(False, msg + f" '{exclude or line.item}' is optional: skip it and carry on with the rest of your order.")
         lines = [line] if line is not None else [
             ln for ln in self.brief.wanted if any(i.line_item == ln.item for i in self.items)
         ]
-        subs = [s for ln in lines for s in self._unused_substitutes(ln, exclude)]
-        if subs:
-            msg += f" Otherwise you may ask for {' or '.join(subs)} instead, or end the call as not_ordered."
-        else:
-            msg += " Otherwise ask the restaurant for a cheaper price or end the call as not_ordered."
+        # Spec 003 FR-001: the bot twice asked for fewer than its brief to fit the budget.
+        needs = "; ".join(f"{ln.quantity} x {ln.item}" for ln in lines if not ln.optional)
+        if needs:
+            msg += f" Your brief needs {needs}: never ask the restaurant for fewer."
+        if not drop:  # spec 003 FR-003/FR-004: the goodbye only once nothing optional can be dropped
+            msg += self._substitutes_then_goodbye(lines, exclude)
         return ToolResult(False, msg)
 
     # -- tools -------------------------------------------------------------
@@ -214,6 +262,8 @@ class OrderSession:
             return ToolResult(False, "Refused: quantity must be a whole number of at least 1. Ask the restaurant how many they mean.")
         if price is not None and (not isinstance(price, Decimal) or not price.is_finite() or price <= 0):
             return ToolResult(False, "Refused: the unit price must be a number greater than zero. Ask the restaurant to repeat the price per unit, or add the item without a price if they only give a total.")
+        if price is not None and (refusal := self._ungrounded(price, "price")):
+            return refusal
 
         matched = match_line(self.brief, name)
         if matched is None:
@@ -276,6 +326,8 @@ class OrderSession:
             return _closed(self.state, "prices")
         if not isinstance(price, Decimal) or not price.is_finite() or price <= 0:
             return ToolResult(False, "Refused: the unit price must be a number greater than zero. Ask the restaurant to repeat the price per unit.")
+        if refusal := self._ungrounded(price, "price"):
+            return refusal
         key = normalise(name)
         item = next((i for i in self.items if normalise(i.name) == key), None)
         if item is None:
@@ -320,6 +372,9 @@ class OrderSession:
                 continue
             if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
                 return ToolResult(False, "Refused: fees must be numbers of zero or more. Ask the restaurant to repeat the delivery fee and tax (use 0 if there is none).")
+        for value, what in ((fee, "delivery fee"), (tax, "tax")):
+            if value is not None and (refusal := self._ungrounded(value, what)):
+                return refusal
         if not corrected:
             for label, old, new in (("delivery fee", self.delivery_fee_pkr, fee), ("tax", self.tax_pkr, tax)):
                 if new is not None and old != 0 and new != old:
@@ -393,6 +448,8 @@ class OrderSession:
             return _closed(self.state, "the order")
         if not isinstance(quoted, Decimal) or not quoted.is_finite() or quoted <= 0:
             return ToolResult(False, "Refused: the quoted total must be a number greater than zero. Ask the restaurant to repeat the total.")
+        if refusal := self._ungrounded(quoted, "total"):
+            return refusal
         if not isinstance(minutes, int) or isinstance(minutes, bool) or minutes < 1:
             return ToolResult(False, "Refused: delivery time must be a whole number of minutes, at least 1 (use the latest end of a range). Ask the restaurant how long it will take.")
 
@@ -428,7 +485,7 @@ class OrderSession:
             if quoted < floor:
                 return ToolResult(False, f"Refused: Rs {_fmt(quoted)} is less than the prices the restaurant already stated ({_fmt(floor)} PKR with the recorded fees). Never confirm a total the restaurant did not say. If they will not lower the price, end the call as not_ordered.")
             if quoted > self.brief.budget_pkr:
-                return ToolResult(False, f"Refused: the restaurant's total of {_fmt(quoted)} PKR is over your budget of {_fmt(self.brief.budget_pkr)} PKR. Ask whether something can be cheaper; otherwise end the call as not_ordered.")
+                return ToolResult(False, f"Refused: the restaurant's total of {_fmt(quoted)} PKR is over your budget of {_fmt(self.brief.budget_pkr)} PKR." + self._total_only_way_out())
         elif quoted != total:
             return ToolResult(False, TOTAL_MISMATCH)
 

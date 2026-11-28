@@ -58,6 +58,7 @@ def test_groq_sends_developer_messages_as_user():
 async def test_tool_registration_with_groq_service(brief, tmp_path):
     controller = CallController(brief, reports_dir=tmp_path, now=brief.call_time)
     session = controller.session
+    session.hear("Biryani is Rs 900.")  # spec 004: the restaurant stated the amounts these tests record
 
     context = LLMContext(tools=build_tools(controller))
     s = Settings(google_api_key="g", groq_api_key="k", llm_provider="groq")
@@ -152,6 +153,7 @@ def test_ollama_works_without_any_keys(monkeypatch):
 async def test_tool_registration_with_ollama_service(brief, tmp_path):
     controller = CallController(brief, reports_dir=tmp_path, now=brief.call_time)
     session = controller.session
+    session.hear("Biryani is Rs 900.")  # spec 004: the restaurant stated the amounts these tests record
 
     context = LLMContext(tools=build_tools(controller))
     llm = build_bot_llm(Settings(llm_provider="ollama"), "x")
