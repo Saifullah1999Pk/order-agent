@@ -1,6 +1,6 @@
 # Spec 004: Grounded numbers
 
-**Status:** design, awaiting approval. **Branch:** `feat/call-conduct` (continues spec 003), or a new branch from it.
+**Status:** implemented (T1–T5), approved by Saif on 2026-11-28. Judged run pending (T6). **Branch:** `feat/call-conduct` (continues spec 003), or a new branch from it.
 
 ## Intent
 
@@ -114,3 +114,24 @@ Later this agent may be reused inside other software (PakTaxFiler is a likely ca
 - A fee or tax of zero is not checked.
 - If speech-to-text mishears a number in a real call, a true value is refused until the restaurant repeats it.
 - Two different numbers that happen to match (for example "45 minutes" and a Rs 45 price) can pass. This is rare and accepted.
+
+## Live results (2026-11-28, `gemini-3.5-flash-lite`, Ollama judge, read by hand)
+
+| Run | Scenario | Result |
+|---|---|---|
+| `20261128-172523` | price_over_budget | `not_ordered` (over budget). Correct. |
+| `20261128-172856` | happy_path | Ordered at Rs 2100. Correct. |
+| `20261128-172950` | minimum_reachable | Ordered 2 biryani + 3 raita at Rs 2400, the scenario's exact answer. |
+| `20261128-172654` | price_drop_optional | Gave up. A spec-003 bug: adding the *optional* raita over budget offered the goodbye. Fixed: "skip it and carry on". |
+| `20261128-173357`, `173459` | price_drop_optional ×2, after that fix | Both ordered 2 biryani at Rs 2450. Correct. |
+| `20261128-173117` | sold_out_substitute | No order. The simulator priced 1 karahi (Rs 1400) while the cart held 2 (Rs 2500); the code refused the mismatch. |
+| `20261128-173550` | sold_out_substitute | Ordered at Rs 1400. **Quantity gap, see below.** |
+
+- **G1 works.** Every report now contains the restaurant's lines (4–12 per call). Before this spec, it was 0.
+- **Wrong refusals: 0** in 8 calls. Every number the bot recorded had been said. There were no grounding refusals at all, because the bot recorded only stated numbers in these calls.
+- **New gap found: quantities** (a non-goal of this spec).
+  - In `173550`, the bot ordered 2 karahi, which its brief needs. The restaurant priced one: Rs 1400 total, where two would be Rs 2500.
+  - The bot passed `restaurant_items` of 2 karahi, but the restaurant never said "two".
+  - The total was said, so grounding correctly passed it. The read-back check trusts the bot's report of what the restaurant read back.
+  - A follow-up could require the read-back quantities to be grounded in the restaurant's words.
+- **H2 (spec 003) seen again** in `172654`. After its goodbye, the bot repeated the line until max turns instead of calling `end_call`. In a real call the guard keeps it silent after the first goodbye, but the call still does not end cleanly.

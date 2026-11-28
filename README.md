@@ -299,6 +299,7 @@ tests/                 unit tests
 - **The agent's LLM sometimes ignores a rule or a refusal.**
   - `gemini-3.5-flash-lite` occasionally loops after a refusal, or adds a stray word ("data", "möchtest") to the start of a reply: about once in 20 calls.
   - The code still blocks a wrong order, but the conversation can suffer.
+- **Numbers must be ones the restaurant said (spec 004).** A unit price, a non-zero fee or tax, or a quoted total is refused unless the restaurant said that number in the call. The reader handles digits, English number words and lakh/crore. Zero fees are not checked. In real calls, a number that speech-to-text mishears is refused until the restaurant repeats it.
 - **The read-back check trusts the LLM.** `confirm_order` compares the restaurant's read-back (`restaurant_items`) with the cart. The code cannot hear the call, though, so an LLM that misreports what the restaurant said gets past this check.
 - **The judge budget is small.** Groq's free tier gives `gpt-oss-120b` about 200k tokens a day. That is roughly one full suite (33 judged calls) plus a little more.
 - **Not tested yet:** holding ("one minute please"), silence, real accents and noise. Ingredient claims ("the biryani has beef") can't be verified by code.
