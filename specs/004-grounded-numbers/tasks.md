@@ -7,5 +7,5 @@ Details for each task are in `plan.md`.
 - [x] T3 `CallController` turns listening on; restaurant lines feed `hear`. Tests: `tests/test_controller_grounding.py`.
 - [x] T4 Voice-head `RestaurantTextObserver` for `RTVISendTextFrame` (G1). Tests: `tests/test_voice_listener.py`.
 - [x] T5 README, plus live verification with the local judge (wrong refusals counted).
-- [ ] T6 Judged run (`gpt-oss-120b`), together with spec 003's T004, when the budget allows.
+- [x] T6 Judged run (`gpt-oss-120b`), together with spec 003's T004, when the budget allows.
 - [ ] T7 Follow-up: ground the read-back quantities (`restaurant_items`) in the restaurant's words (gap from `20261128-173550`).

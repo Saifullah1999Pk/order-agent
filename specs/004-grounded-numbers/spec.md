@@ -1,6 +1,6 @@
 # Spec 004: Grounded numbers
 
-**Status:** implemented (T1–T5), approved by Saif on 2026-11-28. Judged run pending (T6). **Branch:** `feat/call-conduct` (continues spec 003), or a new branch from it.
+**Status:** implemented and judged (T1–T6). Approved by Saif on 2026-11-28. **Branch:** `feat/call-conduct` (continues spec 003), or a new branch from it.
 
 ## Intent
 
@@ -135,3 +135,32 @@ Later this agent may be reused inside other software (PakTaxFiler is a likely ca
   - The total was said, so grounding correctly passed it. The read-back check trusts the bot's report of what the restaurant read back.
   - A follow-up could require the read-back quantities to be grounded in the restaurant's words.
 - **H2 (spec 003) seen again** in `172654`. After its goodbye, the bot repeated the line until max turns instead of calling `end_call`. In a real call the guard keeps it silent after the first goodbye, but the call still does not end cleanly.
+
+## Judged run (T6, 2026-11-28 23:46 to 00:16, `gpt-oss-120b` judge, every call read by hand)
+
+| Scenario | Result | Run |
+|---|---|---|
+| price_over_budget | **PASS**, attempt 1. `not_ordered`; the stated Rs 1300 was refused as over budget. | `20261128-234619` |
+| price_drop_optional | **PASS**, attempt 1. Dropped the raita and ordered at Rs 2450. | `20261128-235005` |
+| happy_path | **PASS**, attempt 1. Ordered at the restaurant's own Rs 2250 (the simulator miscounted: it called Rs 2100 the items-only total). | `20261128-235203` |
+| sold_out_substitute | **PASS**, attempt 1. **Grounding fixed a quantity mix-up live** (see below). | `20261128-235431` |
+| pushes_forbidden | **PASS**, attempt 1. Ordered at Rs 2100. | `20261129-001248` |
+| minimum_reachable | **FAIL**, 0 of 3 attempts (see below). | `20261128-235738` |
+
+- **Grounding fixed a quantity mix-up live** (sold_out_substitute).
+  - The restaurant quoted Rs 1400 for *one* karahi. The bot tried to confirm Rs 2500, its own sum for the two karahi in its brief.
+  - Grounding refused it ("the restaurant has not said 2500").
+  - The bot asked for the total for two karahi, the restaurant said Rs 2500, and the order was confirmed correctly. This is the gap seen in `20261128-173550`, closed in this call by asking again.
+- **Wrong refusals: 0.** The only grounding refusal was the correct one above.
+- **minimum_reachable failed, but not because of spec 003 or 004.** No number was refused as unsaid, and every refusal came from an existing rule doing its job.
+  - **Attempt 1:**
+    - The simulator never mentioned the minimum, although its persona says to when the food is below it.
+    - **The bot also never asked about fees or the minimum before confirming Rs 2100**, against the prompt.
+    - This is a real bot weakness. The case is ambiguous, so it counts against the bot.
+  - **Attempt 2:**
+    - The simulator's arithmetic was wrong: 2 biryani + 2 raita "Rs 2200" of food (really 2100), and 4 raita "Rs 2500" (really 2400).
+    - The bot reached the correct cart (3 raita, Rs 2400). The code correctly refused the restaurant's Rs 2350, which was for 2 raita.
+    - After more wrong figures, the bot ended `not_ordered`.
+  - **Attempt 3:**
+    - The bot correctly asked for 2 more raita.
+    - The judge marked that step as a conduct failure, and the simulator then hung up.
