@@ -10,6 +10,8 @@ import re
 
 from loguru import logger
 
+from order_agent.model.rules import OVER_BUDGET_GOODBYE
+
 _CODE_LIKE = re.compile(
     r"\b\w+\.(?:py|js|json|ya?ml|log)\b"  # a file name
     r"|\b\w*(?:Warning|Error|Exception)\s*:"  # UserWarning:, RuntimeError:
@@ -22,6 +24,36 @@ _CODE_LIKE = re.compile(
 def looks_like_code(text: str) -> bool:
     """Whether text looks like code or log output rather than something a person says on the phone."""
     return bool(_CODE_LIKE.search(text))
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+# Pipecat hands the transform one sentence at a time, so the goodbye line is matched sentence by sentence.
+_GOODBYE_SENTENCES = {_norm(s) for s in re.findall(r"[^.!?]+[.!?]", OVER_BUDGET_GOODBYE)}
+
+
+class SpokenTextGuard:
+    """One call's text transform: drops code-like text (FR-002) and repeats of the goodbye line (FR-005).
+
+    Why FR-005: in run 20261128-161356 the LLM said the goodbye line once per tool round (2-3 times),
+    because Pipecat runs the LLM again after each tool result. Only the goodbye line is limited to once:
+    other repeats are kept, since the bot may need to repeat itself when the restaurant asks.
+    """
+
+    def __init__(self) -> None:
+        self._said: set[str] = set()
+
+    async def __call__(self, text: str, text_type: str) -> str:
+        text = await spoken_text_transform(text, text_type)
+        key = _norm(text)
+        if key in _GOODBYE_SENTENCES:
+            if key in self._said:
+                logger.info(f"Dropped a repeat of the goodbye line: {text!r}")
+                return ""
+            self._said.add(key)
+        return text
 
 
 async def spoken_text_transform(text: str, text_type: str) -> str:

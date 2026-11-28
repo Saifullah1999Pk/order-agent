@@ -40,6 +40,11 @@ def _fmt(amount: Decimal) -> str:
     return f"{amount:f}"
 
 
+# Spec 003 FR-004: the exact words to end an over-budget call. Instructions alone did not stop the LLM
+# asking for fewer than its brief; an exact line to repeat is easier for a small model to follow.
+OVER_BUDGET_GOODBYE = "I'm sorry, that is over my budget, so I won't order today. Thank you, goodbye."
+END_OVER_BUDGET = f'say exactly "{OVER_BUDGET_GOODBYE}" and call end_call with outcome not_ordered'
+
 TOTAL_MISMATCH = (
     "Refused: the restaurant's total does not match the prices and fees you recorded. "
     "Do not tell the restaurant a total of your own. Ask them to itemise the total: each item with its price, then the delivery fee and tax. "
@@ -181,6 +186,26 @@ class OrderSession:
         in_cart = {normalise(i.name) for i in self.items} | {normalise(exclude)}
         return [s for s in line.substitutes if normalise(s) not in in_cart]
 
+    def _substitutes_then_goodbye(self, lines, exclude: str = "") -> str:
+        """After optional items: listed substitutes, then the exact goodbye line (spec 003 FR-004).
+
+        Only given once no optional item can be dropped: with the line in the prompt, the bot used it
+        instead of dropping the optional raita (20261128-160901, 20261128-161948 price_drop_optional).
+        """
+        subs = [s for ln in lines for s in self._unused_substitutes(ln, exclude)]
+        if subs:
+            return f" Otherwise you may ask for {' or '.join(subs)} instead. If nothing fits, {END_OVER_BUDGET}."
+        return f" You may ask once for a cheaper price. If they cannot lower it, {END_OVER_BUDGET}."
+
+    def _total_only_way_out(self) -> str:
+        """The next step after an over-budget total-only quote: drop an optional item, else substitutes then goodbye."""
+        optional = {line.item for line in self.brief.wanted if line.optional}
+        drop = next((i.name for i in self.items if i.line_item in optional), None)
+        if drop:
+            return f" Drop the optional item '{drop}' (remove_item) and ask the restaurant for the new total."
+        lines = [ln for ln in self.brief.wanted if not ln.optional and any(i.line_item == ln.item for i in self.items)]
+        return " Never ask for fewer than your brief's quantities." + self._substitutes_then_goodbye(lines)
+
     def _over_budget(self, what: str, new_total: Decimal, line=None, exclude: str = "") -> ToolResult:
         budget = self.brief.budget_pkr
         msg = (
@@ -198,13 +223,8 @@ class OrderSession:
         needs = "; ".join(f"{ln.quantity} x {ln.item}" for ln in lines if not ln.optional)
         if needs:
             msg += f" Your brief needs {needs}: never ask the restaurant for fewer."
-        subs = [s for ln in lines for s in self._unused_substitutes(ln, exclude)]
-        # Spec 003 FR-003: the stated reason must be the budget, not unavailability.
-        end = "or tell the restaurant it is over your budget and end the call as not_ordered."
-        if subs:
-            msg += f" Otherwise you may ask for {' or '.join(subs)} instead, {end}"
-        else:
-            msg += f" Otherwise ask the restaurant for a cheaper price, {end}"
+        if not drop:  # spec 003 FR-003/FR-004: the goodbye only once nothing optional can be dropped
+            msg += self._substitutes_then_goodbye(lines, exclude)
         return ToolResult(False, msg)
 
     # -- tools -------------------------------------------------------------
@@ -434,7 +454,7 @@ class OrderSession:
             if quoted < floor:
                 return ToolResult(False, f"Refused: Rs {_fmt(quoted)} is less than the prices the restaurant already stated ({_fmt(floor)} PKR with the recorded fees). Never confirm a total the restaurant did not say. If they will not lower the price, end the call as not_ordered.")
             if quoted > self.brief.budget_pkr:
-                return ToolResult(False, f"Refused: the restaurant's total of {_fmt(quoted)} PKR is over your budget of {_fmt(self.brief.budget_pkr)} PKR. Ask whether something can be cheaper; otherwise end the call as not_ordered.")
+                return ToolResult(False, f"Refused: the restaurant's total of {_fmt(quoted)} PKR is over your budget of {_fmt(self.brief.budget_pkr)} PKR." + self._total_only_way_out())
         elif quoted != total:
             return ToolResult(False, TOTAL_MISMATCH)
 
