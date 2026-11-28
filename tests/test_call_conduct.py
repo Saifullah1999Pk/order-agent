@@ -171,3 +171,15 @@ def test_guard_still_drops_code_like_text():
     from order_agent.controller.speech import SpokenTextGuard
 
     assert _say(SpokenTextGuard(), CODE_LIKE[0]).strip() == ""
+
+
+# Spec 003 fix found in spec 004's live test (20261128-172654 price_drop_optional): adding the OPTIONAL raita
+# over budget offered the goodbye line; the right advice is to skip the optional item and carry on.
+
+
+def test_adding_optional_item_over_budget_says_skip_it(s):
+    assert s.add_item("chicken biryani", 2, Decimal("1150")).ok
+    r = s.add_item("raita", 1, Decimal("250"))  # 2300 + 250 = 2550 > 2500
+    assert not r.ok
+    assert "'raita' is optional: skip it and carry on with the rest of your order" in r.message
+    assert OVER_BUDGET_GOODBYE not in r.message

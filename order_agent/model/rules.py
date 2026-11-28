@@ -235,6 +235,9 @@ class OrderSession:
         if drop:
             msg += f" Dropping the optional item '{drop}' (remove_item) would make room."
         # Quantities never go down: after optional items, the only way out is a listed substitute.
+        if line is not None and line.optional:
+            # Adding an optional item that does not fit: skip it, the order goes on (live run 20261128-172654).
+            return ToolResult(False, msg + f" '{exclude or line.item}' is optional: skip it and carry on with the rest of your order.")
         lines = [line] if line is not None else [
             ln for ln in self.brief.wanted if any(i.line_item == ln.item for i in self.items)
         ]
