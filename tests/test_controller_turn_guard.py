@@ -10,7 +10,9 @@ REFUSAL = "Refused: you already added {n} x {item} since the restaurant last spo
 
 def _c(make_brief, tmp_path) -> CallController:
     brief = make_brief(wanted=[WantedLine(item="chicken biryani", quantity=2), WantedLine(item="raita", quantity=3, optional=True)])
-    return CallController(brief, reports_dir=tmp_path, now=NOW)
+    c = CallController(brief, reports_dir=tmp_path, now=NOW)
+    c.session.hear("Biryani Rs 900; raita Rs 100.")  # spec 004: the restaurant stated the amounts these tests record
+    return c
 
 
 def _raita(n=1, name="raita"):

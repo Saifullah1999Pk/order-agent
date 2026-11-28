@@ -38,6 +38,7 @@ class Harness:
             hooks=hooks if hooks is not None else RecordingHooks(self),
         )
         self.session = self.controller.session
+        self.session.hear("Rs 30; Rs 50; Rs 50.5; Rs 100; Rs 150; Rs 200; Rs 900; Rs 950; Rs 1000.")  # spec 004: the restaurant stated the amounts these tests record
         self.tools = build_tools(self.controller)
 
     async def call(self, tool, **arguments):

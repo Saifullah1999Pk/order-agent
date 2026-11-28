@@ -55,7 +55,7 @@ class CallController:
         now = now if now is not None else datetime.now()
         self.brief = brief
         self.reports_dir = reports_dir
-        self.session = OrderSession(brief, now)
+        self.session = OrderSession(brief, now, listen=True)  # spec 004: numbers must be ones the restaurant said
         self.transcript: list[TranscriptLine] = []
         self.started_at = now
         self.report: CallReport | None = None
@@ -86,6 +86,8 @@ class CallController:
 
     def add_line(self, role: Literal["agent", "restaurant"], text: str) -> None:
         self.transcript.append(TranscriptLine(role=role, text=text, at=datetime.now()))
+        if role == "restaurant":
+            self.session.hear(text)
 
     def attach_hooks(self, hooks: CallHooks) -> None:
         """Late binding: the voice head builds the controller before the objects its hooks need."""

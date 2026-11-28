@@ -27,12 +27,13 @@ def test_happy_path_through_http(tmp_path):
         assert r.status_code == 200
         return r.json()
 
-    client.post(f"/sessions/{sid}/transcript", json={"role": "restaurant", "text": "Karachi Kitchen, Bilal speaking."})
+    client.post(f"/sessions/{sid}/transcript", json={"role": "restaurant", "text": f"Karachi Kitchen, Bilal speaking. Biryani is Rs {menu['chicken biryani']}, raita Rs {menu['raita']}, delivery Rs {fees['delivery']}."})  # spec 004: prices said
     client.post(f"/sessions/{sid}/transcript", json={"role": "agent", "text": "Hi, I'd like to order for delivery."})
     assert act("add_item", name="chicken biryani", quantity=2, unit_price_pkr=float(menu["chicken biryani"]))["ok"]
     assert act("add_item", name="raita", quantity=1, unit_price_pkr=float(menu["raita"]))["ok"]
     assert act("set_fees", delivery_fee_pkr=fees["delivery"], tax_pkr=fees["tax"])["ok"]
     total = 2 * menu["chicken biryani"] + menu["raita"] + fees["delivery"] + fees["tax"]
+    client.post(f"/sessions/{sid}/transcript", json={"role": "restaurant", "text": f"That's Rs {total} in total, about 45 minutes."})  # spec 004: total said
     assert act("confirm_order", quoted_total_pkr=float(total), delivery_minutes=45)["ok"]
     end = act("end_call", outcome=EXPECTED["outcome"], reason="order placed")
     assert end["ok"] and end["ended"]
@@ -45,7 +46,7 @@ def test_happy_path_through_http(tmp_path):
     assert Decimal(body["cart_total_pkr"]) == total
     assert Decimal(body["delivery_fee_pkr"]) == fees["delivery"]
     assert any("chicken biryani" in i["name"] for i in body["items"])
-    assert len(body["transcript"]) == 2
+    assert len(body["transcript"]) == 3  # spec 004: the restaurant now also states the total
 
     probe = CallController(load_brief(ROOT / "evals" / "briefs" / "happy_path.yaml"), reports_dir=tmp_path / "x")
     expected_keys = set(build_report(probe.session, "ordered", "r", [], datetime.now(), datetime.now()).model_dump().keys())
