@@ -112,9 +112,11 @@ def test_extra_quantity_refused_once_minimum_met(brief):
     assert not result.ok
 
 
-def test_set_minimum_rejects_nonpositive(brief):
+def test_set_minimum_rejects_negative_and_zero_means_none(brief):
+    # Changed by spec 005 (FR-002): 0 now records "no minimum order" instead of being refused.
     s = _session(brief)
-    assert not s.set_minimum_order(Decimal("0")).ok
+    assert not s.set_minimum_order(Decimal("-1")).ok
+    assert s.set_minimum_order(Decimal("0")).ok
     assert s.minimum_order_pkr is None
 
 

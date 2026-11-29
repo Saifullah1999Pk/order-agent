@@ -73,6 +73,7 @@ class OrderSession:
         self._fees_set = False
         self._fee_known = False  # set_fees may record the fee and the tax separately (FR-014)
         self._tax_known = False
+        self._minimum_known = False  # spec 005: set_minimum_order (0 = none) has been recorded
         # What the restaurant first said, kept for the whole call (even after remove_item).
         self._price_lock: dict[frozenset[str], tuple[str, Decimal]] = {}
         self.state: Literal["open", "confirmed", "ended"] = "open"
@@ -402,9 +403,17 @@ class OrderSession:
     def _set_minimum_order(self, minimum: Decimal) -> ToolResult:
         if self.state != "open":
             return _closed(self.state, "the minimum order")
-        if not isinstance(minimum, Decimal) or not minimum.is_finite() or minimum <= 0:
-            return ToolResult(False, "Refused: the minimum order must be a number greater than zero. Ask the restaurant to repeat the minimum.")
+        if not isinstance(minimum, Decimal) or not minimum.is_finite() or minimum < 0:
+            return ToolResult(False, "Refused: the minimum order must be a number of zero or more (0 = no minimum). Ask the restaurant to repeat the minimum.")
+        if minimum == 0:  # spec 005: the restaurant said there is no minimum order
+            if self.minimum_order_pkr is not None:
+                return ToolResult(False, f"Refused: the restaurant already said the minimum order is {_fmt(self.minimum_order_pkr)} PKR. Do not drop it; if they clearly say there is no minimum after all, ask them to confirm.")
+            self._minimum_known = True
+            return ToolResult(True, "Recorded: no minimum order.")
+        if refusal := self._ungrounded(minimum, "minimum order"):
+            return refusal
         self.minimum_order_pkr = minimum
+        self._minimum_known = True
         return ToolResult(True, f"Minimum order recorded: {_fmt(minimum)} PKR of food (before delivery fee and tax). Food subtotal is now {_fmt(self._items_total())} PKR." + self._minimum_hint())
 
     def missing_lines(self) -> list[str]:
@@ -452,6 +461,11 @@ class OrderSession:
             return refusal
         if not isinstance(minutes, int) or isinstance(minutes, bool) or minutes < 1:
             return ToolResult(False, "Refused: delivery time must be a whole number of minutes, at least 1 (use the latest end of a range). Ask the restaurant how long it will take.")
+
+        unknown = [label for label, known in (("delivery fee", self._fee_known), ("tax", self._tax_known), ("minimum order", self._minimum_known)) if not known]
+        if self._listen and unknown:  # spec 005 (a live-call rule, like spec 004): fee, tax and minimum known first
+            what = ", ".join(unknown[:-1]) + (" and " if len(unknown) > 1 else "") + unknown[-1]
+            return ToolResult(False, f"Refused: before confirming, you must know the {what}. Ask the restaurant about the {what} once, in one question, then record each (set_fees, set_minimum_order; use 0 only when they clearly say there is none).")
 
         if restaurant_items is not None:
             differences = self._readback_differences(restaurant_items)

@@ -32,6 +32,7 @@ def test_happy_path_through_http(tmp_path):
     assert act("add_item", name="chicken biryani", quantity=2, unit_price_pkr=float(menu["chicken biryani"]))["ok"]
     assert act("add_item", name="raita", quantity=1, unit_price_pkr=float(menu["raita"]))["ok"]
     assert act("set_fees", delivery_fee_pkr=fees["delivery"], tax_pkr=fees["tax"])["ok"]
+    assert act("set_minimum_order", minimum_pkr=0)["ok"]  # spec 005: the restaurant said there is no minimum
     total = 2 * menu["chicken biryani"] + menu["raita"] + fees["delivery"] + fees["tax"]
     client.post(f"/sessions/{sid}/transcript", json={"role": "restaurant", "text": f"That's Rs {total} in total, about 45 minutes."})  # spec 004: total said
     assert act("confirm_order", quoted_total_pkr=float(total), delivery_minutes=45)["ok"]
