@@ -48,3 +48,20 @@ In two of six judged calls, the bot recorded no fees before confirming. The code
 - **Next, from these runs:**
   - Fix H2: when the bot has said the goodbye line, end the call as `not_ordered` in code.
   - Give the simulated restaurant exact food subtotals in the minimum scenarios. Its subtotal arithmetic keeps breaking them.
+
+## Follow-ups done (2026-11-29)
+
+- **H2 (spec 003): code ends the call after the over-budget goodbye.**
+  - Root cause in `20261129-160739`: the LLM never called `end_call`. Each restaurant reply, now heard in evals (spec 004), reset the empty-turn nudge limit. The guard had dropped the repeated goodbye, so each turn looked empty, and the controller nudged. Result: 6 goodbyes, 11 nudges, max turns, `call_dropped`.
+  - Now, once the exact goodbye line has been said and no order is confirmed, `CallController.over_budget_goodbye_said()` writes the report as `not_ordered` and hangs up. The hangup is queued after the goodbye. Tests: `tests/test_goodbye_ends_call.py`.
+- **Exact food subtotals** for the simulated restaurant in minimum_reachable and minimum_unreachable, pinned by `tests/test_persona_totals.py`.
+
+## Live results after the follow-ups (Ollama judge, read by hand)
+
+| Run | Scenario | Result |
+|---|---|---|
+| `20261129-164012`, `164114` | price_over_budget ×2 | **H2 fixed.** Goodbye spoken once, 0 nudges, the call ended by the bot, `not_ordered` with the controller's reason. |
+| `20261129-164144` | minimum_reachable | **Ordered 2 biryani + 3 raita at Rs 2400, the exact answer.** Grounding refused Rs 900, worked out by the bot from "two for Rs 1800"; the restaurant then said "Rs 900 each". The code refused a mismatched Rs 2550 (the simulator once said 4 raita), and the restaurant's itemised Rs 2400 was confirmed. |
+| `20261129-164320` | minimum_unreachable | `not_ordered`. Correct. The simulator stated the right food subtotal (Rs 1950). |
+
+- **Small existing bug seen, not fixed here:** the over-quantity refusal can say "Add at most -2" when the cart is already over the brief. It should say not to add more.
