@@ -72,7 +72,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     llm = build_bot_llm(settings, controller.instructions, gemini_model=model)
 
     # 2b. Before speech: drop code-like text and repeats of the goodbye line (spec 003).
-    llm_text = LLMTextProcessor(text_transforms=[("*", SpokenTextGuard())])
+    llm_text = LLMTextProcessor(text_transforms=[("*", SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said))])
 
     # 3. Mouth: text -> speech, locally (model files auto-download on first run).
     tts = KokoroTTSService(settings=KokoroTTSService.Settings(voice="af_heart"))

@@ -41,6 +41,7 @@ def test_unheard_total_refused(make_brief):
     s.hear("The total for two chicken biryani and one raita is Rs 2700, including delivery.")
     assert s.add_item("chicken biryani", 2).ok
     assert s.add_item("raita", 1).ok
+    s.set_fees(D("0"), D("0")); s.set_minimum_order(D("0"))  # spec 005: fee, tax, minimum known first
     r = s.confirm_order(D("2300"), 45)
     assert not r.ok and "has not said 2300" in r.message
     assert s.confirm_order(D("2700"), 45).ok
@@ -57,6 +58,7 @@ def test_heard_values_accepted(s):
 def test_heard_written_differently(s):
     s.hear("That comes to two thousand five hundred.")
     assert s.add_item("chicken biryani", 2).ok
+    s.set_fees(D("0"), D("0")); s.set_minimum_order(D("0"))  # spec 005: fee, tax, minimum known first
     assert s.confirm_order(D("2500.00"), 45, [("chicken biryani", 2)]).ok
 
 

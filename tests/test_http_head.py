@@ -181,6 +181,7 @@ def test_get_session_confirmed_after_confirm(client):
     session = client.app.state.store.get(sid).session
     assert session.add_item("chicken biryani", 2, Decimal(900), False).ok
     assert session.set_fees(Decimal(150), Decimal(0), False).ok
+    assert session.set_minimum_order(Decimal(0)).ok  # spec 005: the restaurant said there is no minimum
     assert session.confirm_order(Decimal(1950), 45).ok
     assert client.get(f"/sessions/{sid}").json()["order_state"] == "confirmed"
 
@@ -308,6 +309,7 @@ def test_transcript_closed_409(client):
 def _order_and_end(client, sid):
     assert _act(client, sid, "add_item", name="chicken biryani", quantity=2, unit_price_pkr=900).json()["ok"]
     assert _act(client, sid, "set_fees", delivery_fee_pkr=150, tax_pkr=0).json()["ok"]
+    assert _act(client, sid, "set_minimum_order", minimum_pkr=0).json()["ok"]  # spec 005: the restaurant said there is no minimum
     assert _act(client, sid, "confirm_order", quoted_total_pkr=1950, delivery_minutes=45).json()["ok"]
     r = _act(client, sid, "end_call", outcome="ordered", reason="order placed")
     assert r.json()["ended"] is True

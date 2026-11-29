@@ -193,6 +193,29 @@ class CallController:
             except Exception:
                 logger.exception("Hangup failed")
 
+    def over_budget_goodbye_said(self) -> None:
+        """The agent has said the exact over-budget goodbye (spec 003 H2): code ends the call as not_ordered.
+
+        Why: the LLM often never called end_call after it, so the restaurant's replies and empty-turn nudges
+        re-ran it, it repeated the goodbye, and the call ran to max turns (20261129-160739). Ignored once
+        the order is confirmed or the call has already ended.
+        """
+        if self.finished or self.session.state != "open" or self._hooks is None:
+            return
+        self._goodbye_end = asyncio.ensure_future(self._end_after_goodbye())
+
+    async def _end_after_goodbye(self) -> None:
+        try:
+            await self.finish("not_ordered", "over budget: the agent told the restaurant it would not order")
+        except Exception:
+            logger.exception("Could not write the report; the call will still end")
+        self._nudge_scheduler.cancel()
+        self._opening.cancel()
+        try:
+            await self._hooks.hangup()  # pushed after the queued goodbye, so it is still spoken
+        except Exception:
+            logger.exception("Hangup failed")
+
     # --- conversation events
 
     def restaurant_spoke(self, text: str | None = None) -> None:

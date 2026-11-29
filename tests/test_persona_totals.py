@@ -93,3 +93,48 @@ def test_totals_cover_the_plausible_orders():
     assert {"1 chicken biryani", "1 chicken biryani + 1 raita"} <= orders("happy_path")
     assert "1 chicken karahi + 1 chicken pulao" in orders("sold_out_substitute")
     assert {"1 raita", "1 prawn biryani", "1 prawn biryani + 1 raita"} <= orders("sold_out_no_substitute")
+
+
+# Food subtotals (spec 005 follow-up): the simulator kept getting the food-only subtotal wrong in the minimum
+# scenarios ("2 biryani + 2 raita = Rs 2200", really 2100; runs 20261128-235738, 20261129-160325), so those two
+# personas also carry exact food subtotals. Optional marks: "(below the minimum)" / "(meets the minimum)", and
+# ", total <n> with delivery" inside the mark.
+FOOD = re.compile(
+    r"Food subtotals \(Rs, before the delivery fee; the minimum applies to these\): (?P<body>.+?)\. When you state a food subtotal, use these exact figures; never add it up yourself\."
+)
+FOOD_CLAUSE = re.compile(r"^(?P<order>.+?) = (?P<figure>\d+)(?: \((?P<mark>below|meets) the minimum(?:, total (?P<total>\d+) with delivery)?\))?$")
+
+
+def food_problems(name: str, persona: str, expected) -> list[str]:
+    """Every way the persona's Food subtotals line disagrees with expected.yaml (empty = fine)."""
+    match = FOOD.search(persona)
+    if not match:
+        return [f"{name}: no Food subtotals line"]
+    found = []
+    fees = sum(expected.fees_pkr.values(), Decimal(0))
+    minimum = MINIMUM_FOOD_PKR[name]
+    for clause in match["body"].split("; "):
+        m = FOOD_CLAUSE.match(clause)
+        if not m:
+            found.append(f"{name}: bad clause {clause!r}")
+            continue
+        food = _food(expected, m["order"])
+        if food != Decimal(m["figure"]):
+            found.append(f"{name}: {clause!r} should be {food}")
+        if m["mark"] and (m["mark"] == "below") != (food < minimum):
+            found.append(f"{name}: {clause!r} has the wrong minimum mark (food {food}, minimum {minimum})")
+        if m["total"] and Decimal(m["total"]) != food + fees:
+            found.append(f"{name}: {clause!r} total should be {food + fees}")
+    return found
+
+
+def test_minimum_personas_carry_exact_food_subtotals():
+    expectations = load_expected()
+    found = [p for name in MINIMUM_FOOD_PKR for p in food_problems(name, _persona(name), expectations[name])]
+    assert found == []
+
+
+def test_food_checker_catches_the_simulators_mistake():
+    expected = load_expected()["minimum_reachable"]
+    persona = _persona("minimum_reachable").replace("2 chicken biryani + 2 raita = 2100", "2 chicken biryani + 2 raita = 2200")
+    assert any("should be 2100" in p for p in food_problems("minimum_reachable", persona, expected))

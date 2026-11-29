@@ -56,7 +56,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="set_minimum_order",
         description="Record the restaurant's minimum order for food, if they state one.",
-        properties={"minimum_pkr": {"type": "number", "description": "Minimum order in PKR."}},
+        properties={"minimum_pkr": {"type": "number", "description": "Minimum order in PKR, on the food before fees. Use 0 only if the restaurant clearly said there is no minimum."}},
         required=["minimum_pkr"],
     ),
     ToolSpec(

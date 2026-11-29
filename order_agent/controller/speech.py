@@ -7,6 +7,7 @@ tool names, brackets or comparison signs, so a sentence that does is dropped, no
 """
 
 import re
+from collections.abc import Callable
 
 from loguru import logger
 
@@ -42,8 +43,10 @@ class SpokenTextGuard:
     other repeats are kept, since the bot may need to repeat itself when the restaurant asks.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, on_goodbye: Callable[[], None] | None = None) -> None:
         self._said: set[str] = set()
+        self._on_goodbye = on_goodbye  # spec 003 H2: called once, when the whole goodbye line has been said
+        self._reported = False
 
     async def __call__(self, text: str, text_type: str) -> str:
         text = await spoken_text_transform(text, text_type)
@@ -53,6 +56,9 @@ class SpokenTextGuard:
                 logger.info(f"Dropped a repeat of the goodbye line: {text!r}")
                 return ""
             self._said.add(key)
+            if self._said >= _GOODBYE_SENTENCES and not self._reported and self._on_goodbye is not None:
+                self._reported = True
+                self._on_goodbye()
         return text
 
 
