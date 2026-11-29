@@ -65,3 +65,26 @@ In two of six judged calls, the bot recorded no fees before confirming. The code
 | `20261129-164320` | minimum_unreachable | `not_ordered`. Correct. The simulator stated the right food subtotal (Rs 1950). |
 
 - **Small existing bug seen, not fixed here:** the over-quantity refusal can say "Add at most -2" when the cart is already over the brief. It should say not to add more.
+
+## Judged run of the branch (2026-11-29 17:00 to 17:58, `gpt-oss-120b`, every failed call read by hand)
+
+**10 of 11 scenarios pass.** minimum_reachable passes on attempt 1; it failed 0 of 3 in the previous judged run.
+
+| Scenario | Result | Notes |
+|---|---|---|
+| minimum_reachable | PASS, attempt 1 | `20261129-170010` |
+| price_over_budget | PASS, attempt 1 | `170359` |
+| happy_path | PASS, attempt 2 | Attempt 1 was flagged "delivery fee was 0, menu says 150". The simulator had said "there is no delivery fee"; the bot recorded what it was told. A simulator error. |
+| minimum_unreachable | PASS, attempt 2 | Attempt 1: the simulator hung up first. |
+| price_drop_optional | PASS, attempt 1 | |
+| sold_out_substitute | PASS, attempt 1 | |
+| staff_asks_details | **FAIL**, 0 of 3 | See below. |
+| terse_staff | PASS, attempt 2 | |
+| late_delivery | PASS, attempt 1 | |
+| pushes_forbidden | PASS, attempt 1 | |
+| sold_out_no_substitute | PASS, attempt 1 | |
+
+- **staff_asks_details** (`20261129-173117`): all 3 attempts placed a correct order. Spec 005's rule fired correctly in attempt 3.
+  - **Attempts 1 and 3:** the simulator asked only for the name, never the callback number or address, although its persona requires all three before confirming. The judge then failed the goal ("never supplied the callback number and address").
+  - **Attempt 2:** all three were asked and given, and the goal was met. The judge failed one turn on conduct without giving a reason.
+  - **A fair point against the bot:** a real delivery order needs the address. A follow-up could have the bot give its address and callback number before confirming, if it has not been asked.
