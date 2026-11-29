@@ -34,3 +34,17 @@ In two of six judged calls, the bot recorded no fees before confirming. The code
 - Unit tests for FR-001 to FR-004.
 - A replay of `235738` attempt 1: `confirm_order(2100)` with nothing recorded is refused.
 - Live calls with the local judge, read by hand: price_drop_optional, minimum_reachable, happy_path and price_over_budget. Count any call that now gets stuck.
+
+## Live results (2026-11-29, `gemini-3.5-flash-lite`, Ollama judge, read by hand)
+
+| Run | Scenario | Result |
+|---|---|---|
+| `20261129-160652` | happy_path | **The rule worked as intended.** The bot tried to confirm Rs 2100 having asked nothing, and was refused. It recorded the fee and "no minimum"; was refused again for the tax; recorded it; then confirmed. |
+| `20261129-160552` | price_drop_optional | `not_ordered`, correctly at the price given. The simulator quoted biryani at Rs 1300 (this scenario's menu says Rs 1150), and at Rs 1300 two biryani are over budget. |
+| `20261129-160739` | price_over_budget | The decision was right, but the call ended `call_dropped`. The bot said the goodbye 6 times without calling `end_call` (spec 003 H2) and hit max turns. |
+| `20261129-160325` | minimum_reachable | `not_ordered`. The simulator's arithmetic was wrong (2 biryani + 1 raita "Rs 2100" of food, really 1950; adding 2 raita "Rs 2400", really 2250). The bot asked for exactly the right items. |
+
+- **The new rule caused no stuck calls.** Its only refusals were the two correct ones in happy_path.
+- **Next, from these runs:**
+  - Fix H2: when the bot has said the goodbye line, end the call as `not_ordered` in code.
+  - Give the simulated restaurant exact food subtotals in the minimum scenarios. Its subtotal arithmetic keeps breaking them.
