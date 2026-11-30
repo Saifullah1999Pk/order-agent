@@ -155,7 +155,7 @@ def _new(client, name="example"):
 
 def _said(client, sid):
     """Spec 004: the restaurant states the amounts a test records, through the HTTP head itself."""
-    said = "Biryani Rs 900, raita Rs 100, delivery Rs 150; total Rs 1950."
+    said = "Biryani Rs 900, raita Rs 100, delivery Rs 150; total Rs 1950. No tax, no minimum order."
     assert client.post(f"/sessions/{sid}/transcript", json={"role": "restaurant", "text": said}).status_code == 204
 
 
@@ -420,7 +420,7 @@ async def test_two_sessions_do_not_leak(reports_dir):
             return await c.post(f"/sessions/{sid}/transcript", json={"role": role, "text": text})
 
         async def run_a():
-            await line(a, "restaurant", "A: two biryani at Rs 900, delivery Rs 150")  # spec 004: amounts said in A only
+            await line(a, "restaurant", "A: two biryani at Rs 900, delivery Rs 150, no tax")  # spec 004: amounts said in A only
             assert (await act(a, "add_item", name="chicken biryani", quantity=2, unit_price_pkr=900))["ok"]
             assert (await act(a, "set_fees", delivery_fee_pkr=150, tax_pkr=0))["ok"]
             return await c.post(f"/sessions/{a}/end")
@@ -442,7 +442,7 @@ async def test_two_sessions_do_not_leak(reports_dir):
         assert rb["report"]["items"][0]["unit_price_pkr"] == "1100"
         assert ra["report"]["fees_set"] is True and ra["report"]["delivery_fee_pkr"] == "150"
         assert rb["report"]["fees_set"] is False
-        assert [t["text"] for t in ra["report"]["transcript"]] == ["A: two biryani at Rs 900, delivery Rs 150"]
+        assert [t["text"] for t in ra["report"]["transcript"]] == ["A: two biryani at Rs 900, delivery Rs 150, no tax"]
         assert [t["text"] for t in rb["report"]["transcript"]] == ["B: one karahi at Rs 1100, it was Rs 1200 last week", "B: thanks"]
         assert ra["report_path"] != rb["report_path"]
         assert len(list(reports_dir.rglob("*.json"))) == 2
@@ -454,7 +454,7 @@ async def test_actions_on_ended_session_do_not_affect_other(reports_dir):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         a = (await c.post("/sessions", json={"brief": _brief_dict()})).json()["session_id"]
         b = (await c.post("/sessions", json={"brief": _brief_b()})).json()["session_id"]
-        await c.post(f"/sessions/{b}/transcript", json={"role": "restaurant", "text": "Karahi Rs 1100, delivery Rs 100"})  # spec 004
+        await c.post(f"/sessions/{b}/transcript", json={"role": "restaurant", "text": "Karahi Rs 1100, delivery Rs 100, no tax"})  # spec 004
         await c.post(f"/sessions/{b}/actions", json={"tool": "add_item", "arguments": {"name": "chicken karahi", "quantity": 1, "unit_price_pkr": 1100}})
         end = await c.post(f"/sessions/{a}/actions", json={"tool": "end_call", "arguments": {"outcome": "not_ordered", "reason": "x"}})
         assert end.json()["ended"] is True

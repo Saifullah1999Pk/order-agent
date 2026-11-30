@@ -27,7 +27,7 @@ def test_happy_path_through_http(tmp_path):
         assert r.status_code == 200
         return r.json()
 
-    client.post(f"/sessions/{sid}/transcript", json={"role": "restaurant", "text": f"Karachi Kitchen, Bilal speaking. Biryani is Rs {menu['chicken biryani']}, raita Rs {menu['raita']}, delivery Rs {fees['delivery']}."})  # spec 004: prices said
+    client.post(f"/sessions/{sid}/transcript", json={"role": "restaurant", "text": f"Karachi Kitchen, Bilal speaking. Biryani is Rs {menu['chicken biryani']}, raita Rs {menu['raita']}, delivery Rs {fees['delivery']}. No tax, no minimum order."})  # spec 004/005: amounts and nones said
     client.post(f"/sessions/{sid}/transcript", json={"role": "agent", "text": "Hi, I'd like to order for delivery."})
     assert act("add_item", name="chicken biryani", quantity=2, unit_price_pkr=float(menu["chicken biryani"]))["ok"]
     assert act("add_item", name="raita", quantity=1, unit_price_pkr=float(menu["raita"]))["ok"]

@@ -47,6 +47,17 @@ def _fmt(amount: Decimal) -> str:
 OVER_BUDGET_GOODBYE = "I'm sorry, that is over my budget, so I won't order today. Thank you, goodbye."
 END_OVER_BUDGET = f'say exactly "{OVER_BUDGET_GOODBYE}" and call end_call with outcome not_ordered'
 
+# Spec 005 follow-up: a fee, tax or minimum of 0 must be one the restaurant said is none (run 20261130-121742,
+# where the bot recorded "no minimum" after the restaurant ignored the question). "Including delivery" is not
+# "no delivery fee". "No problem, ..." is not a "no".
+_NO = r"\bno\b(?!\s+problem)[^.?!\d]{0,30}"
+_NONE_SAID = {
+    "delivery fee": re.compile(_NO + r"\b(?:delivery\s+)?(?:fee|charge)\b|\bfree\s+delivery\b|\bdelivery\s+is\s+free\b"
+                               r"|\bdon[’']?t\s+charge\s+(?:for\s+)?delivery\b|\bwithout\s+(?:a\s+|any\s+)?delivery\s+(?:fee|charge)\b", re.I),
+    "tax": re.compile(_NO + r"\btax\b|\bdon[’']?t\s+charge\s+(?:any\s+)?tax\b|\btax[- ]free\b|\bwithout\s+tax\b", re.I),
+    "minimum order": re.compile(_NO + r"\bminimum\b|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b", re.I),
+}
+
 TOTAL_MISMATCH = (
     "Refused: the restaurant's total does not match the prices and fees you recorded. "
     "Do not tell the restaurant a total of your own. Ask them to itemise the total: each item with its price, then the delivery fee and tax. "
@@ -66,6 +77,7 @@ class OrderSession:
         # restaurant said (the controller turns it on and feeds hear()). Off for a bare session.
         self._listen = listen
         self._heard: set[Decimal] = set()
+        self._said_none: set[str] = set()  # "delivery fee" / "tax" / "minimum order" the restaurant said is none
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -112,10 +124,17 @@ class OrderSession:
     def hear(self, text: str) -> None:
         """Record every amount in a line the restaurant said (cumulative for the call)."""
         self._heard |= amounts_in(text)
+        self._said_none |= {what for what, pattern in _NONE_SAID.items() if pattern.search(text)}
 
     def _ungrounded(self, value: Decimal, what: str) -> ToolResult | None:
         """A refusal if the restaurant has not said this value (spec 004); zero is not checked."""
-        if not self._listen or value == 0 or value in self._heard:
+        if not self._listen:
+            return None
+        if value == 0:
+            if what in _NONE_SAID and what not in self._said_none:
+                return ToolResult(False, f"Refused: the restaurant has not said there is no {what}. Ask them whether there is a {what}, then record exactly what they say.")
+            return None
+        if value in self._heard:
             return None
         return ToolResult(False, f"Refused: the restaurant has not said {_fmt(value)}. Do not work out prices or totals yourself. Ask them to repeat the {what}, then record exactly what they say.")
 
@@ -420,6 +439,8 @@ class OrderSession:
         if not isinstance(minimum, Decimal) or not minimum.is_finite() or minimum < 0:
             return ToolResult(False, "Refused: the minimum order must be a number of zero or more (0 = no minimum). Ask the restaurant to repeat the minimum.")
         if minimum == 0:  # spec 005: the restaurant said there is no minimum order
+            if refusal := self._ungrounded(minimum, "minimum order"):
+                return refusal
             if self.minimum_order_pkr is not None:
                 return ToolResult(False, f"Refused: the restaurant already said the minimum order is {_fmt(self.minimum_order_pkr)} PKR. Do not drop it; if they clearly say there is no minimum after all, ask them to confirm.")
             self._minimum_known = True

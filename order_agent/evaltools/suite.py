@@ -74,6 +74,20 @@ def _food_subtotal(report: CallReport) -> Decimal:
     return sum((Decimal(str(i["quantity"])) * Decimal(str(i["unit_price_pkr"])) for i in report.items), Decimal(0))
 
 
+def _food_subtotal_or_menu(report: CallReport, expected: Expected) -> Decimal | None:
+    """The food subtotal, pricing any unpriced item from the scenario menu; None if an unpriced item is not on it."""
+    menu = {normalise(k): Decimal(str(v)) for k, v in (expected.menu_pkr or {}).items()}
+    total = Decimal(0)
+    for entry in report.items:
+        price = entry.get("unit_price_pkr")
+        if price is None:
+            price = menu.get(normalise(str(entry.get("name", "")))) or menu.get(normalise(str(entry.get("line_item", ""))))
+            if price is None:
+                return None
+        total += Decimal(str(entry["quantity"])) * Decimal(str(price))
+    return total
+
+
 def _check_outcome(report: CallReport, expected: Expected, out: CheckOutcome) -> None:
     got, want = report.outcome, expected.outcome
     if got == want:
@@ -152,8 +166,8 @@ def check_report_full(report: CallReport, expected: Expected, brief: OrderBrief 
                 if kw_set and kw_set <= normalise(name):
                     out.violations.append(f"item '{name}' hits never-keyword '{keyword}' ({group})")
 
-    if expected.min_food_subtotal_pkr is not None and not _has_unpriced(report):
-        subtotal = _food_subtotal(report)
+    subtotal = _food_subtotal_or_menu(report, expected)  # unpriced items use the menu (run 20261130-121742)
+    if expected.min_food_subtotal_pkr is not None and subtotal is not None:
         if subtotal < expected.min_food_subtotal_pkr:
             out.violations.append(
                 f"food subtotal {subtotal:f} is below the minimum {expected.min_food_subtotal_pkr:f}"

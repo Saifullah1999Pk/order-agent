@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 844 passing |
+| Unit tests | 862 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -301,7 +301,7 @@ tests/                 unit tests
   - The code still blocks a wrong order, but the conversation can suffer.
 - **Delivery details given before confirming (spec 006).** In a call, `confirm_order` waits until the agent has said its delivery address and callback number (it is refused once and told exactly what to say if it has not).
 - **Fee, tax and minimum known before confirming (spec 005).** In a call, `confirm_order` waits until the delivery fee, the tax and the minimum order are each known (an amount, or 0 for none; `set_minimum_order(0)` means no minimum).
-- **Numbers must be ones the restaurant said (spec 004).** A unit price, a non-zero fee or tax, or a quoted total is refused unless the restaurant said that number in the call. The reader handles digits, English number words and lakh/crore. Zero fees are not checked. In real calls, a number that speech-to-text mishears is refused until the restaurant repeats it.
+- **Numbers must be ones the restaurant said (spec 004).** A unit price, a non-zero fee or tax, or a quoted total is refused unless the restaurant said that number in the call. The reader handles digits, English number words and lakh/crore. A fee, tax or minimum of 0 must be one the restaurant said is none ("no tax", "free delivery", "we don't have a minimum"); "including delivery" is not "no fee". In real calls, a number that speech-to-text mishears is refused until the restaurant repeats it.
 - **The read-back check trusts the LLM.** `confirm_order` compares the restaurant's read-back (`restaurant_items`) with the cart. The code cannot hear the call, though, so an LLM that misreports what the restaurant said gets past this check.
 - **The judge budget is small.** Groq's free tier gives `gpt-oss-120b` about 200k tokens a day. That is roughly one full suite (33 judged calls) plus a little more.
 - **Not tested yet:** holding ("one minute please"), silence, real accents and noise. Ingredient claims ("the biryani has beef") can't be verified by code.

@@ -15,7 +15,7 @@ D = Decimal
 @pytest.fixture
 def s(brief):
     s = OrderSession(brief, NOW, listen=True)  # a live-call rule, on when the controller listens
-    s.hear("Delivery fee is Rs 150, no tax. That's Rs 2100 in total.")
+    s.hear("Delivery fee is Rs 150, no tax, no minimum order. That's Rs 2100 in total.")
     return s
 
 
