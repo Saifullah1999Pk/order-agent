@@ -46,6 +46,10 @@ def _fmt(amount: Decimal) -> str:
 # asking for fewer than its brief; an exact line to repeat is easier for a small model to follow.
 OVER_BUDGET_GOODBYE = "I'm sorry, that is over my budget, so I won't order today. Thank you, goodbye."
 END_OVER_BUDGET = f'say exactly "{OVER_BUDGET_GOODBYE}" and call end_call with outcome not_ordered'
+# A total that still does not match after the restaurant was asked to itemise (audio run 20261130-140214: the bot
+# asked again and again until max duration). The exact line lets code end the call, like the over-budget goodbye.
+MISMATCH_GOODBYE = "I'm sorry, the total does not match the prices you gave, so I won't order today. Thank you, goodbye."
+END_MISMATCH = f'say exactly "{MISMATCH_GOODBYE}" and call end_call with outcome not_ordered'
 
 # Spec 005 follow-up: a fee, tax or minimum of 0 must be one the restaurant said is none (run 20261130-121742,
 # where the bot recorded "no minimum" after the restaurant ignored the question). "Including delivery" is not
@@ -77,7 +81,9 @@ class OrderSession:
         # restaurant said (the controller turns it on and feeds hear()). Off for a bare session.
         self._listen = listen
         self._heard: set[Decimal] = set()
-        self._said_none: set[str] = set()  # "delivery fee" / "tax" / "minimum order" the restaurant said is none
+        self._said_none: set[str] = set()
+        self._restaurant_lines = 0  # how many restaurant lines have been heard (for the mismatch goodbye)
+        self._mismatch_at: int | None = None  # restaurant lines heard at the first total mismatch  # "delivery fee" / "tax" / "minimum order" the restaurant said is none
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -124,6 +130,7 @@ class OrderSession:
     def hear(self, text: str) -> None:
         """Record every amount in a line the restaurant said (cumulative for the call)."""
         self._heard |= amounts_in(text)
+        self._restaurant_lines += 1
         self._said_none |= {what for what, pattern in _NONE_SAID.items() if pattern.search(text)}
 
     def _ungrounded(self, value: Decimal, what: str) -> ToolResult | None:
@@ -549,6 +556,11 @@ class OrderSession:
             if quoted > self.brief.budget_pkr:
                 return ToolResult(False, f"Refused: the restaurant's total of {_fmt(quoted)} PKR is over your budget of {_fmt(self.brief.budget_pkr)} PKR." + self._total_only_way_out())
         elif quoted != total:
+            if self._listen and self._mismatch_at is not None and self._restaurant_lines > self._mismatch_at:
+                # The restaurant has spoken since the first mismatch (asked to itemise) and the total still does not match.
+                return ToolResult(False, f"Refused: the restaurant's total still does not match the prices and fees it gave, even after you asked it to check. Do not argue and do not work out a total yourself; {END_MISMATCH}.")
+            if self._mismatch_at is None:
+                self._mismatch_at = self._restaurant_lines
             return ToolResult(False, TOTAL_MISMATCH)
 
         if self._below_minimum():

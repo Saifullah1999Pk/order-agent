@@ -206,13 +206,21 @@ class CallController:
         re-ran it, it repeated the goodbye, and the call ran to max turns (20261129-160739). Ignored once
         the order is confirmed or the call has already ended.
         """
+        self._end_after_goodbye_line("over budget: the agent told the restaurant it would not order")
+
+    def mismatch_goodbye_said(self) -> None:
+        """The agent has said the exact mismatch goodbye: the restaurant's total still did not match its own prices
+        after itemising (audio run 20261130-140214 looped to max duration). Code ends the call as not_ordered."""
+        self._end_after_goodbye_line("the restaurant's total did not match its own prices: the agent told the restaurant it would not order")
+
+    def _end_after_goodbye_line(self, reason: str) -> None:
         if self.finished or self.session.state != "open" or self._hooks is None:
             return
-        self._goodbye_end = asyncio.ensure_future(self._end_after_goodbye())
+        self._goodbye_end = asyncio.ensure_future(self._end_after_goodbye(reason))
 
-    async def _end_after_goodbye(self) -> None:
+    async def _end_after_goodbye(self, reason: str) -> None:
         try:
-            await self.finish("not_ordered", "over budget: the agent told the restaurant it would not order")
+            await self.finish("not_ordered", reason)
         except Exception:
             logger.exception("Could not write the report; the call will still end")
         self._nudge_scheduler.cancel()

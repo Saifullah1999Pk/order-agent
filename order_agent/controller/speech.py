@@ -11,7 +11,7 @@ from collections.abc import Callable
 
 from loguru import logger
 
-from order_agent.model.rules import OVER_BUDGET_GOODBYE
+from order_agent.model.rules import MISMATCH_GOODBYE, OVER_BUDGET_GOODBYE
 
 _CODE_LIKE = re.compile(
     r"\b\w+\.(?:py|js|json|ya?ml|log)\b"  # a file name
@@ -51,35 +51,49 @@ def _norm(text: str) -> str:
     return " ".join(text.lower().split())
 
 
-# Pipecat hands the transform one sentence at a time, so the goodbye line is matched sentence by sentence.
-_GOODBYE_SENTENCES = {_norm(s) for s in re.findall(r"[^.!?]+[.!?]", OVER_BUDGET_GOODBYE)}
+# Pipecat hands the transform one sentence at a time, so each goodbye line is matched sentence by sentence.
+def _sentences(line: str) -> frozenset[str]:
+    return frozenset(_norm(s) for s in re.findall(r"[^.!?]+[.!?]", line))
+
+
+_OVER_BUDGET = _sentences(OVER_BUDGET_GOODBYE)
+_MISMATCH = _sentences(MISMATCH_GOODBYE)
+_GOODBYE_SENTENCES = _OVER_BUDGET | _MISMATCH
 
 
 class SpokenTextGuard:
-    """One call's text transform: drops code-like text (FR-002) and repeats of the goodbye line (FR-005).
+    """One call's text transform: drops code-like text (FR-002), spells phone numbers digit by digit, drops repeats
+    of the goodbye lines (FR-005), and reports each goodbye line once it has been said in full (H2).
 
-    Why FR-005: in run 20261128-161356 the LLM said the goodbye line once per tool round (2-3 times),
-    because Pipecat runs the LLM again after each tool result. Only the goodbye line is limited to once:
-    other repeats are kept, since the bot may need to repeat itself when the restaurant asks.
+    Why FR-005: in run 20261128-161356 the LLM said the goodbye line once per tool round (2-3 times), because
+    Pipecat runs the LLM again after each tool result. Only the goodbye lines are limited to once: other repeats
+    are kept, since the bot may need to repeat itself when the restaurant asks.
     """
 
-    def __init__(self, on_goodbye: Callable[[], None] | None = None, on_spoken: Callable[[str], None] | None = None) -> None:
+    def __init__(
+        self,
+        on_goodbye: Callable[[], None] | None = None,
+        on_spoken: Callable[[str], None] | None = None,
+        on_mismatch_goodbye: Callable[[], None] | None = None,
+    ) -> None:
         self._said: set[str] = set()
         self._on_spoken = on_spoken  # spec 006: every sentence that is actually said
-        self._on_goodbye = on_goodbye  # spec 003 H2: called once, when the whole goodbye line has been said
-        self._reported = False
+        # spec 003 H2: called once each, when the whole over-budget / mismatch goodbye line has been said
+        self._lines = [(_OVER_BUDGET, on_goodbye), (_MISMATCH, on_mismatch_goodbye)]
+        self._reported: set[int] = set()
 
     async def __call__(self, text: str, text_type: str) -> str:
         text = speak_phone_numbers(await spoken_text_transform(text, text_type))
         key = _norm(text)
         if key in _GOODBYE_SENTENCES:
             if key in self._said:
-                logger.info(f"Dropped a repeat of the goodbye line: {text!r}")
+                logger.info(f"Dropped a repeat of a goodbye line: {text!r}")
                 return ""
             self._said.add(key)
-            if self._said >= _GOODBYE_SENTENCES and not self._reported and self._on_goodbye is not None:
-                self._reported = True
-                self._on_goodbye()
+            for i, (sentences, callback) in enumerate(self._lines):
+                if callback is not None and i not in self._reported and self._said >= sentences:
+                    self._reported.add(i)
+                    callback()
         if text.strip() and self._on_spoken is not None:
             self._on_spoken(text)
         return text
