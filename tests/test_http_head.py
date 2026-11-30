@@ -182,6 +182,7 @@ def test_get_session_confirmed_after_confirm(client):
     assert session.add_item("chicken biryani", 2, Decimal(900), False).ok
     assert session.set_fees(Decimal(150), Decimal(0), False).ok
     assert session.set_minimum_order(Decimal(0)).ok  # spec 005: the restaurant said there is no minimum
+    session.agent_said("Deliver to House 12, Street 4, F-7/2, Islamabad; my number is 0300-0000000.")  # spec 006: the agent gave its address and number
     assert session.confirm_order(Decimal(1950), 45).ok
     assert client.get(f"/sessions/{sid}").json()["order_state"] == "confirmed"
 
@@ -310,6 +311,7 @@ def _order_and_end(client, sid):
     assert _act(client, sid, "add_item", name="chicken biryani", quantity=2, unit_price_pkr=900).json()["ok"]
     assert _act(client, sid, "set_fees", delivery_fee_pkr=150, tax_pkr=0).json()["ok"]
     assert _act(client, sid, "set_minimum_order", minimum_pkr=0).json()["ok"]  # spec 005: the restaurant said there is no minimum
+    assert client.post(f"/sessions/{sid}/transcript", json={"role": "agent", "text": "Deliver to House 12, Street 4, F-7/2, Islamabad; my number is 0300-0000000."}).status_code == 204  # spec 006: the agent gave its address and number
     assert _act(client, sid, "confirm_order", quoted_total_pkr=1950, delivery_minutes=45).json()["ok"]
     r = _act(client, sid, "end_call", outcome="ordered", reason="order placed")
     assert r.json()["ended"] is True

@@ -141,6 +141,7 @@ async def test_drop_after_confirm_mentions_confirmed_order_and_total(brief, tmp_
     assert c.session.add_item("chicken biryani", 2, Decimal("900")).ok
     assert c.session.set_fees(Decimal("150"), Decimal("0")).ok
     assert c.session.set_minimum_order(Decimal("0")).ok  # spec 005: the restaurant said there is no minimum
+    c.session.agent_said("Deliver to House 12, Street 4, F-7/2, Islamabad; my number is 0300-0000000.")  # spec 006: the agent gave its address and number
     assert c.session.confirm_order(Decimal("1950"), 45).ok
     data = json.loads((await c.drop()).read_text(encoding="utf-8"))
     assert data["reason"] == "call ended without end_call after the order was confirmed (total Rs 1950)"

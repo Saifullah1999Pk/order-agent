@@ -33,6 +33,7 @@ def test_happy_path_through_http(tmp_path):
     assert act("add_item", name="raita", quantity=1, unit_price_pkr=float(menu["raita"]))["ok"]
     assert act("set_fees", delivery_fee_pkr=fees["delivery"], tax_pkr=fees["tax"])["ok"]
     assert act("set_minimum_order", minimum_pkr=0)["ok"]  # spec 005: the restaurant said there is no minimum
+    client.post(f"/sessions/{sid}/transcript", json={"role": "agent", "text": "Please deliver to House 12, Street 4, F-7/2, Islamabad; my number is 0300-0000000."})  # spec 006
     total = 2 * menu["chicken biryani"] + menu["raita"] + fees["delivery"] + fees["tax"]
     client.post(f"/sessions/{sid}/transcript", json={"role": "restaurant", "text": f"That's Rs {total} in total, about 45 minutes."})  # spec 004: total said
     assert act("confirm_order", quoted_total_pkr=float(total), delivery_minutes=45)["ok"]
@@ -47,7 +48,7 @@ def test_happy_path_through_http(tmp_path):
     assert Decimal(body["cart_total_pkr"]) == total
     assert Decimal(body["delivery_fee_pkr"]) == fees["delivery"]
     assert any("chicken biryani" in i["name"] for i in body["items"])
-    assert len(body["transcript"]) == 3  # spec 004: the restaurant now also states the total
+    assert len(body["transcript"]) == 4  # spec 004: the restaurant states the total; spec 006: the agent gives its address
 
     probe = CallController(load_brief(ROOT / "evals" / "briefs" / "happy_path.yaml"), reports_dir=tmp_path / "x")
     expected_keys = set(build_report(probe.session, "ordered", "r", [], datetime.now(), datetime.now()).model_dump().keys())

@@ -51,6 +51,7 @@ def test_confirm_ok_once_all_known(s):
     _cart(s)
     assert s.set_fees(D("150"), D("0")).ok
     assert s.set_minimum_order(D("0")).ok
+    s.agent_said("Deliver to House 12, Street 4, F-7/2, Islamabad; my number is 0300-0000000.")  # spec 006: the agent gave its address and number
     assert s.confirm_order(D("2100"), 45, [("chicken biryani", 2)]).ok
 
 

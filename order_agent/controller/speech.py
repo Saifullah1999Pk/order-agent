@@ -43,8 +43,9 @@ class SpokenTextGuard:
     other repeats are kept, since the bot may need to repeat itself when the restaurant asks.
     """
 
-    def __init__(self, on_goodbye: Callable[[], None] | None = None) -> None:
+    def __init__(self, on_goodbye: Callable[[], None] | None = None, on_spoken: Callable[[str], None] | None = None) -> None:
         self._said: set[str] = set()
+        self._on_spoken = on_spoken  # spec 006: every sentence that is actually said
         self._on_goodbye = on_goodbye  # spec 003 H2: called once, when the whole goodbye line has been said
         self._reported = False
 
@@ -59,6 +60,8 @@ class SpokenTextGuard:
             if self._said >= _GOODBYE_SENTENCES and not self._reported and self._on_goodbye is not None:
                 self._reported = True
                 self._on_goodbye()
+        if text.strip() and self._on_spoken is not None:
+            self._on_spoken(text)
         return text
 
 

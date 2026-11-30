@@ -58,6 +58,7 @@ async def test_goodbye_after_a_confirmed_order_does_not_end_it(brief, tmp_path):
     assert c.session.add_item("chicken biryani", 2, Decimal("900")).ok
     assert c.session.set_fees(Decimal("150"), Decimal("0")).ok
     assert c.session.set_minimum_order(Decimal("0")).ok
+    c.session.agent_said("Deliver to House 12, Street 4, F-7/2, Islamabad; my number is 0300-0000000.")  # spec 006: the agent gave its address and number
     assert c.session.confirm_order(Decimal("1950"), 45).ok
     c.over_budget_goodbye_said()
     await _settle()
@@ -100,4 +101,4 @@ def test_pipeline_wires_the_goodbye_to_the_controller():
     from order_agent.heads.voice import pipeline
 
     src = inspect.getsource(pipeline.run_bot)
-    assert "SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said)" in src
+    assert "SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said, on_spoken=controller.agent_spoke)" in src  # spec 006 adds on_spoken

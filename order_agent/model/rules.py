@@ -3,6 +3,7 @@
 No Pipecat imports here: this must stay pure Python so it can be tested alone.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from math import ceil
@@ -74,6 +75,8 @@ class OrderSession:
         self._fee_known = False  # set_fees may record the fee and the tax separately (FR-014)
         self._tax_known = False
         self._minimum_known = False  # spec 005: set_minimum_order (0 = none) has been recorded
+        self._address_given = False  # spec 006: the agent has said its delivery address
+        self._callback_given = False  # spec 006: the agent has said its callback number
         # What the restaurant first said, kept for the whole call (even after remove_item).
         self._price_lock: dict[frozenset[str], tuple[str, Decimal]] = {}
         self.state: Literal["open", "confirmed", "ended"] = "open"
@@ -96,6 +99,15 @@ class OrderSession:
     @property
     def listening(self) -> bool:
         return self._listen
+
+    def agent_said(self, text: str) -> None:
+        """Note whether a line the agent said gives its delivery address or callback number (spec 006)."""
+        callback = re.sub(r"\D", "", self.brief.callback_number)
+        if callback and callback in re.sub(r"\D", "", text):
+            self._callback_given = True
+        house_and_street = re.sub(r"[^a-z0-9]", "", "".join(self.brief.delivery_address.split(",")[:2]).lower())
+        if house_and_street and house_and_street in re.sub(r"[^a-z0-9]", "", text.lower()):
+            self._address_given = True
 
     def hear(self, text: str) -> None:
         """Record every amount in a line the restaurant said (cumulative for the call)."""
@@ -468,6 +480,14 @@ class OrderSession:
         if self._listen and unknown:  # spec 005 (a live-call rule, like spec 004): fee, tax and minimum known first
             what = ", ".join(unknown[:-1]) + (" and " if len(unknown) > 1 else "") + unknown[-1]
             return ToolResult(False, f"Refused: before confirming, you must know the {what}. Ask the restaurant about the {what} once, in one question, then record each (set_fees, set_minimum_order; use 0 only when they clearly say there is none).")
+        details = [(label, value) for label, value, given in (
+            ("delivery address", self.brief.delivery_address, self._address_given),
+            ("callback number", self.brief.callback_number, self._callback_given),
+        ) if not given]
+        if self._listen and details:  # spec 006: a delivery order needs the address and number
+            what = " and ".join(label for label, _ in details)
+            said = "; ".join(f"{label}: {value}" for label, value in details)
+            return ToolResult(False, f"Refused: before confirming, give the restaurant your {what} ({said}). Say them now, then confirm again.")
 
         if restaurant_items is not None:
             differences = self._readback_differences(restaurant_items)
