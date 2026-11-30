@@ -268,8 +268,10 @@ class OrderSession:
             msg += f" Dropping the optional item '{drop}' (remove_item) would make room."
         # Quantities never go down: after optional items, the only way out is a listed substitute.
         if line is not None and line.optional:
-            # Adding an optional item that does not fit: skip it, the order goes on (live run 20261128-172654).
-            return ToolResult(False, msg + f" '{exclude or line.item}' is optional: skip it and carry on with the rest of your order.")
+            # An optional item that does not fit: drop it, the order goes on (live runs 20261128-172654, 20261130-122510).
+            in_cart = bool(exclude) and any(normalise(i.name) == normalise(exclude) for i in self.items)
+            advice = "remove it (remove_item) and carry on" if in_cart else "skip it and carry on"
+            return ToolResult(False, msg + f" '{exclude or line.item}' is optional: {advice} with the rest of your order.")
         lines = [line] if line is not None else [
             ln for ln in self.brief.wanted if any(i.line_item == ln.item for i in self.items)
         ]
@@ -374,7 +376,8 @@ class OrderSession:
         old = item.unit_price_pkr
         new_total = self.cart_total() + item.quantity * (price - (old or Decimal(0)))
         if new_total > self.brief.budget_pkr:
-            return self._over_budget(f"pricing {item.name} at {_fmt(price)} PKR each", new_total, None, item.name)
+            optional = next((ln for ln in self.brief.wanted if ln.item == item.line_item and ln.optional), None)
+            return self._over_budget(f"pricing {item.name} at {_fmt(price)} PKR each", new_total, optional, item.name)
         item.unit_price_pkr = price
         return ToolResult(True, f"Price recorded: {item.name} at {_fmt(price)} PKR each. " + self._total_text() + self._minimum_hint())
 

@@ -183,3 +183,17 @@ def test_adding_optional_item_over_budget_says_skip_it(s):
     assert not r.ok
     assert "'raita' is optional: skip it and carry on with the rest of your order" in r.message
     assert OVER_BUDGET_GOODBYE not in r.message
+
+
+# Found in 20261130-122510 (price_drop_optional): pricing the OPTIONAL raita (already in the cart, unpriced) over
+# budget offered the goodbye line, so the bot gave up instead of removing the raita and ordering the biryani.
+
+
+def test_pricing_optional_item_over_budget_says_remove_it(s):
+    assert s.add_item("chicken biryani", 2, Decimal("1150")).ok
+    assert s.add_item("raita", 1).ok
+    assert s.set_fees(Decimal("150"), Decimal("0")).ok
+    r = s.set_price("raita", Decimal("250"))  # 2300 + 150 + 250 = 2700 > 2500
+    assert not r.ok
+    assert "'raita' is optional: remove it (remove_item) and carry on with the rest of your order" in r.message
+    assert OVER_BUDGET_GOODBYE not in r.message
