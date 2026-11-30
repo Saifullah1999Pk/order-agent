@@ -316,6 +316,8 @@ class OrderSession:
         existing = next((i for i in self.items if normalise(i.name) == key), None)
         # The price used for this add: the one given, else the one already recorded for this item (may be None).
         eff = price if price is not None else (existing.unit_price_pkr if existing else None)
+        if eff is None and locked:
+            eff = locked[1]  # the restaurant already stated this item's price (runs 20261130-123359, 20261129-160325)
         reprice = Decimal(0)
         if existing and price is not None:
             reprice = existing.quantity * (price - (existing.unit_price_pkr or Decimal(0)))
