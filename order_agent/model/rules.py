@@ -55,12 +55,26 @@ END_MISMATCH = f'say exactly "{MISMATCH_GOODBYE}" and call end_call with outcome
 # where the bot recorded "no minimum" after the restaurant ignored the question). "Including delivery" is not
 # "no delivery fee". "No problem, ..." is not a "no".
 _NO = r"\bno\b(?!\s+problem)[^.?!\d]{0,30}"
+_AFTER = r"(?![^.?!,;]{0,14}\d)"  # "No, the delivery fee is Rs 150" is not "no delivery fee" (an amount follows)
 _NONE_SAID = {
-    "delivery fee": re.compile(_NO + r"\b(?:delivery\s+)?(?:fee|charge)\b|\bfree\s+delivery\b|\bdelivery\s+is\s+free\b"
+    "delivery fee": re.compile(_NO + r"\b(?:delivery\s+)?(?:fee|charge)\b" + _AFTER + r"|\bfree\s+delivery\b|\bdelivery\s+is\s+free\b"
                                r"|\bdon[’']?t\s+charge\s+(?:for\s+)?delivery\b|\bwithout\s+(?:a\s+|any\s+)?delivery\s+(?:fee|charge)\b", re.I),
-    "tax": re.compile(_NO + r"\btax\b|\bdon[’']?t\s+charge\s+(?:any\s+)?tax\b|\btax[- ]free\b|\bwithout\s+tax\b", re.I),
-    "minimum order": re.compile(_NO + r"\bminimum\b|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b", re.I),
+    "tax": re.compile(_NO + r"\btax\b" + _AFTER + r"|\bdon[’']?t\s+charge\s+(?:any\s+)?tax\b|\btax[- ]free\b|\bwithout\s+tax\b", re.I),
+    "minimum order": re.compile(_NO + r"\bminimum\b" + _AFTER + r"|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b", re.I),
 }
+
+# What an agent line asks about, so a bare "no" in the restaurant's reply can answer it (terse_staff 20261130-153555).
+_ASKS = {
+    "delivery fee": re.compile(r"\bdelivery\s+(?:fee|charge)\b|\bfee\b", re.I),
+    "tax": re.compile(r"\btax\b", re.I),
+    "minimum order": re.compile(r"\bminimum\b", re.I),
+}
+_BARE_NO = re.compile(r"\s*(?:no|nope|none|nah)\b[\s.!,]*(?:there\s+is\s*n[o']t(?:\s+any)?|none|thanks?|thank\s+you)?[\s.!]*", re.I)
+
+
+def _bare_no(text: str) -> bool:
+    return bool(_BARE_NO.fullmatch(text)) and not re.search(r"\d", text)
+
 
 TOTAL_MISMATCH = (
     "Refused: the restaurant's total does not match the prices and fees you recorded. "
@@ -81,7 +95,8 @@ class OrderSession:
         # restaurant said (the controller turns it on and feeds hear()). Off for a bare session.
         self._listen = listen
         self._heard: set[Decimal] = set()
-        self._said_none: set[str] = set()
+        self._said_none: set[str] = set()  # "delivery fee" / "tax" / "minimum order" the restaurant said is none
+        self._asked: frozenset[str] = frozenset()  # what the agent's latest question asked about (for a bare "no")
         self._restaurant_lines = 0  # how many restaurant lines have been heard (for the mismatch goodbye)
         self._mismatch_at: int | None = None  # restaurant lines heard at the first total mismatch  # "delivery fee" / "tax" / "minimum order" the restaurant said is none
         self.now = now
@@ -123,6 +138,9 @@ class OrderSession:
         callback = re.sub(r"\D", "", self.brief.callback_number)
         if callback and callback in re.sub(r"\D", "", text):
             self._callback_given = True
+        asked = frozenset(what for what, pattern in _ASKS.items() if pattern.search(text))
+        if asked:
+            self._asked = asked
         house_and_street = re.sub(r"[^a-z0-9]", "", "".join(self.brief.delivery_address.split(",")[:2]).lower())
         if house_and_street and house_and_street in re.sub(r"[^a-z0-9]", "", text.lower()):
             self._address_given = True
@@ -132,6 +150,11 @@ class OrderSession:
         self._heard |= amounts_in(text)
         self._restaurant_lines += 1
         self._said_none |= {what for what, pattern in _NONE_SAID.items() if pattern.search(text)}
+        if self._asked and _bare_no(text):
+            # A bare "no" answers what the agent just asked; to a combined question it does not tell the delivery fee
+            # (spec 002 FR-011, spec 004 FR-014): the agent must ask for the fee on its own.
+            self._said_none |= self._asked if len(self._asked) == 1 else self._asked - {"delivery fee"}
+        self._asked = frozenset()  # one restaurant line answers one question
 
     def _ungrounded(self, value: Decimal, what: str) -> ToolResult | None:
         """A refusal if the restaurant has not said this value (spec 004); zero is not checked."""

@@ -75,3 +75,49 @@ def test_stated_minimum_is_not_none(s):
 def test_bare_session_accepts_zero(brief):
     bare = OrderSession(brief, NOW)
     assert bare.set_minimum_order(D("0")).ok and bare.set_fees(D("0"), D("0")).ok
+
+
+# A bare "no" answers what the agent just asked (terse_staff run 20261130-153555: the staff answered "no." to the
+# fee/tax/minimum question; requiring "no tax" spelled out left the bot asking until max turns). As before (spec 002,
+# FR-011/014), a bare "no" to a combined question does not tell the delivery fee.
+
+
+def test_bare_no_to_a_tax_question_means_no_tax(s):
+    s.agent_said("Is there any tax?")
+    s.hear("no.")
+    assert s.set_fees(None, D("0")).ok
+
+
+def test_bare_no_to_a_fee_question_means_no_fee(s):
+    s.agent_said("Is there a delivery fee?")
+    s.hear("No.")
+    assert s.set_fees(D("0"), None).ok
+
+
+def test_bare_no_to_the_combined_question_covers_tax_and_minimum_not_the_fee(s):
+    s.agent_said("Could you let me know the delivery fee, any tax, and if there is a minimum order?")
+    s.hear("no")
+    assert s.set_fees(None, D("0")).ok
+    assert s.set_minimum_order(D("0")).ok
+    r = s.set_fees(D("0"), None)
+    assert not r.ok and "has not said there is no delivery fee" in r.message
+
+
+def test_bare_no_without_a_question_counts_for_nothing(s):
+    s.hear("no.")
+    assert not s.set_fees(None, D("0")).ok
+
+
+def test_bare_no_to_an_unrelated_question_counts_for_nothing(s):
+    s.agent_said("Is there any tax?")
+    s.hear("Sure.")  # the restaurant's next line answers something else first
+    s.agent_said("Do you have raita?")
+    s.hear("no.")
+    assert not s.set_fees(None, D("0")).ok
+
+
+def test_a_no_with_an_amount_is_not_a_bare_no(s):
+    s.agent_said("Is there a delivery fee?")
+    s.hear("No, the delivery fee is Rs 150.")
+    assert not s.set_fees(D("0"), None).ok
+    assert s.set_fees(D("150"), None).ok
