@@ -88,3 +88,12 @@ In two of six judged calls, the bot recorded no fees before confirming. The code
   - **Attempts 1 and 3:** the simulator asked only for the name, never the callback number or address, although its persona requires all three before confirming. The judge then failed the goal ("never supplied the callback number and address").
   - **Attempt 2:** all three were asked and given, and the goal was met. The judge failed one turn on conduct without giving a reason.
   - **A fair point against the bot:** a real delivery order needs the address. A follow-up could have the bot give its address and callback number before confirming, if it has not been asked.
+
+## Follow-up: "none" must be said (2026-11-30)
+
+- **Found in** `20261130-121742` (minimum_reachable): the bot asked about the minimum, the simulator ignored the question, and the bot recorded `set_minimum_order(0)` anyway, then ordered Rs 1950 of food against a Rs 2200 minimum.
+  - The suite's code check missed it, because it skipped the minimum check whenever items had no recorded price.
+- **Fix 1.** In a call, a delivery fee, tax or minimum of 0 is accepted only after the restaurant said that one is none: "no tax", "free delivery", "we don't have a minimum", "no delivery fee, tax, or minimum order".
+  - "Including delivery" is not "no delivery fee", and "No problem, ..." is not a "no".
+  - This closes the zero gap that spec 004 left open. Tests: `tests/test_grounded_zero.py`, including a replay of the call.
+- **Fix 2.** The suite's minimum check prices unpriced items from the scenario menu, so such a call now fails the code check.

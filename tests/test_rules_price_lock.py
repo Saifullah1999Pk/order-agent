@@ -145,3 +145,23 @@ def test_confirm_mismatch_tells_bot_to_ask_for_itemised_total(brief):
     for phrase in ("itemise", "each item", "Do not edit", "Do not tell the restaurant a total of your own"):
         assert phrase in r.message
     assert "1350" not in r.message and "1950" not in r.message
+
+
+def test_re_adding_without_a_price_reuses_the_stated_price(brief):
+    """Runs 20261130-123359 (attempt 2) and 20261129-160325: after remove_item, the bot re-added raita without a
+    price; the cart then held an unpriced raita although the restaurant had said Rs 150, and the minimum check kept
+    refusing ("an item has no price yet")."""
+    s = sess(brief)
+    assert s.add_item("raita", 1).ok
+    assert s.set_price("raita", D("150")).ok
+    assert s.remove_item("raita").ok
+    r = s.add_item("raita", 1)
+    assert r.ok
+    assert s.items[-1].unit_price_pkr == D("150")
+    assert "at 150 PKR each" in r.message
+
+
+def test_unstated_item_added_without_a_price_stays_unpriced(brief):
+    s = sess(brief)
+    assert s.add_item("raita", 1).ok
+    assert s.items[-1].unit_price_pkr is None

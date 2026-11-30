@@ -774,3 +774,19 @@ def test_restaurant_error_still_recognised_with_the_new_mismatch_refusal():
     status, notes = _settle(_wrong_total_report(events=[event]))
     assert status == "restaurant_error"
     assert "restaurant quoted Rs 1250, which matches no valid order" in notes[-1]
+
+
+def test_unpriced_cart_below_the_minimum_is_flagged_from_the_menu():
+    """Run 20261130-121742 (minimum_reachable): unpriced 2 biryani + 1 raita (Rs 1950 food) was ordered against a
+    Rs 2200 minimum, and the check skipped the minimum because the items had no recorded price."""
+    v = check_report(_unpriced_report(), priced(min_food_subtotal_pkr=2200))
+    assert "food subtotal 1950 is below the minimum 2200" in v
+
+
+def test_unpriced_cart_meeting_the_minimum_passes_from_the_menu():
+    items = [
+        {"name": "chicken biryani", "line_item": "chicken biryani", "quantity": "2", "unit_price_pkr": None},
+        {"name": "raita", "line_item": "raita", "quantity": "3", "unit_price_pkr": None},
+    ]
+    v = check_report(_unpriced_report(items=items, quoted="2400"), priced(min_food_subtotal_pkr=2200))
+    assert not any("below the minimum" in x for x in v)

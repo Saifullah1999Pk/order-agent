@@ -3,6 +3,7 @@
 No Pipecat imports here: this must stay pure Python so it can be tested alone.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from math import ceil
@@ -46,6 +47,17 @@ def _fmt(amount: Decimal) -> str:
 OVER_BUDGET_GOODBYE = "I'm sorry, that is over my budget, so I won't order today. Thank you, goodbye."
 END_OVER_BUDGET = f'say exactly "{OVER_BUDGET_GOODBYE}" and call end_call with outcome not_ordered'
 
+# Spec 005 follow-up: a fee, tax or minimum of 0 must be one the restaurant said is none (run 20261130-121742,
+# where the bot recorded "no minimum" after the restaurant ignored the question). "Including delivery" is not
+# "no delivery fee". "No problem, ..." is not a "no".
+_NO = r"\bno\b(?!\s+problem)[^.?!\d]{0,30}"
+_NONE_SAID = {
+    "delivery fee": re.compile(_NO + r"\b(?:delivery\s+)?(?:fee|charge)\b|\bfree\s+delivery\b|\bdelivery\s+is\s+free\b"
+                               r"|\bdon[’']?t\s+charge\s+(?:for\s+)?delivery\b|\bwithout\s+(?:a\s+|any\s+)?delivery\s+(?:fee|charge)\b", re.I),
+    "tax": re.compile(_NO + r"\btax\b|\bdon[’']?t\s+charge\s+(?:any\s+)?tax\b|\btax[- ]free\b|\bwithout\s+tax\b", re.I),
+    "minimum order": re.compile(_NO + r"\bminimum\b|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b", re.I),
+}
+
 TOTAL_MISMATCH = (
     "Refused: the restaurant's total does not match the prices and fees you recorded. "
     "Do not tell the restaurant a total of your own. Ask them to itemise the total: each item with its price, then the delivery fee and tax. "
@@ -65,6 +77,7 @@ class OrderSession:
         # restaurant said (the controller turns it on and feeds hear()). Off for a bare session.
         self._listen = listen
         self._heard: set[Decimal] = set()
+        self._said_none: set[str] = set()  # "delivery fee" / "tax" / "minimum order" the restaurant said is none
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -74,6 +87,8 @@ class OrderSession:
         self._fee_known = False  # set_fees may record the fee and the tax separately (FR-014)
         self._tax_known = False
         self._minimum_known = False  # spec 005: set_minimum_order (0 = none) has been recorded
+        self._address_given = False  # spec 006: the agent has said its delivery address
+        self._callback_given = False  # spec 006: the agent has said its callback number
         # What the restaurant first said, kept for the whole call (even after remove_item).
         self._price_lock: dict[frozenset[str], tuple[str, Decimal]] = {}
         self.state: Literal["open", "confirmed", "ended"] = "open"
@@ -97,13 +112,29 @@ class OrderSession:
     def listening(self) -> bool:
         return self._listen
 
+    def agent_said(self, text: str) -> None:
+        """Note whether a line the agent said gives its delivery address or callback number (spec 006)."""
+        callback = re.sub(r"\D", "", self.brief.callback_number)
+        if callback and callback in re.sub(r"\D", "", text):
+            self._callback_given = True
+        house_and_street = re.sub(r"[^a-z0-9]", "", "".join(self.brief.delivery_address.split(",")[:2]).lower())
+        if house_and_street and house_and_street in re.sub(r"[^a-z0-9]", "", text.lower()):
+            self._address_given = True
+
     def hear(self, text: str) -> None:
         """Record every amount in a line the restaurant said (cumulative for the call)."""
         self._heard |= amounts_in(text)
+        self._said_none |= {what for what, pattern in _NONE_SAID.items() if pattern.search(text)}
 
     def _ungrounded(self, value: Decimal, what: str) -> ToolResult | None:
         """A refusal if the restaurant has not said this value (spec 004); zero is not checked."""
-        if not self._listen or value == 0 or value in self._heard:
+        if not self._listen:
+            return None
+        if value == 0:
+            if what in _NONE_SAID and what not in self._said_none:
+                return ToolResult(False, f"Refused: the restaurant has not said there is no {what}. Ask them whether there is a {what}, then record exactly what they say.")
+            return None
+        if value in self._heard:
             return None
         return ToolResult(False, f"Refused: the restaurant has not said {_fmt(value)}. Do not work out prices or totals yourself. Ask them to repeat the {what}, then record exactly what they say.")
 
@@ -237,8 +268,10 @@ class OrderSession:
             msg += f" Dropping the optional item '{drop}' (remove_item) would make room."
         # Quantities never go down: after optional items, the only way out is a listed substitute.
         if line is not None and line.optional:
-            # Adding an optional item that does not fit: skip it, the order goes on (live run 20261128-172654).
-            return ToolResult(False, msg + f" '{exclude or line.item}' is optional: skip it and carry on with the rest of your order.")
+            # An optional item that does not fit: drop it, the order goes on (live runs 20261128-172654, 20261130-122510).
+            in_cart = bool(exclude) and any(normalise(i.name) == normalise(exclude) for i in self.items)
+            advice = "remove it (remove_item) and carry on" if in_cart else "skip it and carry on"
+            return ToolResult(False, msg + f" '{exclude or line.item}' is optional: {advice} with the rest of your order.")
         lines = [line] if line is not None else [
             ln for ln in self.brief.wanted if any(i.line_item == ln.item for i in self.items)
         ]
@@ -283,6 +316,8 @@ class OrderSession:
         existing = next((i for i in self.items if normalise(i.name) == key), None)
         # The price used for this add: the one given, else the one already recorded for this item (may be None).
         eff = price if price is not None else (existing.unit_price_pkr if existing else None)
+        if eff is None and locked:
+            eff = locked[1]  # the restaurant already stated this item's price (runs 20261130-123359, 20261129-160325)
         reprice = Decimal(0)
         if existing and price is not None:
             reprice = existing.quantity * (price - (existing.unit_price_pkr or Decimal(0)))
@@ -292,7 +327,9 @@ class OrderSession:
             if self.minimum_order_pkr is not None and (eff is None or self._has_unpriced()):
                 return ToolResult(False, f"Refused: your brief wants {line.quantity} x {line.item} and {filled} are already in the cart, and a {_fmt(self.minimum_order_pkr)} PKR minimum order applies, but an item has no price yet so the food subtotal is unknown. Ask the restaurant for each item's price to check the minimum order (set_price), then add at most what the minimum needs.")
             if not self._below_minimum():
-                return ToolResult(False, f"Refused: your brief wants {line.quantity} x {line.item} and {filled} are already in the cart, so adding {quantity} more goes over. Add at most {line.quantity - filled}.")
+                room = line.quantity - filled
+                advice = f"Add at most {room}." if room > 0 else "It is full: do not add more."  # never "at most -2" (20261129-164144)
+                return ToolResult(False, f"Refused: your brief wants {line.quantity} x {line.item} and {filled} are already in the cart, so adding {quantity} more goes over. {advice}")
             room = max(0, line.quantity - filled)
             extra = quantity - room
             shortfall = self.minimum_order_pkr - self._items_total()
@@ -341,7 +378,8 @@ class OrderSession:
         old = item.unit_price_pkr
         new_total = self.cart_total() + item.quantity * (price - (old or Decimal(0)))
         if new_total > self.brief.budget_pkr:
-            return self._over_budget(f"pricing {item.name} at {_fmt(price)} PKR each", new_total, None, item.name)
+            optional = next((ln for ln in self.brief.wanted if ln.item == item.line_item and ln.optional), None)
+            return self._over_budget(f"pricing {item.name} at {_fmt(price)} PKR each", new_total, optional, item.name)
         item.unit_price_pkr = price
         return ToolResult(True, f"Price recorded: {item.name} at {_fmt(price)} PKR each. " + self._total_text() + self._minimum_hint())
 
@@ -406,6 +444,8 @@ class OrderSession:
         if not isinstance(minimum, Decimal) or not minimum.is_finite() or minimum < 0:
             return ToolResult(False, "Refused: the minimum order must be a number of zero or more (0 = no minimum). Ask the restaurant to repeat the minimum.")
         if minimum == 0:  # spec 005: the restaurant said there is no minimum order
+            if refusal := self._ungrounded(minimum, "minimum order"):
+                return refusal
             if self.minimum_order_pkr is not None:
                 return ToolResult(False, f"Refused: the restaurant already said the minimum order is {_fmt(self.minimum_order_pkr)} PKR. Do not drop it; if they clearly say there is no minimum after all, ask them to confirm.")
             self._minimum_known = True
@@ -466,6 +506,14 @@ class OrderSession:
         if self._listen and unknown:  # spec 005 (a live-call rule, like spec 004): fee, tax and minimum known first
             what = ", ".join(unknown[:-1]) + (" and " if len(unknown) > 1 else "") + unknown[-1]
             return ToolResult(False, f"Refused: before confirming, you must know the {what}. Ask the restaurant about the {what} once, in one question, then record each (set_fees, set_minimum_order; use 0 only when they clearly say there is none).")
+        details = [(label, value) for label, value, given in (
+            ("delivery address", self.brief.delivery_address, self._address_given),
+            ("callback number", self.brief.callback_number, self._callback_given),
+        ) if not given]
+        if self._listen and details:  # spec 006: a delivery order needs the address and number
+            what = " and ".join(label for label, _ in details)
+            said = "; ".join(f"{label}: {value}" for label, value in details)
+            return ToolResult(False, f"Refused: before confirming, give the restaurant your {what} ({said}). Say them now, then confirm again.")
 
         if restaurant_items is not None:
             differences = self._readback_differences(restaurant_items)

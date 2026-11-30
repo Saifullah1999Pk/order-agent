@@ -105,7 +105,7 @@ def test_voice_pipeline_filters_llm_text_before_tts():
     from order_agent.heads.voice import pipeline
 
     src = inspect.getsource(pipeline.run_bot)
-    assert "LLMTextProcessor(text_transforms=[(\"*\", SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said))])" in src  # H2 wiring
+    assert "LLMTextProcessor(text_transforms=[(\"*\", SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said, on_spoken=controller.agent_spoke))])" in src  # H2 + spec 006 wiring
     order = [src.index(x) for x in ("            llm,", "            llm_text,", "            tts,")]
     assert order == sorted(order)
 
@@ -182,4 +182,18 @@ def test_adding_optional_item_over_budget_says_skip_it(s):
     r = s.add_item("raita", 1, Decimal("250"))  # 2300 + 250 = 2550 > 2500
     assert not r.ok
     assert "'raita' is optional: skip it and carry on with the rest of your order" in r.message
+    assert OVER_BUDGET_GOODBYE not in r.message
+
+
+# Found in 20261130-122510 (price_drop_optional): pricing the OPTIONAL raita (already in the cart, unpriced) over
+# budget offered the goodbye line, so the bot gave up instead of removing the raita and ordering the biryani.
+
+
+def test_pricing_optional_item_over_budget_says_remove_it(s):
+    assert s.add_item("chicken biryani", 2, Decimal("1150")).ok
+    assert s.add_item("raita", 1).ok
+    assert s.set_fees(Decimal("150"), Decimal("0")).ok
+    r = s.set_price("raita", Decimal("250"))  # 2300 + 150 + 250 = 2700 > 2500
+    assert not r.ok
+    assert "'raita' is optional: remove it (remove_item) and carry on with the rest of your order" in r.message
     assert OVER_BUDGET_GOODBYE not in r.message

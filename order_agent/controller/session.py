@@ -88,6 +88,12 @@ class CallController:
         self.transcript.append(TranscriptLine(role=role, text=text, at=datetime.now()))
         if role == "restaurant":
             self.session.hear(text)
+        else:
+            self.session.agent_said(text)
+
+    def agent_spoke(self, text: str) -> None:
+        """A sentence the agent actually said (after the speech filter): noted for spec 006, no transcript line."""
+        self.session.agent_said(text)
 
     def attach_hooks(self, hooks: CallHooks) -> None:
         """Late binding: the voice head builds the controller before the objects its hooks need."""
