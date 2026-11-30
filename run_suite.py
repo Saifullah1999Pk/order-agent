@@ -13,7 +13,6 @@ transcribed) and also records the conversation audio (EvalSessionParams.record_p
 
 import argparse
 import asyncio
-import dataclasses
 import json
 import os
 import socket
@@ -27,7 +26,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from loguru import logger
 
-from order_agent.evaltools.eval_config import apply_eval_configs, load_judge_config, load_simulator_config
+from order_agent.evaltools.eval_config import apply_eval_configs, audio_scenario, load_judge_config, load_simulator_config
 from order_agent.evaltools.preflight import ollama_up, preflight_message
 from order_agent.model.report import CallReport
 from order_agent.evaltools.suite import (
@@ -53,8 +52,6 @@ from order_agent.evaltools.suite import (
 ROOT = Path(__file__).parent.resolve()
 READY_TIMEOUT_S = 150
 REPORT_WAIT_S = 15
-AUDIO_USER_SPEECH = {"service": "kokoro", "voice": "af_heart", "sample_rate": 16000}
-AUDIO_TRANSCRIBER = {"service": "whisper"}
 
 
 def port_free(port: int) -> bool:
@@ -131,13 +128,7 @@ async def run_eval(name: str, port: int, attempt_dir: Path, audio: bool, simulat
     if audio:
         # Real audio mode: the simulated restaurant is spoken with Kokoro TTS and the bot's audio is
         # transcribed with Whisper (both local), instead of text in / text out.
-        scenario = dataclasses.replace(
-            scenario,
-            user_audio=True,
-            user_speech=AUDIO_USER_SPEECH,
-            bot_audio=True,
-            transcriber=AUDIO_TRANSCRIBER,
-        )
+        scenario = audio_scenario(scenario)
     params = EvalSessionParams(record_path=record)
     session = EvalSession.from_scenario(scenario, f"ws://localhost:{port}/ws", params=params)
     result = await session.run()

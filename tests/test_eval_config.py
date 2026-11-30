@@ -105,3 +105,29 @@ def test_committed_default_judge_is_throttled_groq(monkeypatch):
     # Pipecat's judge uses classifier.llm as the explainer, so it shares this throttled service
     assert isinstance(clf.llm, ThrottledOpenAILLMService)
     assert isinstance(clf.llm, GroqLLMService)
+
+
+def _happy_path():
+    return list(EvalScenarioFile.load(Path(__file__).parent.parent / "evals" / "scenarios" / "happy_path.yaml"))[0]
+
+
+def test_audio_scenario_switches_on_speech_and_gives_more_time():
+    """Audio runs 20261130-143927 (a 4-turn call took 232 s) and -145227 (cut at 6 turns by the 240 s limit): the
+    duration limit was set for text mode; speech synthesis and recognition on the CPU make every turn slower."""
+    from order_agent.evaltools.eval_config import AUDIO_DURATION_FACTOR, AUDIO_TRANSCRIBER, AUDIO_USER_SPEECH, audio_scenario
+
+    text = _happy_path()
+    audio = audio_scenario(text)
+    assert audio.user_audio is True and audio.bot_audio is True
+    assert audio.user_speech == AUDIO_USER_SPEECH and audio.transcriber == AUDIO_TRANSCRIBER
+    assert audio.max_duration_s == text.max_duration_s * AUDIO_DURATION_FACTOR
+    assert AUDIO_DURATION_FACTOR == 3
+    assert audio.max_turns == text.max_turns  # a real loop is still stopped by the turn limit
+
+
+def test_run_suite_uses_audio_scenario():
+    import inspect
+
+    import run_suite
+
+    assert "audio_scenario(scenario)" in inspect.getsource(run_suite.run_eval)
