@@ -72,6 +72,11 @@ _ASKS = {
 _BARE_NO = re.compile(r"\s*(?:no|nope|none|nah)\b[\s.!,]*(?:there\s+is\s*n[o']t(?:\s+any)?|none|thanks?|thank\s+you)?[\s.!]*", re.I)
 
 
+def none_said_in(text: str) -> set[str]:
+    """Which of "delivery fee", "tax", "minimum order" this line says is none (without the bare-"no" context)."""
+    return {what for what, pattern in _NONE_SAID.items() if pattern.search(text)}
+
+
 def _bare_no(text: str) -> bool:
     return bool(_BARE_NO.fullmatch(text)) and not re.search(r"\d", text)
 

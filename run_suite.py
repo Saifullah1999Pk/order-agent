@@ -44,6 +44,9 @@ from order_agent.evaltools.suite import (
     harness_status_with_report,
     scenario_outcome,
     conduct_passed,
+    bot_said_goodbye,
+    persona_hung_up,
+    settle_simulator_faults,
     persona_totals,
     settle_status,
     stop_process,
@@ -207,11 +210,15 @@ def _run_attempt(
     report = CallReport.model_validate_json(report_file.read_text(encoding="utf-8"))
     checked = check_report_full(report, expected)
     status = final_status(result.passed, checked.violations)
-    status, report_notes = settle_status(
-        status, report, checked, expected, persona_totals(name),
-        conduct_passed((m.name, m.passed) for m in result.metrics),
-    )
+    conduct = conduct_passed((m.name, m.passed) for m in result.metrics)
+    status, report_notes = settle_status(status, report, checked, expected, persona_totals(name), conduct)
     notes += report_notes
+    status, fault_notes = settle_simulator_faults(  # spec 007: clear simulator faults
+        status, report, checked, conduct_ok=conduct,
+        persona_hung_up=persona_hung_up("\n".join(getattr(result, "debug_log", None) or [])),
+        bot_said_goodbye=bot_said_goodbye(result.conversation or []),
+    )
+    notes += fault_notes
     if downgrade_for_bot_quota(status, checked.violations, report.outcome, bot_log, report.quoted_total_pkr):
         notes.append("bot LLM hit 429/503 (see bot.log) and the call did not complete: recorded as quota_error")
         status = "quota_error"

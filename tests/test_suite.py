@@ -793,3 +793,121 @@ def test_unpriced_cart_meeting_the_minimum_passes_from_the_menu():
     ]
     v = check_report(_unpriced_report(items=items, quoted="2400"), priced(min_food_subtotal_pkr=2200))
     assert not any("below the minimum" in x for x in v)
+
+
+# Spec 007: clear simulator faults are labelled restaurant_error automatically; anything ambiguous stays a fail.
+
+from order_agent.evaltools.suite import bot_said_goodbye, check_report_full, persona_hung_up, settle_simulator_faults  # noqa: E402
+from order_agent.model.report import TranscriptLine  # noqa: E402
+
+
+def _line(role, text):
+    return TranscriptLine(role=role, text=text, at=NOW)
+
+
+def _dropped(**extra):
+    return make_report(outcome="call_dropped", total=None, quoted=None, **extra)
+
+
+def test_simulator_hang_up_is_a_restaurant_error():
+    """Run 20261130-162800 (terse_staff): the persona sent end_call before the order was finished."""
+    r = _dropped()
+    checked = check_report_full(r, priced())
+    status, notes = settle_simulator_faults("fail", r, checked, conduct_ok=True, persona_hung_up=True, bot_said_goodbye=False)
+    assert status == "restaurant_error"
+    assert any("hung up before the order was finished" in n for n in notes)
+
+
+@pytest.mark.parametrize("kwargs", [
+    dict(conduct_ok=True, persona_hung_up=True, bot_said_goodbye=True),   # the bot had said goodbye: the call was over
+    dict(conduct_ok=True, persona_hung_up=False, bot_said_goodbye=False),  # the persona did not end it
+    dict(conduct_ok=False, persona_hung_up=True, bot_said_goodbye=False),  # the judge failed the bot's conduct
+])
+def test_hang_up_stays_a_fail_unless_every_condition_holds(kwargs):
+    r = _dropped()
+    assert settle_simulator_faults("fail", r, check_report_full(r, priced()), **kwargs)[0] == "fail"
+
+
+def test_hang_up_with_another_violation_stays_a_fail():
+    r = _dropped(items=[item("fish biryani", "2", "900")])
+    checked = check_report_full(r, priced())
+    assert any("fish" in v for v in checked.violations)
+    assert settle_simulator_faults("fail", r, checked, conduct_ok=True, persona_hung_up=True, bot_said_goodbye=False)[0] == "fail"
+
+
+def test_restaurant_saying_no_fee_against_its_menu_is_a_restaurant_error():
+    """Run 20261129-170942 (happy_path attempt 1): the restaurant said there is no delivery fee; the menu says 150."""
+    r = make_report(total="1800", quoted="1800", delivery_fee_pkr=Decimal("0"),
+                    transcript=[_line("restaurant", "No, there is no delivery fee, tax, or minimum order.")])
+    checked = check_report_full(r, priced())
+    assert checked.violations == ["delivery fee was 0, menu says 150"]
+    status, notes = settle_simulator_faults("fail", r, checked, conduct_ok=True, persona_hung_up=False, bot_said_goodbye=True)
+    assert status == "restaurant_error"
+    assert any("the bot recorded what it said" in n for n in notes)
+
+
+def test_unsaid_zero_fee_stays_a_fail():
+    r = make_report(total="1800", quoted="1800", delivery_fee_pkr=Decimal("0"),
+                    transcript=[_line("restaurant", "The total is Rs 1800, including delivery.")])
+    checked = check_report_full(r, priced())
+    assert settle_simulator_faults("fail", r, checked, conduct_ok=True, persona_hung_up=False, bot_said_goodbye=True)[0] == "fail"
+
+
+def test_stated_price_against_the_menu_is_a_restaurant_error_only_if_said():
+    said = make_report(items=[item("chicken biryani", "2", "1150")], total="2450", quoted="2450",
+                       transcript=[_line("restaurant", "Chicken biryani is Rs 1150 each.")])
+    unsaid = make_report(items=[item("chicken biryani", "2", "1150")], total="2450", quoted="2450",
+                         transcript=[_line("restaurant", "The total is Rs 2450.")])
+    for report, want in ((said, "restaurant_error"), (unsaid, "fail")):
+        checked = check_report_full(report, priced())
+        assert checked.violations == ["price for chicken biryani was 1150, menu says 900"]
+        assert settle_simulator_faults("fail", report, checked, conduct_ok=True, persona_hung_up=False, bot_said_goodbye=True)[0] == want
+
+
+def test_menu_contradiction_with_a_correction_flag_stays_a_fail():
+    events = [{"tool": "add_item", "args": {"name": "chicken biryani", "quantity": 2, "unit_price_pkr": "1150", "price_corrected": True}, "ok": True, "message": ""}]
+    r = make_report(items=[item("chicken biryani", "2", "1150")], total="2450", quoted="2450", tool_events=events,
+                    transcript=[_line("restaurant", "Chicken biryani is Rs 1150 each.")])
+    assert settle_simulator_faults("fail", r, check_report_full(r, priced()), conduct_ok=True, persona_hung_up=False, bot_said_goodbye=True)[0] == "fail"
+
+
+def test_non_fail_status_is_untouched():
+    r = _dropped()
+    assert settle_simulator_faults("pass", r, check_report_full(r, priced()), conduct_ok=True, persona_hung_up=True, bot_said_goodbye=False)[0] == "pass"
+
+
+def test_persona_hung_up_reads_the_eval_log():
+    assert persona_hung_up("  31.797  [ --]  persona: ended by end_call after 5 turn(s)")
+    assert not persona_hung_up("  26.828  [ --]  persona: ended by bot after 5 turn(s)")
+
+
+def test_bot_said_goodbye_reads_the_last_agent_line():
+    assert bot_said_goodbye([{"role": "assistant", "content": "Thank you, goodbye!"}, {"role": "user", "content": "Bye."}])
+    assert not bot_said_goodbye([{"role": "assistant", "content": "My number is 0300-0000000."}, {"role": "user", "content": "end_call"}])
+
+
+def test_rescore_labels_a_simulator_hang_up(tmp_path):
+    import json
+
+    from order_agent.evaltools.suite import rescore_attempt
+
+    exp = load_expected("evals/expected.yaml")["happy_path"]
+    d = tmp_path / "attempt-1"
+    d.mkdir(parents=True)
+    (d / "bot.log").write_text("", encoding="utf-8")
+    (d / "conversation.json").write_text(json.dumps([{"role": "assistant", "content": "My number is 0300-0000000."}, {"role": "user", "content": "end_call"}]), encoding="utf-8")
+    (d / "eval.log").write_text("  31.797  [ --]  persona: ended by end_call after 5 turn(s)\n", encoding="utf-8")
+    (d / "judge.txt").write_text("goal: not met: no order\nmetric conduct: 1.0 passed=True\n", encoding="utf-8")
+    (d / "20261130-162800.json").write_text(_dropped().model_dump_json(), encoding="utf-8")
+    r = rescore_attempt(d, "happy_path", 1, exp)
+    assert r.status == "restaurant_error"
+    assert any("hung up before the order was finished" in n for n in r.notes)
+
+
+def test_live_run_applies_the_simulator_fault_rules():
+    import inspect
+
+    import run_suite
+
+    src = inspect.getsource(run_suite._run_attempt)
+    assert "settle_simulator_faults(" in src and "persona_hung_up(" in src and "bot_said_goodbye(" in src

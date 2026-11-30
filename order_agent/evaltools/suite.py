@@ -19,7 +19,8 @@ from pydantic import BaseModel
 from order_agent.model.brief import OrderBrief, load_brief
 from order_agent.model.matching import normalise
 from order_agent.model.report import CallReport
-from order_agent.model.rules import TOTAL_MISMATCH
+from order_agent.model.rules import TOTAL_MISMATCH, none_said_in
+from order_agent.model.spoken_numbers import amounts_in
 
 Status = Literal["pass", "fail", "quota_error", "restaurant_error", "error"]
 
@@ -427,6 +428,63 @@ def settle_status(
     return "restaurant_error", notes
 
 
+_MENU_DEVIATION = re.compile(
+    r"^(?:price for (?P<item>.+) was (?P<got>[\d.]+), menu says [\d.]+|(?P<fee>delivery fee|tax) was (?P<fgot>[\d.]+), menu says [\d.]+)$"
+)
+
+
+def persona_hung_up(eval_log: str) -> bool:
+    """Whether the simulated restaurant ended the call itself (spec 007)."""
+    return "persona: ended by end_call" in eval_log
+
+
+def bot_said_goodbye(conversation: list[dict]) -> bool:
+    """Whether the agent's last line in the conversation says goodbye (spec 007)."""
+    last = next((str(m.get("content", "")) for m in reversed(conversation) if m.get("role") == "assistant"), "")
+    return bool(re.search(r"\b(?:good\s*bye|bye)\b", last, re.I))
+
+
+def settle_simulator_faults(
+    status: Status,
+    report: CallReport,
+    checked: CheckOutcome,
+    *,
+    conduct_ok: bool,
+    persona_hung_up: bool,
+    bot_said_goodbye: bool,
+) -> tuple[Status, list[str]]:
+    """Spec 007: relabel a fail as restaurant_error for two clear simulator faults, each only when the judge's
+    conduct metric passed, the bot used no correction flag, and the rule explains every violation:
+    FR-001 the persona hung up before any order was confirmed while the agent had not said goodbye
+    (only no-order consequences as violations); FR-002 every violation is a price or fee that differs from the
+    menu, and each recorded value was said by the restaurant (heard, or said to be none for 0).
+    Returns the (possibly new) status and only the notes it adds. Anything ambiguous stays a fail."""
+    if status != "fail" or not conduct_ok or _bent_cart(report) or not checked.violations:
+        return status, []
+    if (
+        persona_hung_up
+        and not bot_said_goodbye
+        and report.quoted_total_pkr is None
+        and all(_DROP_CONSEQUENCE.match(v) for v in checked.violations)
+    ):
+        return "restaurant_error", ["the simulated restaurant hung up before the order was finished (spec 007)"]
+    deviations = [_MENU_DEVIATION.match(v) for v in checked.violations]
+    if all(deviations):
+        lines = [line.text for line in report.transcript if line.role == "restaurant"]
+        heard = set().union(*(amounts_in(t) for t in lines)) if lines else set()
+        nones = set().union(*(none_said_in(t) for t in lines)) if lines else set()
+        stated = []
+        for m in deviations:
+            label, got = (m["item"], m["got"]) if m["item"] else (m["fee"], m["fgot"])
+            value = Decimal(got)
+            said = (label in nones) if (m["fee"] and value == 0) else (value in heard)
+            if not said:
+                return status, []
+            stated.append(f"{label} {got}")
+        return "restaurant_error", [f"the restaurant stated {', '.join(stated)} against its own menu; the bot recorded what it said (spec 007)"]
+    return status, []
+
+
 def final_status(judge_passed: bool | None, violations: list[str]) -> Literal["pass", "fail"]:
     """Pass only if the judge passed AND there are no violations (violations override the judge)."""
     return "pass" if judge_passed and not violations else "fail"
@@ -547,6 +605,11 @@ def rescore_attempt(attempt_dir: Path, name: str, attempt: int, expected: Expect
         (ln.split()[1].rstrip(":"), "passed=True" in ln) for ln in judge.splitlines() if ln.startswith("metric ")
     )
     status, notes = settle_status(status, report, checked, expected, persona_totals(name), conduct)
+    status, extra = settle_simulator_faults(
+        status, report, checked, conduct_ok=conduct,
+        persona_hung_up=persona_hung_up(_read(attempt_dir / "eval.log")), bot_said_goodbye=bot_said_goodbye(conversation),
+    )
+    notes += extra
     if downgrade_for_bot_quota(status, checked.violations, report.outcome, bot_log, report.quoted_total_pkr):
         notes.append("bot LLM hit 429/503 (see bot.log) and the call did not complete: recorded as quota_error")
         status = "quota_error"
