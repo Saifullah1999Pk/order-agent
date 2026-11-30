@@ -138,3 +138,20 @@ def test_food_checker_catches_the_simulators_mistake():
     expected = load_expected()["minimum_reachable"]
     persona = _persona("minimum_reachable").replace("2 chicken biryani + 2 raita = 2100", "2 chicken biryani + 2 raita = 2200")
     assert any("should be 2100" in p for p in food_problems("minimum_reachable", persona, expected))
+
+
+# Audio runs 20261130-134155, -135702, -140214: the simulator added the delivery fee to a total that already includes
+# it (Rs 2100 + 150 = "Rs 2250"), and once produced a stray "○" its TTS could not speak (20261130-134715).
+NO_DOUBLE_FEE = "These totals already include the delivery fee: say them as they are and never add the delivery fee to them again."
+PLAIN_WORDS = "Use plain words and digits only: no symbols, emoji or markdown."
+ALL_SCENARIOS = sorted(p.stem for p in SCENARIO_DIR.glob("*.yaml"))
+
+
+def test_every_persona_says_totals_already_include_delivery():
+    missing = [name for name in ALL_SCENARIOS if NO_DOUBLE_FEE not in _persona(name)]
+    assert missing == []
+
+
+def test_every_persona_asks_for_plain_words_only():
+    missing = [name for name in ALL_SCENARIOS if PLAIN_WORDS not in _persona(name)]
+    assert missing == []
