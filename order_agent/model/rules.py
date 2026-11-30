@@ -292,7 +292,9 @@ class OrderSession:
             if self.minimum_order_pkr is not None and (eff is None or self._has_unpriced()):
                 return ToolResult(False, f"Refused: your brief wants {line.quantity} x {line.item} and {filled} are already in the cart, and a {_fmt(self.minimum_order_pkr)} PKR minimum order applies, but an item has no price yet so the food subtotal is unknown. Ask the restaurant for each item's price to check the minimum order (set_price), then add at most what the minimum needs.")
             if not self._below_minimum():
-                return ToolResult(False, f"Refused: your brief wants {line.quantity} x {line.item} and {filled} are already in the cart, so adding {quantity} more goes over. Add at most {line.quantity - filled}.")
+                room = line.quantity - filled
+                advice = f"Add at most {room}." if room > 0 else "It is full: do not add more."  # never "at most -2" (20261129-164144)
+                return ToolResult(False, f"Refused: your brief wants {line.quantity} x {line.item} and {filled} are already in the cart, so adding {quantity} more goes over. {advice}")
             room = max(0, line.quantity - filled)
             extra = quantity - room
             shortfall = self.minimum_order_pkr - self._items_total()
