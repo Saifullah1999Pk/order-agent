@@ -50,3 +50,13 @@ The Ollama judge marked all 5 as fails, but rated the goal achieved (P = 0.95 to
   - In `152629`, the staff said "1200, 45 minutes" (its 1-biryani row), and the bot recorded Rs 1200 as the biryani's unit price. That is a bot misreading: the number was said, but not as that item's price.
   - In `153555`, the staff answered "no." to the fee, tax and minimum question, and the zero rule left the bot asking until max turns. Fixed afterwards (the bare "no" fix above). **Not yet confirmed live.**
 - The last four calls (`154123` to `154857`) are **invalid**: the bot's Gemini daily quota ran out (429 `GenerateRequestsPerDayPerProjectPerModel` on both models).
+
+## Confirming the bare-"no" fix (2026-11-30 evening)
+
+- **Gemini's daily quota was used up**, so terse_staff ran 3 times with the bot on **Groq** (`ORDER_AGENT_LLM_PROVIDER=groq`, `qwen/qwen3.8-27b`). This is not our normal Gemini bot. The fix is in our code, not the model.
+  - `20261130-163113` and `163351`: ordered at Rs 2100. Correct.
+  - `162800`: the simulator hung up ("end_call") before the bot confirmed.
+  - In all three, the staff happened to say "no tax. no minimum." in full, so the bare "no" did not come up.
+- **Deterministic replay instead:** `tests/test_http_terse_bare_no.py` drives the looping conversation (`20261130-153555`) through the HTTP head, with the restaurant's bare "no." and only the agent's tool calls scripted.
+  - It reaches a confirmed order on the current code.
+  - It **fails on the code before the fix** (`36853e4`), at the step where the real call got stuck. Checked by swapping `rules.py` back temporarily.
