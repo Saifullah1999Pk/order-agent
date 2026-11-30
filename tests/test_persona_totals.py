@@ -155,3 +155,28 @@ def test_every_persona_says_totals_already_include_delivery():
 def test_every_persona_asks_for_plain_words_only():
     missing = [name for name in ALL_SCENARIOS if PLAIN_WORDS not in _persona(name)]
     assert missing == []
+
+
+def test_totals_rows_never_exceed_the_brief_outside_the_minimum_scenarios():
+    """Audio runs 20261130-143927 and -144333: for 2 biryani + 1 raita (Rs 2100) the simulator quoted the
+    neighbouring "2 chicken biryani + 2 raita = 2250" row, an order the brief can never make (raita: 1, optional).
+    Outside the two minimum scenarios (where extra raita is the point), a row may not order more of an item than
+    the brief's line allows."""
+    from order_agent.model.brief import load_brief
+    from order_agent.model.matching import match_line
+
+    expectations = load_expected()
+    found = []
+    for name in ALL_SCENARIOS:
+        if name in MINIMUM_FOOD_PKR:
+            continue
+        brief = load_brief(Path(__file__).parent.parent / expectations[name].brief)
+        match = TOTALS.search(_persona(name))
+        for clause in match["body"].split("; "):
+            order = CLAUSE.match(clause)["order"]
+            for term in order.split(" + "):
+                m = TERM.match(term.strip())
+                line = match_line(brief, m["name"])
+                if line is not None and int(m["qty"]) > line[0].quantity:
+                    found.append(f"{name}: {clause!r} orders {m['qty']} x {m['name']} (brief allows {line[0].quantity})")
+    assert found == []

@@ -638,8 +638,11 @@ def test_passing_status_is_never_changed():
 def test_persona_totals_reads_the_committed_totals_line():
     from order_agent.evaltools.suite import persona_totals
 
-    assert {Decimal(x) for x in ("1950", "2100", "2250", "2400")} <= persona_totals("happy_path")
+    assert {Decimal(x) for x in ("1950", "2100")} <= persona_totals("happy_path")
     assert Decimal("1250") not in persona_totals("happy_path")
+    # The 2- and 3-raita rows (2250, 2400) were removed: the brief allows 1 raita, and the simulator kept quoting the
+    # 2250 row for 2 biryani + 1 raita (audio runs 20261130-143927, -144333). A quoted 2250 is now a restaurant error.
+    assert Decimal("2250") not in persona_totals("happy_path")
     assert Decimal("1950") in persona_totals("terse_staff")
 
 
