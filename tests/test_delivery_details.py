@@ -91,7 +91,7 @@ def test_guard_reports_spoken_sentences_but_not_dropped_ones():
     guard = SpokenTextGuard(on_spoken=spoken.append)
     asyncio.run(guard(f"My number is {CALLBACK}.", "sentence"))
     asyncio.run(guard("oz.py:1: UserWarning: over budget", "sentence"))  # dropped: never said
-    assert spoken == [f"My number is {CALLBACK}."]
+    assert spoken == ["My number is 0 3 0 0, 0 0 0 0 0 0 0."]  # reported as spoken: phone digits are spelled out
 
 
 def test_pipeline_reports_spoken_sentences_to_the_controller():

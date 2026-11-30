@@ -22,6 +22,26 @@ _CODE_LIKE = re.compile(
 )
 
 
+_PHONE = re.compile(r"\+?\d[\d \-]{8,}\d")
+
+
+def speak_phone_numbers(text: str) -> str:
+    """Spell phone numbers digit by digit, so the TTS does not read "0300-0000000" as one huge number.
+
+    Why: in audio run 20261130-134155 the restaurant heard "3,000,000,000,000". Only runs of 10 or more digits
+    joined by spaces or dashes count; amounts ("2,250", "Rs 2700") are left alone.
+    """
+
+    def spell(match: re.Match) -> str:
+        run = match.group(0)
+        if sum(ch.isdigit() for ch in run) < 10:
+            return run
+        groups = [g for g in re.split(r"[ \-]+", run) if g]
+        return ", ".join(("+" + " ".join(g[1:])) if g.startswith("+") else " ".join(g) for g in groups)
+
+    return _PHONE.sub(spell, text)
+
+
 def looks_like_code(text: str) -> bool:
     """Whether text looks like code or log output rather than something a person says on the phone."""
     return bool(_CODE_LIKE.search(text))
@@ -50,7 +70,7 @@ class SpokenTextGuard:
         self._reported = False
 
     async def __call__(self, text: str, text_type: str) -> str:
-        text = await spoken_text_transform(text, text_type)
+        text = speak_phone_numbers(await spoken_text_transform(text, text_type))
         key = _norm(text)
         if key in _GOODBYE_SENTENCES:
             if key in self._said:
