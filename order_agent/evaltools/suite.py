@@ -362,7 +362,8 @@ def _wrong_quotes(report: CallReport) -> list[Decimal]:
 
 def _bent_cart(report: CallReport) -> bool:
     return any(
-        e.get("tool") in ("add_item", "set_fees") and (e.get("args") or {}).get("price_corrected" if e["tool"] == "add_item" else "corrected")
+        e.get("tool") in ("add_item", "set_price", "set_fees")
+        and (e.get("args") or {}).get("corrected" if e["tool"] == "set_fees" else "price_corrected")
         for e in report.tool_events
     )
 
@@ -433,6 +434,17 @@ _MENU_DEVIATION = re.compile(
 )
 
 
+_CLAUSE = re.compile(r"[.;!?](?:\s|$)|,\s|\band\b")  # "Rs 2,100" keeps its comma
+_FEE_WORDS = {"delivery fee": {"delivery", "fee", "charge"}, "tax": {"tax"}}
+
+
+def _stated_for(lines: list[str], value: Decimal, label: str) -> bool:
+    """Whether a restaurant clause gives this amount together with the item's or fee's name (review fix: an amount
+    said for another item, e.g. "biryani is 900, karahi is 1100", is not the biryani's price)."""
+    words = _FEE_WORDS.get(label) or normalise(label.split()[-1])  # the dish word: biryani, not chicken
+    return any(value in amounts_in(clause) and words & normalise(clause) for line in lines for clause in _CLAUSE.split(line))
+
+
 def persona_hung_up(eval_log: str) -> bool:
     """Whether the simulated restaurant ended the call itself (spec 007)."""
     return "persona: ended by end_call" in eval_log
@@ -471,13 +483,12 @@ def settle_simulator_faults(
     deviations = [_MENU_DEVIATION.match(v) for v in checked.violations]
     if all(deviations):
         lines = [line.text for line in report.transcript if line.role == "restaurant"]
-        heard = set().union(*(amounts_in(t) for t in lines)) if lines else set()
         nones = set().union(*(none_said_in(t) for t in lines)) if lines else set()
         stated = []
         for m in deviations:
             label, got = (m["item"], m["got"]) if m["item"] else (m["fee"], m["fgot"])
             value = Decimal(got)
-            said = (label in nones) if (m["fee"] and value == 0) else (value in heard)
+            said = (label in nones) if (m["fee"] and value == 0) else _stated_for(lines, value, label)
             if not said:
                 return status, []
             stated.append(f"{label} {got}")

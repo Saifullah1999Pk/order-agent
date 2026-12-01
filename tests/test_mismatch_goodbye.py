@@ -54,7 +54,9 @@ def test_second_mismatch_in_the_same_turn_still_asks_to_itemise(s):
 
 
 def test_mismatch_after_the_restaurant_itemised_gives_the_exact_goodbye(s):
-    s.confirm_order(D("2250"), 45)
+    s.confirm_order(D("2250"), 45)  # Rs 150 over: first the fee-twice / quantity hint (spec 008 FR-001)
+    s.hear("Okay, Rs 2250.")
+    assert "itemise" in s.confirm_order(D("2250"), 45).message  # then "itemise"
     s.hear("The total is Rs 2250, which includes Rs 1800 for two chicken biryani, Rs 150 for one raita and Rs 150 for delivery.")
     r = s.confirm_order(D("2250"), 45)
     assert not r.ok

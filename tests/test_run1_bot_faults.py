@@ -107,6 +107,8 @@ def test_the_quantity_hint_is_not_given_after_the_restaurant_was_told(brief):
     s = _live(brief)
     _karahi_order(s)
     s.confirm_order(D("1400"), 45)
+    s.hear("Okay, Rs 1400.")
+    assert s.confirm_order(D("1400"), 45).message == TOTAL_MISMATCH  # the restaurant answered the hint: now itemise
     s.hear("Chicken karahi is Rs 1100, raita is Rs 150, and the delivery fee is Rs 150. The total is Rs 1400.")
     r = s.confirm_order(D("1400"), 45)
     assert not r.ok and MISMATCH_GOODBYE in r.message

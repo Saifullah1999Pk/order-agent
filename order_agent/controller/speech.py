@@ -94,8 +94,12 @@ class SpokenTextGuard:
             self._said.add(key)
             for i, (sentences, callback) in enumerate(self._lines):
                 if callback is not None and i not in self._reported and self._said >= sentences:
-                    self._reported.add(i)
-                    callback()
+                    if callback() is False:
+                        # Ignored (e.g. the closing line before the order was confirmed): it may be said, and
+                        # reported, again later, instead of being swallowed as a repeat (review fix 2026-12-01).
+                        self._said -= sentences
+                    else:
+                        self._reported.add(i)
         if text.strip() and self._on_spoken is not None:
             self._on_spoken(text)
         return text

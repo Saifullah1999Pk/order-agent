@@ -9,7 +9,8 @@ the working tree's rules and once with the rules at --base (default HEAD), and t
 disagree is printed for each call. Free and offline: use it before spending live quota on a fix.
 
 Only the first difference per call means anything: after it, the real bot would have reacted differently.
-Calls whose tool calls cannot be placed in time (e.g. a controller-only refusal) are skipped.
+Calls whose tool calls cannot be matched to the bot log are skipped. A refusal the controller made itself (the
+same-turn guard) is replayed as a plain tool call, so it can show up as a difference on both sides.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from pathlib import Path
 CALL = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+).*Calling function \[(\w+):")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 TOOL_NAME = {"end_call": "end"}
+ROOT = Path(__file__).resolve().parent
 
 
 def _dec(value):
@@ -64,7 +66,7 @@ def replay(results: Path) -> dict[str, list[dict]]:
     for attempt in sorted(results.glob("*/*/attempt-*")):
         reports = sorted(glob.glob(str(attempt / "[0-9]*.json")))  # the report (named by its time)
         log = attempt / "bot.log"
-        brief_path = Path("evals/briefs") / f"{attempt.parent.name}.yaml"
+        brief_path = ROOT / "evals" / "briefs" / f"{attempt.parent.name}.yaml"
         if not reports or not log.exists() or not brief_path.exists():
             continue
         report = json.loads(Path(reports[0]).read_text(encoding="utf-8"))
@@ -98,14 +100,14 @@ def replay(results: Path) -> dict[str, list[dict]]:
 def _replay_at(rev: str, results: Path) -> dict[str, list[dict]]:
     """Replay with the order_agent package as it was at a git revision (in a subprocess)."""
     with tempfile.TemporaryDirectory() as tmp:
-        archive = subprocess.run(["git", "archive", rev, "order_agent"], check=True, capture_output=True).stdout
+        archive = subprocess.run(["git", "archive", rev, "order_agent"], check=True, capture_output=True, cwd=ROOT).stdout
         tarfile.open(fileobj=BytesIO(archive)).extractall(tmp, filter="data")
         code = (
             "import json, sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import replay_calls as r; "
             "print(json.dumps(r.replay(Path(sys.argv[2]))))"
         )
         done = subprocess.run([sys.executable, "-c", code, tmp, str(results)], check=True, capture_output=True, text=True,
-                              encoding="utf-8", cwd=Path(__file__).parent)
+                              encoding="utf-8", cwd=ROOT)
         return json.loads(done.stdout)
 
 
@@ -114,8 +116,11 @@ def main() -> None:
     parser.add_argument("--base", default="HEAD", help="git revision to compare the working tree's rules with (default HEAD)")
     parser.add_argument("--results", default="evals/results", help="folder of saved runs")
     args = parser.parse_args()
-    results = Path(args.results)
+    results = Path(args.results).resolve()
     base, now = _replay_at(args.base, results), replay(results)
+    missing = sorted(set(base) ^ set(now))
+    for call in missing:
+        print(f"{call}: replayed on one side only ({'now' if call in now else args.base})")
     differ = 0
     for call in sorted(now):
         for a, b in zip(base.get(call, []), now[call]):
@@ -125,7 +130,7 @@ def main() -> None:
                 print(f"    {args.base}: ok={a['ok']} {a['message'][:160]}")
                 print(f"    now:  ok={b['ok']} {b['message'][:160]}")
                 break
-    print(f"{len(now)} calls replayed; {differ} act differently from {args.base}.")
+    print(f"{len(now)} calls replayed; {differ} act differently from {args.base}; {len(missing)} on one side only.")
 
 
 if __name__ == "__main__":

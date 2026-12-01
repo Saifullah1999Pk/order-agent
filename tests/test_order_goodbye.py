@@ -37,7 +37,7 @@ def test_the_line_is_the_two_sentences():
 def test_a_confirmed_order_gives_the_exact_closing_line(brief):
     r = _confirmed(OrderSession(brief, NOW, listen=True))
     assert f'say exactly "{ORDER_GOODBYE}"' in r.message
-    assert "ends by itself" in r.message
+    assert 'then call end_call with outcome "ordered"' in r.message
 
 
 def test_hanging_up_silently_after_confirming_is_refused_once(brief):

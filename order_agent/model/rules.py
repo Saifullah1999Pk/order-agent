@@ -59,11 +59,13 @@ END_MISMATCH = f'say exactly "{MISMATCH_GOODBYE}" and call end_call with outcome
 # "no delivery fee". "No problem, ..." is not a "no".
 _NO = r"\bno\b(?!\s+problem)[^.?!\d]{0,30}"
 _AFTER = r"(?![^.?!,;]{0,14}\d)"  # "No, the delivery fee is Rs 150" is not "no delivery fee" (an amount follows)
+_IS_ZERO = r"\s+(?:is|of)\s+(?:rs\.?\s*)?(?:zero|0|nil|nothing)\b"  # "the minimum order is zero" (replay 20261130-122949)
 _NONE_SAID = {
     "delivery fee": re.compile(_NO + r"\b(?:delivery\s+)?(?:fee|charge)\b" + _AFTER + r"|\bfree\s+delivery\b|\bdelivery\s+is\s+free\b"
+                               r"|\b(?:delivery\s+)?(?:fee|charge)" + _IS_ZERO +
                                r"|\bdon[’']?t\s+charge\s+(?:for\s+)?delivery\b|\bwithout\s+(?:a\s+|any\s+)?delivery\s+(?:fee|charge)\b", re.I),
-    "tax": re.compile(_NO + r"\btax\b" + _AFTER + r"|\bdon[’']?t\s+charge\s+(?:any\s+)?tax\b|\btax[- ]free\b|\bwithout\s+tax\b", re.I),
-    "minimum order": re.compile(_NO + r"\bminimum\b" + _AFTER + r"|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b", re.I),
+    "tax": re.compile(_NO + r"\btax\b" + _AFTER + r"|\btax" + _IS_ZERO + r"|\bdon[’']?t\s+charge\s+(?:any\s+)?tax\b|\btax[- ]free\b|\bwithout\s+tax\b", re.I),
+    "minimum order": re.compile(_NO + r"\bminimum\b" + _AFTER + r"|\bminimum(?:\s+order)?" + _IS_ZERO + r"|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b", re.I),
 }
 
 # What an agent line asks about, so a bare "no" in the restaurant's reply can answer it (terse_staff 20261130-153555).
@@ -72,6 +74,9 @@ _ASKS = {
     "tax": re.compile(r"\btax\b", re.I),
     "minimum order": re.compile(r"\bminimum\b", re.I),
 }
+# Review fix 2026-12-01: only a question about whether something exists. "Does that total include the delivery
+# fee?" or "The fee is 150, right?" answered "no" does not mean there is no fee.
+_EXISTS = re.compile(r"\b(?:is\s+there|are\s+there|any|do\s+you\s+(?:charge|have)|there\s+is|there's|whether|if\s+there)\b", re.I)
 _BARE_NO = re.compile(r"\s*(?:no|nope|none|nah)\b[\s.!,]*(?:there\s+is\s*n[o']t(?:\s+any)?|none|thanks?|thank\s+you)?[\s.!]*", re.I)
 
 
@@ -84,8 +89,17 @@ _TOTAL_TALK = re.compile(r"\b(?:total\w*|subtotal|order|comes?\s+to|altogether|a
 
 
 def none_said_in(text: str) -> set[str]:
-    """Which of "delivery fee", "tax", "minimum order" this line says is none (without the bare-"no" context)."""
-    return {what for what, pattern in _NONE_SAID.items() if pattern.search(text)}
+    """Which of "delivery fee", "tax", "minimum order" this line says is none (without the bare-"no" context).
+
+    An amount later in the same clause, in digits or words, means it is not none: "No, the delivery fee is one
+    hundred and fifty rupees" (review fix 2026-12-01; _AFTER only sees digits)."""
+    out = set()
+    for what, pattern in _NONE_SAID.items():
+        for m in pattern.finditer(text):
+            if not amounts_in(re.split(r"[.?!,;]", text[m.end():], maxsplit=1)[0]) - {Decimal(0)}:  # a zero does not cancel it
+                out.add(what)
+                break
+    return out
 
 
 def _bare_no(text: str) -> bool:
@@ -114,7 +128,8 @@ class OrderSession:
         self._said_none: set[str] = set()  # "delivery fee" / "tax" / "minimum order" the restaurant said is none
         self._asked: frozenset[str] = frozenset()  # what the agent's latest question asked about (for a bare "no")
         self._restaurant_lines = 0  # how many restaurant lines have been heard (for the mismatch goodbye)
-        self._mismatch_at: int | None = None  # restaurant lines heard at the first total mismatch
+        self._mismatch_at: int | None = None  # restaurant lines heard at the first "itemise" refusal
+        self._hint_at: int | None = None  # restaurant lines heard when the quantity/fee hint was given (spec 008 FR-001)
         self._lines: list[str] = []  # what the restaurant said, line by line (spec 008 FR-003)
         self._unit_asked: dict[tuple[frozenset[str], Decimal], int] = {}  # (item, price) -> restaurant lines when asked
         self._give_up_refused = False  # spec 008 FR-002: the complete-order refusal is given once
@@ -166,7 +181,8 @@ class OrderSession:
             self._callback_given = True
         asked = frozenset(what for what, pattern in _ASKS.items() if pattern.search(text))
         if asked:
-            self._asked = asked
+            exists = bool(_EXISTS.search(text)) and not re.search(r"\d|includ", text, re.I)
+            self._asked = asked if exists else frozenset()
         house_and_street = re.sub(r"[^a-z0-9]", "", "".join(self.brief.delivery_address.split(",")[:2]).lower())
         if house_and_street and house_and_street in re.sub(r"[^a-z0-9]", "", text.lower()):
             self._address_given = True
@@ -176,7 +192,7 @@ class OrderSession:
         self._heard |= amounts_in(text)
         self._restaurant_lines += 1
         self._lines.append(text)
-        self._said_none |= {what for what, pattern in _NONE_SAID.items() if pattern.search(text)}
+        self._said_none |= none_said_in(text)
         if self._asked and _bare_no(text):
             # A bare "no" answers what the agent just asked; to a combined question it does not tell the delivery fee
             # (spec 002 FR-011, spec 004 FR-014): the agent must ask for the fee on its own.
@@ -709,9 +725,14 @@ class OrderSession:
             if self._listen and self._mismatch_at is not None and self._restaurant_lines > self._mismatch_at:
                 # The restaurant has spoken since the first mismatch (asked to itemise) and the total still does not match.
                 return ToolResult(False, f"Refused: the restaurant's total still does not match the prices and fees it gave, even after you asked it to check. Do not argue and do not work out a total yourself; {END_MISMATCH}.")
+            hint = self._quantity_fit(quoted)
+            if hint and self._mismatch_at is None and (self._hint_at is None or self._restaurant_lines == self._hint_at):
+                # The hint first; once the restaurant has answered it, "itemise"; then the goodbye (review fix).
+                self._hint_at = self._restaurant_lines
+                return ToolResult(False, hint)
             if self._mismatch_at is None:
                 self._mismatch_at = self._restaurant_lines
-            return ToolResult(False, self._quantity_fit(quoted) or TOTAL_MISMATCH)
+            return ToolResult(False, TOTAL_MISMATCH)
 
         if self._below_minimum():
             return ToolResult(False, self._minimum_refusal())
@@ -726,7 +747,7 @@ class OrderSession:
         self.quoted_total_pkr = quoted
         self.confirmed_at_total_only = total_only
         self.delivery_eta = eta
-        return ToolResult(True, f'Order confirmed at {_fmt(quoted)} PKR, delivery by about {eta:%H:%M}. Now say exactly "{ORDER_GOODBYE}" to the restaurant, once; the call ends by itself after it.')
+        return ToolResult(True, f'Order confirmed at {_fmt(quoted)} PKR, delivery by about {eta:%H:%M}. Now say exactly "{ORDER_GOODBYE}" to the restaurant, once, then call end_call with outcome "ordered".')
 
     def _unneeded_excess(self) -> str:
         """Describe over-filled lines if the minimum doesn't need the extra, else ''."""
@@ -771,7 +792,7 @@ class OrderSession:
             return ToolResult(False, "Refused: you can only end as 'ordered' after confirm_order succeeds. Confirm the order with the restaurant first, or end as not_ordered if you can't.")
         if outcome == "ordered" and self._listen and not self._spoke_after_confirm and not self._silent_end_refused:
             self._silent_end_refused = True  # spec 009 FR-003: once only, so an order never becomes a dropped call
-            return ToolResult(False, f'Refused: you have not answered the restaurant since the order was confirmed. Say exactly "{ORDER_GOODBYE}" first; the call ends by itself after it.')
+            return ToolResult(False, f'Refused: you have not answered the restaurant since the order was confirmed. Say exactly "{ORDER_GOODBYE}" first, then call end_call again.')
         if outcome == "not_ordered" and self.state == "confirmed":
             return ToolResult(False, "Refused: the order is already confirmed, so it can't end as not_ordered. End with outcome 'ordered'.")
         if outcome == "not_ordered" and self._gives_up_too_early():
@@ -780,7 +801,7 @@ class OrderSession:
                 "Refused: your order is complete, every price and fee is recorded, it fits your budget and any minimum order, "
                 "and you have not tried to confirm it. Do not give up yet and do not state a total yourself: read your order back "
                 f"({self._order_text()}), ask the restaurant for the total and the delivery time, then call confirm_order with what "
-                "they say. If the restaurant truly cannot take the order, tell them politely and call end_call again."
+                "they say. If the restaurant cannot deliver in time or truly cannot take the order, tell them politely and call end_call again."
             ))
         self.state = "ended"
         return ToolResult(True, f"Call ended as {outcome}: {reason}")

@@ -911,3 +911,37 @@ def test_live_run_applies_the_simulator_fault_rules():
 
     src = inspect.getsource(run_suite._run_attempt)
     assert "settle_simulator_faults(" in src and "persona_hung_up(" in src and "bot_said_goodbye(" in src
+
+
+# Review fixes (2026-12-01): the spec 007 labels must not excuse a bot mistake.
+
+
+def test_another_items_price_recorded_for_an_item_stays_a_fail():
+    """The restaurant said biryani 900 and karahi 1100; the bot recorded biryani at 1100: a bot error."""
+    r = make_report(items=[item("chicken biryani", "2", "1100")], total="2350", quoted="2350",
+                    transcript=[_line("restaurant", "Biryani is 900, karahi is 1100.")])
+    checked = check_report_full(r, priced())
+    assert checked.violations == ["price for chicken biryani was 1100, menu says 900"]
+    assert settle_simulator_faults("fail", r, checked, conduct_ok=True, persona_hung_up=False, bot_said_goodbye=True)[0] == "fail"
+
+
+def test_a_fee_amount_said_for_something_else_stays_a_fail():
+    r = make_report(total="2050", quoted="2050", delivery_fee_pkr=Decimal("250"),
+                    transcript=[_line("restaurant", "Raita is 250. Delivery is extra.")])
+    checked = check_report_full(r, priced())
+    assert checked.violations == ["delivery fee was 250, menu says 150"]
+    assert settle_simulator_faults("fail", r, checked, conduct_ok=True, persona_hung_up=False, bot_said_goodbye=True)[0] == "fail"
+
+
+def test_a_set_price_correction_counts_as_a_bent_cart():
+    events = [{"tool": "set_price", "args": {"name": "chicken biryani", "unit_price_pkr": "1150", "price_corrected": True}, "ok": True, "message": ""}]
+    r = make_report(items=[item("chicken biryani", "2", "1150")], total="2450", quoted="2450", tool_events=events,
+                    transcript=[_line("restaurant", "Chicken biryani is Rs 1150 each.")])
+    assert settle_simulator_faults("fail", r, check_report_full(r, priced()), conduct_ok=True, persona_hung_up=False, bot_said_goodbye=True)[0] == "fail"
+
+
+def test_a_shared_word_like_chicken_does_not_tie_a_price_to_the_wrong_dish():
+    r = make_report(items=[item("chicken biryani", "2", "1100")], total="2350", quoted="2350",
+                    transcript=[_line("restaurant", "Chicken biryani is sold out today. Chicken karahi is 1100.")])
+    checked = check_report_full(r, priced())
+    assert settle_simulator_faults("fail", r, checked, conduct_ok=True, persona_hung_up=False, bot_said_goodbye=True)[0] == "fail"
