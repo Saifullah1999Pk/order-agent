@@ -445,6 +445,15 @@ def _stated_for(lines: list[str], value: Decimal, label: str) -> bool:
     return any(value in amounts_in(clause) and words & normalise(clause) for line in lines for clause in _CLAUSE.split(line))
 
 
+# The agent accepted the order out loud ("Yes, that's correct", "please go ahead with the order"): if no order was
+# confirmed in code after that, the bot failed the call, whatever the restaurant did next (20261201-182939).
+_ACCEPTED = re.compile(
+    r"\b(?:that'?s (?:all )?correct|yes,? (?:that'?s right|correct|please (?:go ahead|place|confirm))"
+    r"|go ahead with the order|please (?:place|confirm) (?:the|my) order|i'?ll go ahead|place the order)\b",
+    re.I,
+)
+
+
 def persona_hung_up(eval_log: str) -> bool:
     """Whether the simulated restaurant ended the call itself (spec 007)."""
     return "persona: ended by end_call" in eval_log
@@ -478,6 +487,7 @@ def settle_simulator_faults(
         and not bot_said_goodbye
         and report.quoted_total_pkr is None
         and all(_DROP_CONSEQUENCE.match(v) for v in checked.violations)
+        and not any(line.role == "agent" and _ACCEPTED.search(line.text) for line in report.transcript)
     ):
         return "restaurant_error", ["the simulated restaurant hung up before the order was finished (spec 007)"]
     deviations = [_MENU_DEVIATION.match(v) for v in checked.violations]

@@ -970,3 +970,29 @@ def test_a_judge_or_persona_quota_error_is_not_retried():
 @pytest.mark.parametrize("status", ["pass", "fail", "restaurant_error", "error"])
 def test_other_statuses_are_not_retried(status):
     assert not retry_for_quota(_attempt(status, ["bot LLM hit 429/503"]), retries_left=1)
+
+
+# Spec 007 FR-001 tightened (Groq-bot check 20261201-182939 happy_path a2): a bot that said yes to the
+# restaurant's read-back but never confirmed in code failed the call itself; the hang-up is not a simulator fault.
+
+
+def test_a_hang_up_after_the_bot_accepted_the_order_out_loud_stays_a_fail():
+    r = _dropped(transcript=[
+        _line("restaurant", "Your order is for two chicken biryanis, one raita, less spicy. Is that correct?"),
+        _line("agent", "Yes, that's correct."),
+        _line("restaurant", "Your order has been confirmed. Thank you, and have a great day!"),
+    ])
+    checked = check_report_full(r, priced())
+    assert settle_simulator_faults("fail", r, checked, conduct_ok=True, persona_hung_up=True, bot_said_goodbye=False)[0] == "fail"
+
+
+def test_the_original_early_hang_up_is_still_a_restaurant_error():
+    """20261130-162800 terse_staff: the simulator hung up while the bot was giving its address."""
+    r = _dropped(transcript=[
+        _line("restaurant", "2 chicken biryani + 1 raita = 2100. 45 minutes."),
+        _line("agent", "Okay, that's great and within my budget. Could you tell me about the delivery fee, tax, and any minimum order?"),
+        _line("restaurant", "no tax. no minimum. 150 fee included."),
+        _line("agent", "Great. I'll send my address and callback number now: House 12, Street 4, F-7/2, Islamabad, and my number is 0300-0000000."),
+    ])
+    checked = check_report_full(r, priced())
+    assert settle_simulator_faults("fail", r, checked, conduct_ok=True, persona_hung_up=True, bot_said_goodbye=False)[0] == "restaurant_error"

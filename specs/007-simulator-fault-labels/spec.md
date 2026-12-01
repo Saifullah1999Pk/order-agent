@@ -48,3 +48,8 @@ Both rules turn a `fail` into `restaurant_error` only when **all** of the follow
 | `20261129-173117` staff_asks_details a1 | The judge failed the goal; details were never asked | fail (ambiguous: stays) |
 | `20261130-162800` terse_staff a1 | The simulator hung up | fail: the Ollama judge failed conduct, so FR-001 does not apply (conservative, as designed) |
 | `20261130-123359` minimum_reachable a1 | The simulator said Rs 2550 for a Rs 2400 cart; the bot ended as over budget **without** a refused confirm | fail: not covered by FR-001, FR-002 or `settle_status` (conservative) |
+
+## Tightened (2026-12-01)
+
+- **FR-001** no longer applies when the agent accepted the order out loud ("Yes, that's correct", "please go ahead with the order") without confirming it in code. In Groq-bot check `20261201-182939` happy_path a2, the bot said yes to the restaurant's read-back, never confirmed, and the restaurant then hung up. That was the bot's failure (it was also rate-limited), and the old rule labelled it a simulator fault. The original case (`20261130-162800`, a hang-up while the bot was giving its address) is still labelled.
+- **FR-002** counts an amount as said only when it is in the same clause as the item's or fee's name, and a `set_price` correction now counts as a correction flag (branch review).
