@@ -46,6 +46,18 @@ Scored run 1 passed 9 of 11 scenarios. Every failed attempt was read by hand:
 
 Also seen, and not changed here: after confirm_order succeeds, the bot often ends the call without saying anything back (minimum_reachable above; happy_path run 1 a1).
 
+## Replay of all saved calls (offline, 2026-12-01)
+
+`replay_calls.py` replays every saved call: the real lines and tool calls, in their real order. It runs them through the rules before this spec (`82a66fe`) and after it. **378 calls were replayed, and 8 act differently. Every one of the 8 is a call that went wrong:**
+- the 4 quantity/fee mismatches;
+- minimum_reachable run-1 a2 (FR-002);
+- terse_staff run-1 a2 (FR-003);
+- the two price_drop_optional calls (FR-005).
+
+No call that went right would now be refused, including the voice-mode calls with Whisper text.
+
+The replay also showed that 3 of the 4 mismatches were a **delivery fee counted twice** (Rs 2250 for Rs 2100), which only happens to equal one more raita. FR-001 therefore also checks for that: when the difference equals the delivery fee or the tax, the refusal names that possibility and tells the bot to say the fee once. "Each" written into one word by Whisper ("RS900EACH") also counts as a unit price.
+
 ## Non-goals
 
 - Making the bot speak a goodbye line itself when it ends the call silently. The two silent hang-ups above came after FR-001/FR-002 cases; noted as a known limit.

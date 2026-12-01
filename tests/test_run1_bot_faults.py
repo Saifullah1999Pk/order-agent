@@ -335,3 +335,43 @@ def test_without_listening_the_order_need_not_be_said(brief):
     assert s.add_item("chicken biryani", 2, D("1150")).ok
     r = s.set_price("chicken biryani", D("1300"), price_corrected=True)
     assert not r.ok and "over the budget" in r.message
+
+
+# -- FR-001 refinement: a fee counted twice (found by replaying 378 saved calls) ---------------------
+
+
+def _priced(s, raita=True):
+    s.hear("Biryani Rs 900 each, raita Rs 150, delivery fee Rs 150, no tax, no minimum order. The total is Rs 2250. Or Rs 2100.")
+    assert s.add_item("chicken biryani", 2, D("900")).ok
+    if raita:
+        assert s.add_item("raita", 1, D("150")).ok
+    assert s.set_fees(D("150"), D("0")).ok
+    assert s.set_minimum_order(D("0")).ok
+    s.agent_said(DETAILS)
+
+
+def test_a_gap_equal_to_the_fee_and_to_an_item_names_both(brief):
+    """20261130-134155 happy_path: Rs 2250 for a Rs 2100 order (the delivery fee twice, or 2 x raita)."""
+    s = _live(brief)
+    _priced(s)
+    r = s.confirm_order(D("2250"), 45)
+    assert not r.ok
+    assert "delivery fee twice" in r.message and "2 x raita" in r.message
+    assert "the delivery fee is Rs 150, counted once" in r.message
+    assert "itemise" in r.message
+
+
+def test_a_gap_equal_to_the_fee_alone_names_the_fee(brief):
+    s = _live(brief)
+    _priced(s, raita=False)
+    r = s.confirm_order(D("2100"), 45)
+    assert not r.ok
+    assert "delivery fee twice" in r.message and "wrong quantity" not in r.message
+
+
+def test_whisper_run_together_each_counts_as_a_unit_price(brief):
+    """Audio runs: Whisper wrote "RS900EACH" (20261130 audio round one)."""
+    s = _ordered(brief)
+    s.hear("Chicken biryani RS1300EACH.")
+    r = s.add_item("chicken biryani", 2, D("1300"))
+    assert not r.ok and "over the budget" in r.message

@@ -74,7 +74,7 @@ _BARE_NO = re.compile(r"\s*(?:no|nope|none|nah)\b[\s.!,]*(?:there\s+is\s*n[o']t(
 
 # Spec 008 FR-003: whether a line makes an amount the price of one item ("each", "per", "one ...") or is about a
 # total ("your order ... will be Rs 1300", run 20261201-154107). A terse "1950." is neither (20261201-161714).
-_PER_ONE = re.compile(r"\b(?:each|per|apiece|a\s+piece)\b", re.I)
+_PER_ONE = re.compile(r"(?<![a-z])(?:each|per|apiece|a\s+piece)\b", re.I)  # also Whisper's "RS900EACH"
 _NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten"}
 _ONE = re.compile(r"\bone\b", re.I)  # "one chicken biryani is 900"; not in "two biryani and one raita, total 1950"
 _TOTAL_TALK = re.compile(r"\b(?:total\w*|subtotal|order|comes?\s+to|altogether|all\s+together|in\s+all|both|everything|bill)\b", re.I)
@@ -241,15 +241,23 @@ class OrderSession:
             count = gap / item.unit_price_pkr
             if count == count.to_integral_value() and 0 <= item.quantity + count <= 3 * item.quantity + 10:
                 fits.append((item, int(item.quantity + count)))
-        if len(fits) != 1:
+        # The simulator's most common slip is a fee counted twice; it can look like one more item (Rs 2250 for a
+        # Rs 2100 order is the delivery fee twice, and also 2 x raita: replay of 20261130-134155 and others).
+        twice = next((label for label, fee in (("delivery fee", self.delivery_fee_pkr), ("tax", self.tax_pkr)) if fee and gap == fee), None)
+        reasons = []
+        if twice:
+            reasons.append(f"the difference (Rs {_fmt(gap)}) equals the {twice}, so they may have counted the {twice} twice")
+        if len(fits) == 1:
+            item, count = fits[0]
+            fit = f"what your order would cost without {item.name}" if count == 0 else f"what {count} x {item.name} would cost"
+            reasons.append(f"it is {fit}, but your order has {item.quantity} x {item.name}, so they may have the wrong quantity")
+        if not reasons:
             return None
-        item, count = fits[0]
-        fit = f"what your order would cost without {item.name}" if count == 0 else f"what {count} x {item.name} would cost"
+        once = f", and that the {twice} is Rs {_fmt(gap)}, counted once," if twice else ""
         return (
-            f"Refused: the restaurant's total (Rs {_fmt(quoted)}) is {fit}, but your order has {item.quantity} x {item.name}: "
-            f"they may have the wrong quantity. Do not change your order and do not state a total yourself. Tell the restaurant "
-            f"your full order ({self._order_text()}) and ask them for the new total. If it still differs, ask them to itemise it: "
-            "each item with its price, then the delivery fee and tax."
+            f"Refused: the restaurant's total (Rs {_fmt(quoted)}) does not match your order: {'; or '.join(reasons)}. "
+            f"Do not change your order and do not state a total yourself. Tell the restaurant your full order ({self._order_text()}){once} "
+            "and ask them for the new total. If it still differs, ask them to itemise it: each item with its price, then the delivery fee and tax."
         )
 
     def _stated_total(self) -> Decimal:
