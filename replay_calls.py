@@ -79,7 +79,7 @@ def replay(results: Path) -> dict[str, list[dict]]:
         if [t for _, t in calls] != [e["tool"] for e in events]:
             continue
         timeline = [(datetime.fromisoformat(t["at"]), 0, "line", t) for t in report["transcript"]]
-        timeline += [(at, 1, "tool", e) for (at, _), e in zip(calls, events)]
+        timeline += [(at, 1, "tool", e) for (at, _), e in zip(calls, events, strict=True)]
         timeline.sort(key=lambda x: (x[0], x[1]))
         s = OrderSession(load_brief(brief_path), datetime.fromisoformat(report["started_at"]), listen=True)
         steps = []
@@ -123,7 +123,7 @@ def main() -> None:
         print(f"{call}: replayed on one side only ({'now' if call in now else args.base})")
     differ = 0
     for call in sorted(now):
-        for a, b in zip(base.get(call, []), now[call]):
+        for a, b in zip(base.get(call, []), now[call], strict=False):  # only the shared steps
             if a["ok"] != b["ok"] or a["message"] != b["message"]:
                 differ += 1
                 print(f"{call}: {b['tool']} {json.dumps(b['args'])[:100]}")
