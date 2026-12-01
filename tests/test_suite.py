@@ -945,3 +945,28 @@ def test_a_shared_word_like_chicken_does_not_tie_a_price_to_the_wrong_dish():
                     transcript=[_line("restaurant", "Chicken biryani is sold out today. Chicken karahi is 1100.")])
     checked = check_report_full(r, priced())
     assert settle_simulator_faults("fail", r, checked, conduct_ok=True, persona_hung_up=False, bot_said_goodbye=True)[0] == "fail"
+
+
+# Efficiency (2026-12-01): a per-minute quota error from the bot's own LLM is retried, not scored.
+
+from order_agent.evaltools.suite import ScenarioResult, retry_for_quota  # noqa: E402
+
+
+def _attempt(status, notes):
+    return ScenarioResult(name="x", status=status, judge_passed=None, violations=[], report_path=None, llm_requests=None, notes=notes)
+
+
+def test_a_bot_quota_error_is_retried_while_retries_are_left():
+    bot = _attempt("quota_error", ["bot LLM hit 429/503 (see bot.log) and the call did not complete: recorded as quota_error"])
+    assert retry_for_quota(bot, retries_left=1)
+    assert not retry_for_quota(bot, retries_left=0)
+
+
+def test_a_judge_or_persona_quota_error_is_not_retried():
+    """The judge's limit is per day: a retry would only spend the bot's quota again."""
+    assert not retry_for_quota(_attempt("quota_error", ["harness: quota string in judge/persona output"]), retries_left=1)
+
+
+@pytest.mark.parametrize("status", ["pass", "fail", "restaurant_error", "error"])
+def test_other_statuses_are_not_retried(status):
+    assert not retry_for_quota(_attempt(status, ["bot LLM hit 429/503"]), retries_left=1)

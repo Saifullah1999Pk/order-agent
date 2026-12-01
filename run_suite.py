@@ -33,6 +33,7 @@ from order_agent.evaltools.suite import (
     Expected,
     ScenarioResult,
     downgrade_for_bot_quota,
+    retry_for_quota,
     check_report_full,
     classify_error,
     classify_result,
@@ -230,6 +231,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--only", help="scenario name (comma-separated for several)")
     parser.add_argument("--audio", action="store_true", help="audio mode: the simulated restaurant speaks (Kokoro) and the bot is transcribed (Whisper)")
     parser.add_argument("--attempts", type=int, default=3)
+    parser.add_argument("--quota-retries", type=int, default=1,
+                        help="per scenario: re-run an attempt stopped by the bot LLM's rate limit instead of scoring it (default 1)")
+    parser.add_argument("--quota-pause", type=float, default=65.0, help="seconds to wait before such a re-run (default 65)")
     parser.add_argument("--sleep", type=float, default=20.0, help="seconds between attempts and scenarios")
     parser.add_argument("--simulator", metavar="YAML", help="persona LLM config to use instead of evals/simulator.yaml (e.g. evals/simulator-gemini.yaml or evals/simulator-groq.yaml if you have no Ollama)")
     parser.add_argument("--judge", metavar="YAML", help="judge config to use instead of evals/judge.yaml (e.g. evals/judge-ollama.yaml)")
@@ -284,15 +288,23 @@ def main() -> int:
 
     for si, name in enumerate(names):
         results[name] = []
-        for attempt in range(1, args.attempts + 1):
-            print(f"[{name}] attempt {attempt}/{args.attempts}", flush=True)
-            r = run_attempt(name, attempt, expectations[name], run_dir, args.audio, args.simulator, args.judge)
+        scored, runs, retries = 0, 0, args.quota_retries
+        while scored < args.attempts:
+            runs += 1  # each run gets its own attempt-N folder, so a quota-hit run's evidence is kept
+            print(f"[{name}] attempt {runs} ({scored + 1} of {args.attempts} scored)", flush=True)
+            r = run_attempt(name, runs, expectations[name], run_dir, args.audio, args.simulator, args.judge)
             results[name].append(r)
             print(f"  -> {r.status} judge={r.judge_passed} violations={r.violations} notes={r.notes}", flush=True)
             (run_dir / "summary.md").write_text(render_summary(run_id, results, args.attempts), encoding="utf-8")
             if r.status == "pass":
                 break
-            if attempt < args.attempts:
+            if retry_for_quota(r, retries):
+                retries -= 1
+                print(f"  the bot's LLM hit its rate limit: running this attempt again in {args.quota_pause:.0f} s (not scored)", flush=True)
+                time.sleep(args.quota_pause)
+                continue
+            scored += 1
+            if scored < args.attempts:
                 time.sleep(args.sleep)
         print(f"[{name}] {scenario_outcome(results[name], args.attempts)[1]}", flush=True)
         if si < len(names) - 1:

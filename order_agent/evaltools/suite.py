@@ -525,6 +525,13 @@ class ScenarioResult:
     notes: list[str] = field(default_factory=list)
 
 
+def retry_for_quota(result: ScenarioResult, retries_left: int) -> bool:
+    """Whether to run this attempt again instead of scoring it: the bot's own LLM hit a rate limit (Gemini's free
+    tier allows 15 requests a minute; terse calls burst past it, run 20261201-161714). Not for the judge or persona,
+    whose limits are per day, so a retry would only spend the bot's quota again."""
+    return retries_left > 0 and result.status == "quota_error" and any(n.startswith("bot LLM hit") for n in result.notes)
+
+
 def scenario_outcome(attempts: list[ScenarioResult], max_attempts: int) -> tuple[Status, str]:
     """Overall status of a scenario and its label, e.g. "pass (on attempt 2 of 3)"."""
     for a in attempts:
