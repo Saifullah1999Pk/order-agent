@@ -61,11 +61,11 @@ _NO = r"\bno\b(?!\s+problem)[^.?!\d]{0,30}"
 _AFTER = r"(?![^.?!,;]{0,14}\d)"  # "No, the delivery fee is Rs 150" is not "no delivery fee" (an amount follows)
 _IS_ZERO = r"\s+(?:is|of)\s+(?:rs\.?\s*)?(?:zero|0|nil|nothing)\b"  # "the minimum order is zero" (replay 20261130-122949)
 _NONE_SAID = {
-    "delivery fee": re.compile(_NO + r"\b(?:delivery\s+)?(?:fee|charge)\b" + _AFTER + r"|\bfree\s+delivery\b|\bdelivery\s+is\s+free\b"
+    "delivery fee": re.compile(_NO + r"\b(?:delivery\s+)?(?:fee|charge)\b" + r"|\bfree\s+delivery\b|\bdelivery\s+is\s+free\b"
                                r"|\b(?:delivery\s+)?(?:fee|charge)" + _IS_ZERO +
                                r"|\bdon[’']?t\s+charge\s+(?:for\s+)?delivery\b|\bwithout\s+(?:a\s+|any\s+)?delivery\s+(?:fee|charge)\b", re.I),
-    "tax": re.compile(_NO + r"\btax\b" + _AFTER + r"|\btax" + _IS_ZERO + r"|\bdon[’']?t\s+charge\s+(?:any\s+)?tax\b|\btax[- ]free\b|\bwithout\s+tax\b", re.I),
-    "minimum order": re.compile(_NO + r"\bminimum\b" + _AFTER + r"|\bminimum(?:\s+order)?" + _IS_ZERO + r"|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b", re.I),
+    "tax": re.compile(_NO + r"\btax\b" + r"|\btax" + _IS_ZERO + r"|\bdon[’']?t\s+charge\s+(?:any\s+)?tax\b|\btax[- ]free\b|\bwithout\s+tax\b", re.I),
+    "minimum order": re.compile(_NO + r"\bminimum\b" + r"|\bminimum(?:\s+order)?" + _IS_ZERO + r"|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b", re.I),
 }
 
 # What an agent line asks about, so a bare "no" in the restaurant's reply can answer it (terse_staff 20261130-153555).
@@ -88,21 +88,64 @@ _ONE = re.compile(r"\bone\b", re.I)  # "one chicken biryani is 900"; not in "two
 _TOTAL_TALK = re.compile(r"\b(?:total\w*|subtotal|order|comes?\s+to|altogether|all\s+together|in\s+all|both|everything|bill)\b", re.I)
 
 
-def none_said_in(text: str) -> set[str]:
-    """Which of "delivery fee", "tax", "minimum order" this line says is none (without the bare-"no" context).
+# What follows a "no ..." match decides whether it stands (noise replay of 395 saved calls, 2026-12-01: Whisper may
+# drop punctuation, so "fee 150 no tax no minimum 45 minutes" must still be no tax and no minimum).
+_NONE_CUT = re.compile(r"[.?!,;]|\b(?:no|not|tax|minimum|delivery|fee|charge|total|minutes?|mins?|hours?|hrs?)\b", re.I)
+# With punctuation lost, Whisper still capitalises a new sentence ("... no minimum order The chicken biryani is
+# Rs 900"); "Rs", "RS" and "PKR" are not sentence starts. Case-sensitive on purpose.
+_NEW_SENTENCE = re.compile(r"(?<=\s)(?!(?:Rs|RS|PKR)\b)[A-Z][a-z]+\b")
+_NONE_TIME = re.compile(r"(?:minutes?|mins?|hours?|hrs?)", re.I)
+_NONE_LEAD = re.compile(r"^\s*(?:order|amount|charges?|fees?)\b", re.I)  # "no minimum order ...", "no delivery charges ..."
+_NONE_LINK = re.compile(r"^\s*(?:is|was|of|are|=|:|will\s+be|would\s+be|comes?\s+to|costs?)\b|^\s*[=:]", re.I)
+_NONE_CANCEL = re.compile(r"\b(?:included|including|extra|plus|applies|apply|charged|added|but|percent)\b|%", re.I)
+_NUMBER_TAIL = re.compile(
+    r"(?:[\s,-]*(?:rs\.?|\d[\d,]*(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen"
+    r"|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
+    r"|hundred|thousand|and|about|around))+\s*$",
+    re.I,
+)
 
-    An amount later in the same clause, in digits or words, means it is not none: "No, the delivery fee is one
-    hundred and fifty rupees" (review fix 2026-12-01; _AFTER only sees digits)."""
+
+def _none_stands(said: str, rest: str) -> bool:
+    """Whether a "no fee/tax/minimum" match stands, given its own words and the text after it.
+
+    It does not stand if the fee is said to be included, extra or added ("No tax, delivery fee included"), or if an
+    amount that belongs to it follows ("No, the delivery fee is one hundred and fifty rupees"). An amount after the
+    next keyword or "no" belongs to that ("no tax no minimum"), and one right before "minutes" is a time."""
+    if _NONE_CANCEL.search(said):
+        return False
+    rest = _NONE_LEAD.sub("", rest)
+    cut = _NONE_CUT.search(rest)
+    sentence = _NEW_SENTENCE.search(rest)
+    if sentence and (cut is None or sentence.start() < cut.start()):
+        rest = rest[: sentence.start()]
+        cut = _NONE_CUT.search(rest)
+    head = rest[: cut.start()] if cut else rest
+    head = " ".join(head.split()[:8])  # an amount that belongs to it comes right after ("is one hundred and fifty rupees")
+    if cut and (_NONE_TIME.fullmatch(cut.group(0)) or (cut.group(0).isalpha() and cut.group(0).lower() not in ("no", "not")
+                                                       and not _NONE_LINK.search(head))):
+        # "no minimum 150 fee" / "no minimum 45 minutes": the number belongs to the next keyword or is a time
+        # ("the delivery fee is 150 total 2250" keeps it: "is" links it back)
+        head = _NUMBER_TAIL.sub("", head)
+    if _NONE_CANCEL.search(head):
+        return False
+    return not {a for a in amounts_in(head) if a >= 10}  # zero and quantity-sized numbers ("two biryani") do not cancel it
+
+
+def none_said_in(text: str) -> set[str]:
+    """Which of "delivery fee", "tax", "minimum order" this line says is none (without the bare-"no" context)."""
     out = set()
     for what, pattern in _NONE_SAID.items():
-        for m in pattern.finditer(text):
-            if not amounts_in(re.split(r"[.?!,;]", text[m.end():], maxsplit=1)[0]) - {Decimal(0)}:  # a zero does not cancel it
-                out.add(what)
-                break
+        if any(_none_stands(m.group(0), text[m.end():]) for m in pattern.finditer(text)):
+            out.add(what)
     return out
 
 
+_FILLERS = re.compile(r"^\s*(?:(?:um+|uh+|er+|ah+|hmm+|well|so)\b[\s,.!]*)+", re.I)  # "Um, no." (noise replay)
+
+
 def _bare_no(text: str) -> bool:
+    text = _FILLERS.sub("", text)
     return bool(_BARE_NO.fullmatch(text)) and not re.search(r"\d", text)
 
 

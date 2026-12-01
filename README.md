@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 992 passing |
+| Unit tests | 1020 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -136,7 +136,7 @@ Useful options:
 | `--rescore evals/results/<run>` | Re-classifies a saved run. Makes no new calls. |
 | `--simulator FILE` / `--judge FILE` | Swaps the restaurant or judge model for one run. Files are checked before any bot starts. |
 
-Before spending live quota on a rules change, replay the saved calls: `uv run python replay_calls.py [--base REV]` feeds every saved call in `evals/results` (its real lines and tool calls, in order) through the working tree's rules and the rules at `REV`, and prints the first step where each call would now go differently. It is free and offline.
+Before spending live quota on a rules change, replay the saved calls: `uv run python replay_calls.py [--base REV]` feeds every saved call in `evals/results` (its real lines and tool calls, in order) through the working tree's rules and the rules at `REV`, and prints the first step where each call would now go differently. It is free and offline. `uv run python replay_noise.py` does the same with speech-to-text-like noise in the restaurant's lines (no punctuation, amounts as words, "RS900", fillers) and lists decisions that would flip: a robustness check for real calls.
 
 The default judge (`evals/judge.yaml`) is throttled for Groq's free 8000 tokens/minute cap: the judge asks ~7 questions per call, each carrying the whole transcript, so they are sent one at a time, 30 s apart, with 429 retries. A full judgement therefore takes ~2-5 minutes per call. An explanation can occasionally come back empty (Pipecat's 60 s explainer timeout includes queue wait); the verdict still stands. `evals/judge-gemini-throttled.yaml` is a rate-limited Gemini alternative.
 
@@ -274,6 +274,7 @@ The endpoints are described in [specs/001-headless-mvc/contracts/http-api.md](sp
 bot.py                 entry point: starts the voice agent (wiring only)
 run_suite.py           entry point: eval runner (pass@3, report checks, quota handling, --rescore)
 replay_calls.py        dev tool: replay saved calls through two versions of the rules (offline)
+replay_noise.py        dev tool: replay saved calls with speech-to-text-like noise (offline)
 order_agent/
   model/               pure rules and data: brief, matching, rules engine, report
   controller/          one call, no framework: CallController, tool dispatch, prompt, nudges

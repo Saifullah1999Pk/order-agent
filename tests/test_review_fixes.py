@@ -163,3 +163,66 @@ def test_zero_said_in_words_or_digits_is_a_none():
     assert none_said_in("The minimum order is zero.") == {"minimum order"}
     assert none_said_in("Delivery fee is 0 and tax is nil.") == {"delivery fee", "tax"}
     assert none_said_in("The delivery charge is Rs 0.") == {"delivery fee"}
+
+
+# Robustness (noise replay of 395 saved calls, 2026-12-01): Whisper may drop punctuation and keep fillers.
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("line, nones", [
+    # punctuation lost: a later amount that belongs to something else does not cancel the none
+    ("Delivery fee Rs 150 no tax no minimum 45 minutes", {"tax", "minimum order"}),
+    ("delivery fee 150 no tax no minimum order 45 minutes delivery", {"tax", "minimum order"}),
+    ("There is no tax and the delivery fee is Rs 150", {"tax"}),
+    ("no delivery charge 45 minutes", {"delivery fee"}),
+    # still not a none when the amount is the item's own
+    ("No the delivery fee is Rs 150", set()),
+    ("No, the minimum order is 2200", set()),
+    ("No the tax is two hundred", set()),
+    # lists still work
+    ("And there is no tax or minimum order.", {"tax", "minimum order"}),
+    ("no tax, no minimum, delivery fee 150", {"tax", "minimum order"}),
+])
+def test_nones_without_punctuation(line, nones):
+    assert none_said_in(line) == nones
+
+
+@pytest.mark.parametrize("line", ["No tax, delivery fee included.", "no tax delivery fee extra", "No tax, plus a delivery fee."])
+def test_a_fee_that_is_included_or_extra_is_not_a_none(line):
+    assert "delivery fee" not in none_said_in(line)
+    assert "tax" in none_said_in(line)
+
+
+@pytest.mark.parametrize("reply", ["Um, no.", "uh no", "Well, no.", "Hmm, nope."])
+def test_a_bare_no_with_fillers_still_answers(reply):
+    s = OrderSession(_brief(), NOW, listen=True)
+    s.agent_said("Is there any tax?")
+    s.hear(reply)
+    assert s.set_fees(None, D("0")).ok
+
+
+@pytest.mark.parametrize("line, nones", [
+    ("no tax no minimum 150 fee", {"tax", "minimum order"}),  # 150 belongs to "fee"
+    ("And there is no minimum order Shall I place your order for two chicken biryani", {"minimum order"}),
+    ("there is no tax and there is no minimum order Your order for two chicken biryani will be delivered to House 12 Street 4",
+     {"tax", "minimum order"}),
+    ("No the delivery fee is 150 total 2250", set()),  # "is 150": linked to the fee
+])
+def test_nones_without_punctuation_harder_cases(line, nones):
+    assert none_said_in(line) == nones
+
+
+@pytest.mark.parametrize("line", ["No, the tax is five percent.", "no tax is 5%"])
+def test_a_percentage_tax_is_not_a_none(line):
+    assert "tax" not in none_said_in(line)
+
+
+@pytest.mark.parametrize("line, nones", [
+    ("The delivery fee is Rs 150 and there is no tax or minimum order The chicken biryani is Rs 900 each", {"tax", "minimum order"}),
+    ("And there is no tax or minimum order The chicken biryani is RS900", {"tax", "minimum order"}),
+    ("No the minimum order is Rs 2200", set()),  # "Rs" is not a new sentence
+    ("No the minimum order is RS 2200", set()),
+])
+def test_a_capital_letter_starts_a_new_sentence_when_punctuation_is_lost(line, nones):
+    assert none_said_in(line) == nones
