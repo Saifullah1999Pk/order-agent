@@ -155,7 +155,7 @@ def _new(client, name="example"):
 
 def _said(client, sid):
     """Spec 004: the restaurant states the amounts a test records, through the HTTP head itself."""
-    said = "Biryani Rs 900, raita Rs 100, delivery Rs 150; total Rs 1950. No tax, no minimum order."
+    said = "Biryani Rs 900, raita Rs 100, delivery Rs 150; total Rs 1950. No tax, no minimum order. Delivery takes 45 minutes."
     assert client.post(f"/sessions/{sid}/transcript", json={"role": "restaurant", "text": said}).status_code == 204
 
 

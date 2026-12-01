@@ -20,7 +20,7 @@ FIRST, SECOND = "Yes, please go ahead with the order.", "Thank you, goodbye."
 
 
 def _confirmed(s):
-    s.hear("Biryani Rs 900 each, delivery Rs 150, no tax, no minimum order, total Rs 1950. Would you like to place the order?")
+    s.hear("Biryani Rs 900 each, delivery Rs 150, no tax, no minimum order, total Rs 1950. Would you like to place the order? Delivery takes 45 minutes.")
     assert s.add_item("chicken biryani", 2, D("900")).ok
     assert s.set_fees(D("150"), D("0")).ok
     assert s.set_minimum_order(D("0")).ok
@@ -131,3 +131,33 @@ def test_pipeline_wires_the_closing_line_to_the_controller():
     from order_agent.heads.voice import pipeline
 
     assert "on_order_goodbye=controller.order_goodbye_said" in inspect.getsource(pipeline.run_bot)
+
+
+async def test_the_closing_line_and_end_call_together_write_one_ordered_report(brief, tmp_path):
+    """Pre-mortem (2026-12-01): the bot says the line and calls end_call in the same response. Both end paths run;
+    there must be one report, outcome ordered, and nothing may raise."""
+    c = CallController(brief, reports_dir=tmp_path, now=NOW)
+    hooks = FakeHooks()
+    c.attach_hooks(hooks)
+    _confirmed(c.session)
+    c.agent_spoke(ORDER_GOODBYE)  # the speech filter reports the spoken sentence...
+    c.order_goodbye_said()  # ...and the whole closing line
+    outcome = await c.perform("end_call", {"outcome": "ordered", "reason": "order placed"})
+    await _settle()
+    assert outcome.ok
+    assert len(list(tmp_path.rglob("*.json"))) == 1
+    data = json.loads(c.report_path.read_text(encoding="utf-8"))
+    assert data["outcome"] == "ordered"
+    assert hooks.log.count(("hangup",)) >= 1
+
+
+async def test_end_call_first_then_the_closing_line_is_harmless(brief, tmp_path):
+    c = CallController(brief, reports_dir=tmp_path, now=NOW)
+    hooks = FakeHooks()
+    c.attach_hooks(hooks)
+    _confirmed(c.session)
+    c.agent_spoke("Thank you so much.")
+    assert (await c.perform("end_call", {"outcome": "ordered", "reason": "order placed"})).ok
+    assert c.order_goodbye_said() is False  # already finished: ignored
+    await _settle()
+    assert len(list(tmp_path.rglob("*.json"))) == 1

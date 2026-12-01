@@ -94,6 +94,12 @@ _NONE_CUT = re.compile(r"[.?!,;]|\b(?:no|not|tax|minimum|delivery|fee|charge|tot
 # With punctuation lost, Whisper still capitalises a new sentence ("... no minimum order The chicken biryani is
 # Rs 900"); "Rs", "RS" and "PKR" are not sentence starts. Case-sensitive on purpose.
 _NEW_SENTENCE = re.compile(r"(?<=\s)(?!(?:Rs|RS|PKR)\b)[A-Z][a-z]+\b")
+# Delivery times the restaurant can say in hours (pre-mortem 2026-12-01).
+_HOUR_PHRASES = (
+    (re.compile(r"\bhalf\s+an?\s+hour\b", re.I), Decimal(30)),
+    (re.compile(r"\b(?:an?|one)\s+hour\s+and\s+a\s+half\b|\b(?:one|1)\s+and\s+a\s+half\s+hours?\b|\b1\.5\s*hours?\b", re.I), Decimal(90)),
+    (re.compile(r"\b(?:an?|one|1)\s+hour\b", re.I), Decimal(60)),
+)
 _NONE_TIME = re.compile(r"(?:minutes?|mins?|hours?|hrs?)", re.I)
 _NONE_LEAD = re.compile(r"^\s*(?:order|amount|charges?|fees?)\b", re.I)  # "no minimum order ...", "no delivery charges ..."
 _NONE_LINK = re.compile(r"^\s*(?:is|was|of|are|=|:|will\s+be|would\s+be|comes?\s+to|costs?)\b|^\s*[=:]", re.I)
@@ -258,6 +264,8 @@ class OrderSession:
         """Whether an agent line said this quantity of the item ("two chicken biryanis", "2 orders of biryani")."""
         word = _NUMBER_WORDS.get(quantity, "")
         count = rf"(?:{quantity}|{word})" if word else str(quantity)
+        if quantity == 1:
+            count = r"(?:1|one|a|an)"  # "I'd like a chicken karahi" (pre-mortem 2026-12-01)
         last = re.escape(name.split()[-1].lower())
         pattern = re.compile(rf"\b{count}(?:\s*x)?\s+(?:[a-z]+\s+){{0,3}}{last}(?:s|es)?\b", re.I)
         return any(pattern.search(line) for line in self._agent_lines)
@@ -294,6 +302,17 @@ class OrderSession:
             f"'Is {_fmt(price)} for one {name}, or for the whole order?' If it is a total, record no price from it "
             "(add the item without a price) and confirm with their total."
         ))
+
+    def _minutes_said(self) -> set[Decimal]:
+        """Every delivery time, in minutes, the restaurant's lines could mean (amounts, and hours x 60)."""
+        out: set[Decimal] = set()
+        for line in self._lines:
+            amounts = amounts_in(line)
+            out |= amounts
+            if re.search(r"\bhours?\b", line, re.I):
+                out |= {a * 60 for a in amounts if 0 < a <= 12}
+            out |= {minutes for pattern, minutes in _HOUR_PHRASES if pattern.search(line)}
+        return out
 
     def _order_text(self) -> str:
         return ", ".join(f"{i.quantity} x {i.name}" for i in self.items)
@@ -718,6 +737,9 @@ class OrderSession:
         if not isinstance(minutes, int) or isinstance(minutes, bool) or minutes < 1:
             return ToolResult(False, "Refused: delivery time must be a whole number of minutes, at least 1 (use the latest end of a range). Ask the restaurant how long it will take.")
 
+        if self._listen and Decimal(minutes) not in self._minutes_said():
+            # 75 of 76 successful real confirms used a time the restaurant said; the other was invented (20261130-123059).
+            return ToolResult(False, f"Refused: the restaurant has not said {minutes} minutes. Ask them how long delivery will take, then confirm with what they say (the longest end of a range).")
         unknown = [label for label, known in (("delivery fee", self._fee_known), ("tax", self._tax_known), ("minimum order", self._minimum_known)) if not known]
         if self._listen and unknown:  # spec 005 (a live-call rule, like spec 004): fee, tax and minimum known first
             what = ", ".join(unknown[:-1]) + (" and " if len(unknown) > 1 else "") + unknown[-1]

@@ -15,7 +15,7 @@ D = Decimal
 @pytest.fixture
 def s(brief):
     s = OrderSession(brief, NOW, listen=True)  # a live-call rule, on when the controller listens
-    s.hear("Delivery fee is Rs 150, no tax, no minimum order. That's Rs 2100 in total.")
+    s.hear("Delivery fee is Rs 150, no tax, no minimum order. That's Rs 2100 in total. Delivery takes 45 minutes.")
     return s
 
 
@@ -63,7 +63,7 @@ def test_set_minimum_zero_means_none(s):
 
 
 def test_zero_after_a_stated_minimum_is_refused(s):
-    s.hear("Our minimum order is Rs 2200.")
+    s.hear("Our minimum order is Rs 2200. Delivery takes 45 minutes.")
     assert s.set_minimum_order(D("2200")).ok
     r = s.set_minimum_order(D("0"))
     assert not r.ok
@@ -79,7 +79,7 @@ def test_minimum_is_grounded_when_listening(brief):
     s = OrderSession(brief, NOW, listen=True)
     r = s.set_minimum_order(D("2200"))
     assert not r.ok and "has not said 2200" in r.message
-    s.hear("Our minimum order is Rs 2200 on the food.")
+    s.hear("Our minimum order is Rs 2200 on the food. Delivery takes 45 minutes.")
     assert s.set_minimum_order(D("2200")).ok
     assert s.set_minimum_order(D("0")).ok is False  # a stated minimum cannot become none
 

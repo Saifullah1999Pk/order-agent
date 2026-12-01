@@ -62,7 +62,7 @@ def test_callbacks_that_return_nothing_still_count_as_acted_on():
 
 
 def _priced(s):
-    s.hear("Biryani Rs 900 each, raita Rs 150, delivery fee Rs 150, no tax, no minimum order. Total Rs 2250.")
+    s.hear("Biryani Rs 900 each, raita Rs 150, delivery fee Rs 150, no tax, no minimum order. Total Rs 2250. Delivery takes 45 minutes.")
     assert s.add_item("chicken biryani", 2, D("900")).ok
     assert s.add_item("raita", 1, D("150")).ok
     assert s.set_fees(D("150"), D("0")).ok
@@ -131,7 +131,7 @@ def test_hear_uses_the_same_reading():
 
 def test_the_confirm_result_says_to_call_end_call_after_the_line():
     s = OrderSession(_brief(), NOW, listen=True)
-    s.hear("Biryani Rs 900 each, delivery Rs 150, no tax, no minimum order, total Rs 1950.")
+    s.hear("Biryani Rs 900 each, delivery Rs 150, no tax, no minimum order, total Rs 1950. Delivery takes 45 minutes.")
     assert s.add_item("chicken biryani", 2, D("900")).ok
     assert s.set_fees(D("150"), D("0")).ok
     assert s.set_minimum_order(D("0")).ok
@@ -143,7 +143,7 @@ def test_the_confirm_result_says_to_call_end_call_after_the_line():
 
 def test_the_give_up_refusal_names_a_late_delivery_as_a_reason():
     s = OrderSession(_brief(), NOW, listen=True)
-    s.hear("Chicken biryani is Rs 900 each, delivery fee Rs 150, no tax, no minimum order.")
+    s.hear("Chicken biryani is Rs 900 each, delivery fee Rs 150, no tax, no minimum order. Delivery takes 45 minutes.")
     assert s.add_item("chicken biryani", 2, D("900")).ok
     assert s.set_fees(D("150"), D("0")).ok
     assert s.set_minimum_order(D("0")).ok

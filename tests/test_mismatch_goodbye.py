@@ -19,7 +19,7 @@ from order_agent.model.rules import MISMATCH_GOODBYE, OVER_BUDGET_GOODBYE, Order
 
 NOW = datetime(2026, 11, 23, 19, 30)
 D = Decimal
-SAID = "Biryani Rs 900 each, raita Rs 150, delivery fee Rs 150, no tax, no minimum order."
+SAID = "Biryani Rs 900 each, raita Rs 150, delivery fee Rs 150, no tax, no minimum order. Delivery takes 45 minutes."
 DETAILS = "Deliver to House 12, Street 4, F-7/2, Islamabad; my number is 0300-0000000."
 
 

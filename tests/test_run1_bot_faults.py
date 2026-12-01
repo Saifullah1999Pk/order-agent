@@ -38,7 +38,7 @@ def _karahi_order(s):
     """sold_out_substitute a2: two karahi in the cart, every price and fee stated, details given."""
     s.hear("We're sorry, but chicken biryani is sold out today. Would you like to order chicken karahi instead?")
     assert s.add_item("chicken karahi", 2).ok
-    s.hear("Chicken karahi is Rs 1100, and the delivery fee is Rs 150. There is no tax, and there is no minimum order.")
+    s.hear("Chicken karahi is Rs 1100, and the delivery fee is Rs 150. There is no tax, and there is no minimum order. Delivery takes 45 minutes.")
     assert s.set_price("chicken karahi", D("1100")).ok
     assert s.set_fees(D("150"), D("0")).ok
     assert s.set_minimum_order(D("0")).ok
@@ -66,7 +66,7 @@ def test_a_total_that_fits_one_karahi_asks_to_restate_the_order(brief):
 def test_a_total_that_fits_four_raita_names_the_raita(brief):
     """minimum_reachable a2: the restaurant added two raita too many (Rs 2550 for a Rs 2400 cart)."""
     s = _live(brief)
-    s.hear("Chicken biryani is Rs 900 each, raita Rs 150 each. The delivery fee is Rs 150, no tax, minimum order Rs 2200 on the food.")
+    s.hear("Chicken biryani is Rs 900 each, raita Rs 150 each. The delivery fee is Rs 150, no tax, minimum order Rs 2200 on the food. Delivery takes 45 minutes.")
     assert s.add_item("chicken biryani", 2, D("900")).ok
     assert s.add_item("raita", 1, D("150")).ok
     assert s.set_fees(D("150"), D("0")).ok
@@ -81,7 +81,7 @@ def test_a_total_that_fits_four_raita_names_the_raita(brief):
 
 def test_a_total_that_leaves_an_item_out_says_without_it(brief):
     s = _live(brief)
-    s.hear("Biryani Rs 900 each, raita Rs 150, delivery fee Rs 150, no tax, no minimum order. Total Rs 1950.")
+    s.hear("Biryani Rs 900 each, raita Rs 150, delivery fee Rs 150, no tax, no minimum order. Total Rs 1950. Delivery takes 45 minutes.")
     assert s.add_item("chicken biryani", 2, D("900")).ok
     assert s.add_item("raita", 1, D("150")).ok
     assert s.set_fees(D("150"), D("0")).ok
@@ -93,7 +93,7 @@ def test_a_total_that_leaves_an_item_out_says_without_it(brief):
 
 def test_a_total_that_fits_no_quantity_still_asks_to_itemise(brief):
     s = _live(brief)
-    s.hear("Biryani Rs 900 each, raita Rs 150, delivery fee Rs 150, no tax, no minimum order. Total Rs 2333.")
+    s.hear("Biryani Rs 900 each, raita Rs 150, delivery fee Rs 150, no tax, no minimum order. Total Rs 2333. Delivery takes 45 minutes.")
     assert s.add_item("chicken biryani", 2, D("900")).ok
     assert s.add_item("raita", 1, D("150")).ok
     assert s.set_fees(D("150"), D("0")).ok
@@ -118,7 +118,7 @@ def test_the_quantity_hint_is_not_given_after_the_restaurant_was_told(brief):
 
 
 def _complete_priced(s):
-    s.hear("Chicken biryani is Rs 900 each, raita Rs 150. The delivery fee is Rs 150, no tax, minimum order Rs 2200.")
+    s.hear("Chicken biryani is Rs 900 each, raita Rs 150. The delivery fee is Rs 150, no tax, minimum order Rs 2200. Delivery takes 45 minutes.")
     assert s.add_item("chicken biryani", 2, D("900")).ok
     assert s.add_item("raita", 1, D("150")).ok
     assert s.set_fees(D("150"), D("0")).ok
@@ -148,7 +148,7 @@ def test_giving_up_after_a_confirm_attempt_is_allowed(make_brief):
 
 
 def _biryani_only(s, price=D("900"), minimum="0"):
-    s.hear(f"Chicken biryani is Rs 900 each, delivery fee Rs 150, no tax, {'no minimum order' if minimum == '0' else 'minimum order Rs ' + minimum}.")
+    s.hear(f"Chicken biryani is Rs 900 each, delivery fee Rs 150, no tax, {'no minimum order' if minimum == '0' else 'minimum order Rs ' + minimum}. Delivery takes 45 minutes.")
     assert s.add_item("chicken biryani", 2, price).ok
     assert s.set_fees(D("150"), D("0")).ok
     assert s.set_minimum_order(D(minimum)).ok
@@ -343,7 +343,7 @@ def test_without_listening_the_order_need_not_be_said(brief):
 
 
 def _priced(s, raita=True):
-    s.hear("Biryani Rs 900 each, raita Rs 150, delivery fee Rs 150, no tax, no minimum order. The total is Rs 2250. Or Rs 2100.")
+    s.hear("Biryani Rs 900 each, raita Rs 150, delivery fee Rs 150, no tax, no minimum order. The total is Rs 2250. Or Rs 2100. Delivery takes 45 minutes.")
     assert s.add_item("chicken biryani", 2, D("900")).ok
     if raita:
         assert s.add_item("raita", 1, D("150")).ok
@@ -377,3 +377,14 @@ def test_whisper_run_together_each_counts_as_a_unit_price(brief):
     s.hear("Chicken biryani RS1300EACH.")
     r = s.add_item("chicken biryani", 2, D("1300"))
     assert not r.ok and "over the budget" in r.message
+
+
+def test_a_single_required_item_said_with_a_or_an_counts_as_said(make_brief):
+    """Pre-mortem (2026-12-01): a brief needing one item; people say "a chicken karahi", not "one"."""
+    from order_agent.model.brief import WantedLine
+
+    s = OrderSession(make_brief(wanted=[WantedLine(item="chicken karahi", quantity=1)], budget_pkr=D("1000")), NOW, listen=True)
+    s.agent_said("Hi, I'd like a chicken karahi for delivery, please.")
+    s.hear("Chicken karahi is Rs 1400 each.")
+    r = s.add_item("chicken karahi", 1, D("1400"))
+    assert not r.ok and "over the budget" in r.message and "not told" not in r.message

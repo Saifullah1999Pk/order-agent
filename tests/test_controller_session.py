@@ -20,7 +20,7 @@ OPENING = "Nobody has spoken yet. Open the call: greet, say you'd like to place 
 
 def _controller(brief, tmp_path, **kwargs) -> CallController:
     c = CallController(brief, reports_dir=tmp_path, now=NOW, **kwargs)
-    c.session.hear("Biryani is Rs 900; delivery Rs 150; total Rs 1950. No tax, no minimum order.")  # spec 004: the restaurant stated the amounts these tests record
+    c.session.hear("Biryani is Rs 900; delivery Rs 150; total Rs 1950. No tax, no minimum order. Delivery takes 45 minutes.")  # spec 004: the restaurant stated the amounts these tests record
     return c
 
 

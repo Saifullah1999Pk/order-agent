@@ -54,7 +54,7 @@ async def test_goodbye_ends_the_call_as_not_ordered(brief, tmp_path):
 
 async def test_goodbye_after_a_confirmed_order_does_not_end_it(brief, tmp_path):
     c, hooks = _controller(brief, tmp_path)
-    c.session.hear("Biryani Rs 900, delivery Rs 150, no tax, no minimum, total Rs 1950.")
+    c.session.hear("Biryani Rs 900, delivery Rs 150, no tax, no minimum, total Rs 1950. Delivery takes 45 minutes.")
     assert c.session.add_item("chicken biryani", 2, Decimal("900")).ok
     assert c.session.set_fees(Decimal("150"), Decimal("0")).ok
     assert c.session.set_minimum_order(Decimal("0")).ok
