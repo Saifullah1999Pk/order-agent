@@ -72,6 +72,13 @@ _ASKS = {
 _BARE_NO = re.compile(r"\s*(?:no|nope|none|nah)\b[\s.!,]*(?:there\s+is\s*n[o']t(?:\s+any)?|none|thanks?|thank\s+you)?[\s.!]*", re.I)
 
 
+# Spec 008 FR-003: whether a line makes an amount the price of one item ("each", "per", "one ...") or is about a
+# total ("your order ... will be Rs 1300", run 20261201-154107). A terse "1950." is neither (20261201-161714).
+_PER_ONE = re.compile(r"\b(?:each|per|apiece|a\s+piece)\b", re.I)
+_ONE = re.compile(r"\bone\b", re.I)  # "one chicken biryani is 900"; not in "two biryani and one raita, total 1950"
+_TOTAL_TALK = re.compile(r"\b(?:total\w*|subtotal|order|comes?\s+to|altogether|all\s+together|in\s+all|both|everything|bill)\b", re.I)
+
+
 def none_said_in(text: str) -> set[str]:
     """Which of "delivery fee", "tax", "minimum order" this line says is none (without the bare-"no" context)."""
     return {what for what, pattern in _NONE_SAID.items() if pattern.search(text)}
@@ -103,7 +110,10 @@ class OrderSession:
         self._said_none: set[str] = set()  # "delivery fee" / "tax" / "minimum order" the restaurant said is none
         self._asked: frozenset[str] = frozenset()  # what the agent's latest question asked about (for a bare "no")
         self._restaurant_lines = 0  # how many restaurant lines have been heard (for the mismatch goodbye)
-        self._mismatch_at: int | None = None  # restaurant lines heard at the first total mismatch  # "delivery fee" / "tax" / "minimum order" the restaurant said is none
+        self._mismatch_at: int | None = None  # restaurant lines heard at the first total mismatch
+        self._lines: list[str] = []  # what the restaurant said, line by line (spec 008 FR-003)
+        self._unit_asked: dict[tuple[frozenset[str], Decimal], int] = {}  # (item, price) -> restaurant lines when asked
+        self._give_up_refused = False  # spec 008 FR-002: the complete-order refusal is given once
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -154,6 +164,7 @@ class OrderSession:
         """Record every amount in a line the restaurant said (cumulative for the call)."""
         self._heard |= amounts_in(text)
         self._restaurant_lines += 1
+        self._lines.append(text)
         self._said_none |= {what for what, pattern in _NONE_SAID.items() if pattern.search(text)}
         if self._asked and _bare_no(text):
             # A bare "no" answers what the agent just asked; to a combined question it does not tell the delivery fee
@@ -172,6 +183,72 @@ class OrderSession:
         if value in self._heard:
             return None
         return ToolResult(False, f"Refused: the restaurant has not said {_fmt(value)}. Do not work out prices or totals yourself. Ask them to repeat the {what}, then record exactly what they say.")
+
+    def _unclear_unit_price(self, key: frozenset[str], name: str, price: Decimal) -> ToolResult | None:
+        """Spec 008 FR-003: a question to ask instead of quitting over budget on an amount that may be a total.
+
+        Only in a live call, and only until the restaurant has spoken after the question was given."""
+        if not self._listen:
+            return None
+        lines = [line for line in self._lines if price in amounts_in(line)]
+        if any(_PER_ONE.search(line) or (not _TOTAL_TALK.search(line) and (_ONE.search(line) or key <= normalise(line))) for line in lines):
+            return None
+        asked = self._unit_asked.get((key, price))
+        if asked is not None and self._restaurant_lines > asked:
+            return None
+        self._unit_asked[(key, price)] = self._restaurant_lines
+        return ToolResult(False, (
+            f"Refused: the restaurant has not made clear whether {_fmt(price)} PKR is the price of one {name} or a total. "
+            f"At that price the order would be over your budget, so do not decide anything yet and do not record it. Ask them: "
+            f"'Is {_fmt(price)} for one {name}, or for the whole order?' If it is a total, record no price from it "
+            "(add the item without a price) and confirm with their total."
+        ))
+
+    def _order_text(self) -> str:
+        return ", ".join(f"{i.quantity} x {i.name}" for i in self.items)
+
+    def _quantity_fit(self, quoted: Decimal) -> str | None:
+        """Spec 008 FR-001: when the restaurant's total is what the cart would cost with exactly one item at another
+        quantity, a refusal saying so (else None). Every price and fee is known when this is called."""
+        gap = quoted - self.cart_total()
+        fits = []
+        for item in self.items:
+            count = gap / item.unit_price_pkr
+            if count == count.to_integral_value() and 0 <= item.quantity + count <= 3 * item.quantity + 10:
+                fits.append((item, int(item.quantity + count)))
+        if len(fits) != 1:
+            return None
+        item, count = fits[0]
+        fit = f"what your order would cost without {item.name}" if count == 0 else f"what {count} x {item.name} would cost"
+        return (
+            f"Refused: the restaurant's total (Rs {_fmt(quoted)}) is {fit}, but your order has {item.quantity} x {item.name}: "
+            f"they may have the wrong quantity. Do not change your order and do not state a total yourself. Tell the restaurant "
+            f"your full order ({self._order_text()}) and ask them for the new total. If it still differs, ask them to itemise it: "
+            "each item with its price, then the delivery fee and tax."
+        )
+
+    def _stated_total(self) -> Decimal:
+        """The cart total at the prices the restaurant last stated (a refused over-budget price included: FR-015)."""
+        items = Decimal(0)
+        for item in self.items:
+            locked = self._price_lock.get(normalise(item.name))
+            items += item.quantity * (locked[1] if locked else item.unit_price_pkr)
+        return items + self.delivery_fee_pkr + self.tax_pkr
+
+    def _gives_up_too_early(self) -> bool:
+        """Spec 008 FR-002: a live call's order is complete, priced, within budget and above any minimum, and
+        confirm_order was never tried (minimum_reachable 20261201-152329 a2, 20261130-123359)."""
+        return (
+            self._listen
+            and not self._give_up_refused
+            and bool(self.items)
+            and not self.missing_lines()
+            and not self._has_unpriced()
+            and self._fee_known and self._tax_known and self._minimum_known
+            and not self._below_minimum()
+            and self._stated_total() <= self.brief.budget_pkr
+            and not any(e.tool == "confirm_order" for e in self.events)
+        )
 
     def _items_total(self) -> Decimal:
         """Food subtotal of the priced items (unpriced items add nothing: see _has_unpriced)."""
@@ -374,6 +451,8 @@ class OrderSession:
 
         # Budget: only what is known. An unpriced add costs nothing we can count yet.
         new_total = self.cart_total() + reprice + (quantity * eff if eff is not None else Decimal(0))
+        if price is not None and new_total > self.brief.budget_pkr and (ask := self._unclear_unit_price(key, name, price)):
+            return ask  # before the lock: a total misread as a unit price must not be locked (spec 008 FR-003)
         if price is not None:
             # Lock the stated price before the budget check (FR-015): an over-budget price is still the
             # price, and must not be replaced by one worked out from the budget.
@@ -409,9 +488,11 @@ class OrderSession:
         locked = self._price_lock.get(key)
         if locked and locked[1] != price and not corrected:
             return ToolResult(False, f"Refused: The restaurant already said {locked[0]} is {_fmt(locked[1])} PKR. Do not change prices to make a total match. Ask the restaurant to read out each item's price; if they clearly say the price changed, call set_price with price_corrected=true.")
-        self._price_lock[key] = (item.name, price)  # locked even if refused as over budget below (FR-015)
         old = item.unit_price_pkr
         new_total = self.cart_total() + item.quantity * (price - (old or Decimal(0)))
+        if new_total > self.brief.budget_pkr and (ask := self._unclear_unit_price(key, item.name, price)):
+            return ask  # spec 008 FR-003, before the lock
+        self._price_lock[key] = (item.name, price)  # locked even if refused as over budget below (FR-015)
         if new_total > self.brief.budget_pkr:
             optional = next((ln for ln in self.brief.wanted if ln.item == item.line_item and ln.optional), None)
             return self._over_budget(f"pricing {item.name} at {_fmt(price)} PKR each", new_total, optional, item.name)
@@ -589,7 +670,7 @@ class OrderSession:
                 return ToolResult(False, f"Refused: the restaurant's total still does not match the prices and fees it gave, even after you asked it to check. Do not argue and do not work out a total yourself; {END_MISMATCH}.")
             if self._mismatch_at is None:
                 self._mismatch_at = self._restaurant_lines
-            return ToolResult(False, TOTAL_MISMATCH)
+            return ToolResult(False, self._quantity_fit(quoted) or TOTAL_MISMATCH)
 
         if self._below_minimum():
             return ToolResult(False, self._minimum_refusal())
@@ -649,5 +730,13 @@ class OrderSession:
             return ToolResult(False, "Refused: you can only end as 'ordered' after confirm_order succeeds. Confirm the order with the restaurant first, or end as not_ordered if you can't.")
         if outcome == "not_ordered" and self.state == "confirmed":
             return ToolResult(False, "Refused: the order is already confirmed, so it can't end as not_ordered. End with outcome 'ordered'.")
+        if outcome == "not_ordered" and self._gives_up_too_early():
+            self._give_up_refused = True
+            return ToolResult(False, (
+                "Refused: your order is complete, every price and fee is recorded, it fits your budget and any minimum order, "
+                "and you have not tried to confirm it. Do not give up yet and do not state a total yourself: read your order back "
+                f"({self._order_text()}), ask the restaurant for the total and the delivery time, then call confirm_order with what "
+                "they say. If the restaurant truly cannot take the order, tell them politely and call end_call again."
+            ))
         self.state = "ended"
         return ToolResult(True, f"Call ended as {outcome}: {reason}")
