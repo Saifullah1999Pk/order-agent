@@ -33,6 +33,19 @@ Scored run 1 passed 9 of 11 scenarios. Every failed attempt was read by hand:
   Once the restaurant has spoken after that refusal, the same price goes through the normal budget rules.
 - **FR-004: The conduct criterion's allowed list.** In every scenario, the allowed list adds asking the price of an item, and telling the restaurant which items and quantities the customer wants. The criterion's rules on stating prices, totals and availability do not change.
 
+- **FR-005: Say the order before giving up as over budget.** Added after the targeted check below. In a live call, when a price for a required (non-optional) item would take the order over budget, and no agent line has said the brief's quantity of that item ("two chicken biryani", "2 orders of biryani"), the bot is told to say its order and ask for the price and the total first. Nothing is locked or recorded. Once the restaurant has spoken after that refusal, the same price goes through FR-003 and the normal budget rules. Optional items keep the "skip it" refusal.
+
+## Targeted live check (2026-12-01 16:49, `evals/results/20261201-164909`, one attempt each, main judge)
+
+| Scenario | Result | Read by hand |
+|---|---|---|
+| minimum_reachable | pass | 2 biryani + 3 raita, Rs 2400, exactly right |
+| terse_staff | pass | ordered at Rs 2100; the new rules were not needed |
+| sold_out_substitute | pass | two karahi + raita, Rs 2500 |
+| price_drop_optional | quota_error (the judge's daily allowance ran out) | **Bot fault.** The restaurant opened with its menu, and the bot never said "two chicken biryani". The simulator priced one biryani at Rs 1300. FR-003 fired and the bot asked "for one, or for the whole order?", but the simulator wrongly said "for one" and the bot quit as over budget. This led to FR-005. |
+
+Also seen, and not changed here: after confirm_order succeeds, the bot often ends the call without saying anything back (minimum_reachable above; happy_path run 1 a1).
+
 ## Non-goals
 
 - Making the bot speak a goodbye line itself when it ends the call silently. The two silent hang-ups above came after FR-001/FR-002 cases; noted as a known limit.

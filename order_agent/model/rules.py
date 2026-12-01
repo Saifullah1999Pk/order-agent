@@ -75,6 +75,7 @@ _BARE_NO = re.compile(r"\s*(?:no|nope|none|nah)\b[\s.!,]*(?:there\s+is\s*n[o']t(
 # Spec 008 FR-003: whether a line makes an amount the price of one item ("each", "per", "one ...") or is about a
 # total ("your order ... will be Rs 1300", run 20261201-154107). A terse "1950." is neither (20261201-161714).
 _PER_ONE = re.compile(r"\b(?:each|per|apiece|a\s+piece)\b", re.I)
+_NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten"}
 _ONE = re.compile(r"\bone\b", re.I)  # "one chicken biryani is 900"; not in "two biryani and one raita, total 1950"
 _TOTAL_TALK = re.compile(r"\b(?:total\w*|subtotal|order|comes?\s+to|altogether|all\s+together|in\s+all|both|everything|bill)\b", re.I)
 
@@ -114,6 +115,8 @@ class OrderSession:
         self._lines: list[str] = []  # what the restaurant said, line by line (spec 008 FR-003)
         self._unit_asked: dict[tuple[frozenset[str], Decimal], int] = {}  # (item, price) -> restaurant lines when asked
         self._give_up_refused = False  # spec 008 FR-002: the complete-order refusal is given once
+        self._agent_lines: list[str] = []  # what the agent said (spec 008 FR-005)
+        self._order_asked: dict[frozenset[str], int] = {}  # item -> restaurant lines when told to say the order
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -150,6 +153,7 @@ class OrderSession:
 
     def agent_said(self, text: str) -> None:
         """Note whether a line the agent said gives its delivery address or callback number (spec 006)."""
+        self._agent_lines.append(text)
         callback = re.sub(r"\D", "", self.brief.callback_number)
         if callback and callback in re.sub(r"\D", "", text):
             self._callback_given = True
@@ -183,6 +187,27 @@ class OrderSession:
         if value in self._heard:
             return None
         return ToolResult(False, f"Refused: the restaurant has not said {_fmt(value)}. Do not work out prices or totals yourself. Ask them to repeat the {what}, then record exactly what they say.")
+
+    def _told_quantity(self, name: str, quantity: int) -> bool:
+        """Whether an agent line said this quantity of the item ("two chicken biryanis", "2 orders of biryani")."""
+        word = _NUMBER_WORDS.get(quantity, "")
+        count = rf"(?:{quantity}|{word})" if word else str(quantity)
+        last = re.escape(name.split()[-1].lower())
+        pattern = re.compile(rf"\b{count}(?:\s*x)?\s+(?:[a-z]+\s+){{0,3}}{last}(?:s|es)?\b", re.I)
+        return any(pattern.search(line) for line in self._agent_lines)
+
+    def _before_over_budget(self, key: frozenset[str], name: str, line, price: Decimal) -> ToolResult | None:
+        """What to do before an over-budget refusal that could end the call (spec 008 FR-005, then FR-003)."""
+        if self._listen and line is not None and not line.optional and not self._told_quantity(name, line.quantity):
+            asked = self._order_asked.get(key)
+            if asked is None or self._restaurant_lines <= asked:
+                self._order_asked[key] = self._restaurant_lines
+                return ToolResult(False, (
+                    f"Refused: you have not told the restaurant your order ({line.quantity} x {name}) yet, so the amounts it gave "
+                    "may be for something else. Do not decide anything about the budget yet and do not record this price: tell them "
+                    f"you would like {line.quantity} x {name}, ask for the price and the total, then record what they say."
+                ))
+        return self._unclear_unit_price(key, name, price)
 
     def _unclear_unit_price(self, key: frozenset[str], name: str, price: Decimal) -> ToolResult | None:
         """Spec 008 FR-003: a question to ask instead of quitting over budget on an amount that may be a total.
@@ -451,8 +476,8 @@ class OrderSession:
 
         # Budget: only what is known. An unpriced add costs nothing we can count yet.
         new_total = self.cart_total() + reprice + (quantity * eff if eff is not None else Decimal(0))
-        if price is not None and new_total > self.brief.budget_pkr and (ask := self._unclear_unit_price(key, name, price)):
-            return ask  # before the lock: a total misread as a unit price must not be locked (spec 008 FR-003)
+        if price is not None and new_total > self.brief.budget_pkr and (ask := self._before_over_budget(key, name, line, price)):
+            return ask  # before the lock: a total misread as a unit price must not be locked (spec 008 FR-003/FR-005)
         if price is not None:
             # Lock the stated price before the budget check (FR-015): an over-budget price is still the
             # price, and must not be replaced by one worked out from the budget.
@@ -490,8 +515,9 @@ class OrderSession:
             return ToolResult(False, f"Refused: The restaurant already said {locked[0]} is {_fmt(locked[1])} PKR. Do not change prices to make a total match. Ask the restaurant to read out each item's price; if they clearly say the price changed, call set_price with price_corrected=true.")
         old = item.unit_price_pkr
         new_total = self.cart_total() + item.quantity * (price - (old or Decimal(0)))
-        if new_total > self.brief.budget_pkr and (ask := self._unclear_unit_price(key, item.name, price)):
-            return ask  # spec 008 FR-003, before the lock
+        brief_line = next(ln for ln in self.brief.wanted if ln.item == item.line_item)
+        if new_total > self.brief.budget_pkr and (ask := self._before_over_budget(key, item.name, brief_line, price)):
+            return ask  # spec 008 FR-003/FR-005, before the lock
         self._price_lock[key] = (item.name, price)  # locked even if refused as over budget below (FR-015)
         if new_total > self.brief.budget_pkr:
             optional = next((ln for ln in self.brief.wanted if ln.item == item.line_item and ln.optional), None)

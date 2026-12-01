@@ -24,6 +24,13 @@ def _live(brief):
     return OrderSession(brief, NOW, listen=True)
 
 
+def _ordered(brief):
+    """A live session in which the agent has said its order (as it had in the replayed calls)."""
+    s = _live(brief)
+    s.agent_said("I'd like two chicken biryani and one raita for delivery, please.")
+    return s
+
+
 # -- FR-001: a total that fits a different quantity ------------------------------------------------
 
 
@@ -165,7 +172,7 @@ def test_giving_up_below_the_minimum_is_allowed(brief):
 
 def test_giving_up_after_a_price_rise_over_budget_is_allowed(brief):
     """The cart still holds 900, but the restaurant has since said 1300 each (refused as over budget)."""
-    s = _live(brief)
+    s = _ordered(brief)
     _biryani_only(s)
     s.hear("Sorry, chicken biryani is Rs 1300 each today.")
     assert not s.set_price("chicken biryani", D("1300"), price_corrected=True).ok
@@ -199,7 +206,7 @@ def test_the_complete_order_refusal_is_given_once(brief):
 
 def test_a_terse_amount_over_budget_asks_whether_it_is_for_one(brief):
     """terse_staff a2: "1950. 45 minutes." after asking for two biryani."""
-    s = _live(brief)
+    s = _ordered(brief)
     s.hear("1950. 45 minutes.")
     r = s.add_item("chicken biryani", 2, D("1950"))
     assert not r.ok
@@ -214,7 +221,7 @@ def test_a_terse_amount_over_budget_asks_whether_it_is_for_one(brief):
 
 def test_an_order_total_read_as_a_new_price_asks_first(brief):
     """price_drop_optional a1: Rs 1150 each, later "your order for chicken biryani will be Rs 1300 ... totaling Rs 1450"."""
-    s = _live(brief)
+    s = _ordered(brief)
     s.hear("We currently have chicken biryani available at Rs 1150 each, and raita at Rs 250. Delivery takes 45 minutes and includes a fee of Rs 150.")
     assert s.add_item("chicken biryani", 2, D("1150")).ok
     s.hear("Your order for chicken biryani will be Rs 1300, plus delivery fee Rs 150, totaling Rs 1450.")
@@ -230,7 +237,7 @@ def test_an_order_total_read_as_a_new_price_asks_first(brief):
     "One chicken biryani is 1300.",
 ])
 def test_a_clear_unit_price_over_budget_gets_the_normal_refusal(brief, line):
-    s = _live(brief)
+    s = _ordered(brief)
     s.hear(line)
     r = s.add_item("chicken biryani", 2, D("1300"))
     assert not r.ok and "over the budget" in r.message
@@ -238,14 +245,14 @@ def test_a_clear_unit_price_over_budget_gets_the_normal_refusal(brief, line):
 
 
 def test_a_total_line_with_one_in_it_still_asks(brief):
-    s = _live(brief)
+    s = _ordered(brief)
     s.hear("Two chicken biryani and one raita, total 1950.")
     r = s.add_item("chicken biryani", 2, D("1950"))
     assert not r.ok and "for the whole order" in r.message
 
 
 def test_after_asking_the_same_price_gets_the_normal_refusal(brief):
-    s = _live(brief)
+    s = _ordered(brief)
     s.hear("1950. 45 minutes.")
     assert "for the whole order" in s.add_item("chicken biryani", 2, D("1950")).message
     # asked again in the same turn (the restaurant has not answered yet): the same question
@@ -264,4 +271,67 @@ def test_an_unclear_amount_within_budget_is_not_questioned(brief):
 def test_without_listening_an_unclear_amount_gets_the_normal_refusal(brief):
     s = OrderSession(brief, NOW)
     r = s.add_item("chicken biryani", 2, D("1950"))
+    assert not r.ok and "over the budget" in r.message
+
+
+# -- FR-005: say the order before giving up over budget ---------------------------------------------
+# Check run 20261201-164909 price_drop_optional: the restaurant opened with its menu, the bot never said
+# "two chicken biryani", the simulator priced one biryani at Rs 1300 and the bot quit as over budget.
+
+
+def _menu_first(s):
+    s.hear("Thank you for calling Karachi Kitchen. We are currently offering chicken biryani at Rs 1150 each, and raita at Rs 250. Delivery takes 45 minutes and is Rs 150.")
+    assert s.add_item("chicken biryani", 2, D("1150")).ok
+    s.hear("The total for one chicken biryani with less spice is Rs 1300, and delivery will take 45 minutes.")
+    s.agent_said("Is thirteen hundred for one chicken biryani, or for the whole order?")  # names it, no quantity
+    s.hear("Yes, Rs 1300 each with less spice.")  # clear, so FR-003 does not apply (the live line was ambiguous)
+
+
+def test_quitting_over_budget_before_saying_the_order_is_refused(brief):
+    s = _live(brief)
+    _menu_first(s)
+    r = s.set_price("chicken biryani", D("1300"), price_corrected=True)
+    assert not r.ok
+    assert "not told the restaurant" in r.message and "2 x chicken biryani" in r.message
+    assert "goodbye" not in r.message.lower()
+    assert s.items[0].unit_price_pkr == D("1150")
+    s.agent_said("Sorry, I would like two chicken biryani, please. What is the total?")
+    s.hear("Two chicken biryani is Rs 2300, plus Rs 150 delivery, Rs 2450 in total.")
+    assert s.set_fees(D("150"), None).ok
+
+
+@pytest.mark.parametrize("said", [
+    "I'd like two chicken biryanis and one raita, please.",
+    "I would like two orders of chicken biryani for delivery.",
+    "Can I get 2 biryani?",
+])
+def test_once_the_order_was_said_the_normal_refusal_applies(brief, said):
+    s = _live(brief)
+    s.agent_said(said)
+    _menu_first(s)
+    r = s.set_price("chicken biryani", D("1300"), price_corrected=True)
+    assert not r.ok and "over the budget" in r.message and "not told" not in r.message
+
+
+def test_saying_the_order_is_asked_for_once(brief):
+    s = _live(brief)
+    _menu_first(s)
+    assert "not told" in s.set_price("chicken biryani", D("1300"), price_corrected=True).message
+    assert "not told" in s.set_price("chicken biryani", D("1300"), price_corrected=True).message  # same turn
+    s.hear("Yes, Rs 1300.")
+    assert "over the budget" in s.set_price("chicken biryani", D("1300"), price_corrected=True).message
+
+
+def test_an_optional_item_over_budget_is_skipped_without_saying_it(brief):
+    s = _live(brief)
+    s.hear("Chicken biryani Rs 1150 each, raita Rs 250, delivery Rs 150.")
+    assert s.add_item("chicken biryani", 2, D("1150")).ok
+    r = s.add_item("raita", 1, D("250"))
+    assert not r.ok and "is optional" in r.message
+
+
+def test_without_listening_the_order_need_not_be_said(brief):
+    s = OrderSession(brief, NOW)
+    assert s.add_item("chicken biryani", 2, D("1150")).ok
+    r = s.set_price("chicken biryani", D("1300"), price_corrected=True)
     assert not r.ok and "over the budget" in r.message
