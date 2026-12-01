@@ -313,6 +313,7 @@ def _order_and_end(client, sid):
     assert _act(client, sid, "set_minimum_order", minimum_pkr=0).json()["ok"]  # spec 005: the restaurant said there is no minimum
     assert client.post(f"/sessions/{sid}/transcript", json={"role": "agent", "text": "Deliver to House 12, Street 4, F-7/2, Islamabad; my number is 0300-0000000."}).status_code == 204  # spec 006: the agent gave its address and number
     assert _act(client, sid, "confirm_order", quoted_total_pkr=1950, delivery_minutes=45).json()["ok"]
+    assert client.post(f"/sessions/{sid}/transcript", json={"role": "agent", "text": "Yes, please go ahead with the order. Thank you, goodbye."}).status_code == 204  # spec 009
     r = _act(client, sid, "end_call", outcome="ordered", reason="order placed")
     assert r.json()["ended"] is True
 

@@ -213,14 +213,21 @@ class CallController:
         after itemising (audio run 20261130-140214 looped to max duration). Code ends the call as not_ordered."""
         self._end_after_goodbye_line("the restaurant's total did not match its own prices: the agent told the restaurant it would not order")
 
-    def _end_after_goodbye_line(self, reason: str) -> None:
-        if self.finished or self.session.state != "open" or self._hooks is None:
-            return
-        self._goodbye_end = asyncio.ensure_future(self._end_after_goodbye(reason))
+    def order_goodbye_said(self) -> None:
+        """The agent has said the exact closing line after a confirmed order (spec 009): code ends the call as ordered.
 
-    async def _end_after_goodbye(self, reason: str) -> None:
+        Why: 69 of 80 ordered calls ended without the bot saying anything after confirming. Ignored unless the order
+        is confirmed and the call is still on."""
+        self._end_after_goodbye_line("order placed: the agent said yes and goodbye", outcome="ordered", state="confirmed")
+
+    def _end_after_goodbye_line(self, reason: str, outcome: Literal["ordered", "not_ordered"] = "not_ordered", state: str = "open") -> None:
+        if self.finished or self.session.state != state or self._hooks is None:
+            return
+        self._goodbye_end = asyncio.ensure_future(self._end_after_goodbye(reason, outcome))
+
+    async def _end_after_goodbye(self, reason: str, outcome: Literal["ordered", "not_ordered"] = "not_ordered") -> None:
         try:
-            await self.finish("not_ordered", reason)
+            await self.finish(outcome, reason)
         except Exception:
             logger.exception("Could not write the report; the call will still end")
         self._nudge_scheduler.cancel()

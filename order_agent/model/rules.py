@@ -49,6 +49,9 @@ END_OVER_BUDGET = f'say exactly "{OVER_BUDGET_GOODBYE}" and call end_call with o
 # A total that still does not match after the restaurant was asked to itemise (audio run 20261130-140214: the bot
 # asked again and again until max duration). The exact line lets code end the call, like the over-budget goodbye.
 MISMATCH_GOODBYE = "I'm sorry, the total does not match the prices you gave, so I won't order today. Thank you, goodbye."
+# Spec 009: 69 of 80 ordered calls ended without the bot saying anything after confirming (31 right after "Would you
+# like to place the order?"). The exact line lets code end the call as ordered once it has been said.
+ORDER_GOODBYE = "Yes, please go ahead with the order. Thank you, goodbye."
 END_MISMATCH = f'say exactly "{MISMATCH_GOODBYE}" and call end_call with outcome not_ordered'
 
 # Spec 005 follow-up: a fee, tax or minimum of 0 must be one the restaurant said is none (run 20261130-121742,
@@ -117,6 +120,8 @@ class OrderSession:
         self._give_up_refused = False  # spec 008 FR-002: the complete-order refusal is given once
         self._agent_lines: list[str] = []  # what the agent said (spec 008 FR-005)
         self._order_asked: dict[frozenset[str], int] = {}  # item -> restaurant lines when told to say the order
+        self._spoke_after_confirm = False  # spec 009: the agent said something after the order was confirmed
+        self._silent_end_refused = False  # spec 009 FR-003: refused once, never twice
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -154,6 +159,8 @@ class OrderSession:
     def agent_said(self, text: str) -> None:
         """Note whether a line the agent said gives its delivery address or callback number (spec 006)."""
         self._agent_lines.append(text)
+        if self.state == "confirmed" and text.strip():
+            self._spoke_after_confirm = True  # spec 009
         callback = re.sub(r"\D", "", self.brief.callback_number)
         if callback and callback in re.sub(r"\D", "", text):
             self._callback_given = True
@@ -719,7 +726,7 @@ class OrderSession:
         self.quoted_total_pkr = quoted
         self.confirmed_at_total_only = total_only
         self.delivery_eta = eta
-        return ToolResult(True, f"Order confirmed at {_fmt(quoted)} PKR, delivery by about {eta:%H:%M}. Thank the restaurant and call end_call with outcome 'ordered'.")
+        return ToolResult(True, f'Order confirmed at {_fmt(quoted)} PKR, delivery by about {eta:%H:%M}. Now say exactly "{ORDER_GOODBYE}" to the restaurant, once; the call ends by itself after it.')
 
     def _unneeded_excess(self) -> str:
         """Describe over-filled lines if the minimum doesn't need the extra, else ''."""
@@ -762,6 +769,9 @@ class OrderSession:
             return ToolResult(False, "Refused: outcome must be 'ordered' or 'not_ordered'.")
         if outcome == "ordered" and self.state != "confirmed":
             return ToolResult(False, "Refused: you can only end as 'ordered' after confirm_order succeeds. Confirm the order with the restaurant first, or end as not_ordered if you can't.")
+        if outcome == "ordered" and self._listen and not self._spoke_after_confirm and not self._silent_end_refused:
+            self._silent_end_refused = True  # spec 009 FR-003: once only, so an order never becomes a dropped call
+            return ToolResult(False, f'Refused: you have not answered the restaurant since the order was confirmed. Say exactly "{ORDER_GOODBYE}" first; the call ends by itself after it.')
         if outcome == "not_ordered" and self.state == "confirmed":
             return ToolResult(False, "Refused: the order is already confirmed, so it can't end as not_ordered. End with outcome 'ordered'.")
         if outcome == "not_ordered" and self._gives_up_too_early():
