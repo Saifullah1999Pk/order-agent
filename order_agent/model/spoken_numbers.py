@@ -86,6 +86,8 @@ def _from_words(text: str) -> set[Decimal]:
     for token in _WORD.findall(text.lower().replace("-", " ")):
         if token in _UNITS or token in _TENS or token == "hundred" or token in _LARGE:
             run.append(token)
+        elif token == "oh" and run:
+            run.append(token)  # "eleven oh five" = 1105; a leading "Oh, ..." is not part of a number
         elif token in ("and", ",") and run:
             continue  # "two thousand, seven hundred and fifty" stays one run
         elif run:
@@ -94,6 +96,14 @@ def _from_words(text: str) -> set[Decimal]:
     if run:
         runs.append(run)
     for run in runs:
+        if "oh" in run:
+            at = run.index("oh")
+            hi, lo = _groups(run[:at]), _groups(run[at + 1:])
+            if hi and lo and len(hi) == 1 and len(lo) == 1 and 1 <= lo[0] <= 9:
+                found.add(Decimal(hi[0] * 100 + lo[0]))  # "eleven oh five" = 1105
+            run = [w for w in run if w != "oh"]
+            if not run:
+                continue
         found.add(Decimal(_standard(run)))
         groups = _groups(run)
         if groups:

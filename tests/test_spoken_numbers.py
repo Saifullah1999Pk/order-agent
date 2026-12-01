@@ -52,3 +52,14 @@ def test_no_float():
 
 def test_decimal_amount_kept():
     assert D("1300.50") in amounts_in("1300.50 each")
+
+
+def test_spoken_price_with_oh_for_zero():
+    """Found by stress-testing every amount 1..10000 (2026-12-01): "eleven oh five" (1105) was never read."""
+    assert Decimal(1105) in amounts_in("That's eleven oh five, please.")
+    assert Decimal(2109) in amounts_in("twenty-one oh nine")
+
+
+def test_oh_as_an_exclamation_is_not_a_number():
+    assert amounts_in("Oh, sorry, the total is 2100.") == {Decimal(2100)}
+    assert amounts_in("Oh okay, two chicken biryani.") == {Decimal(2)}
