@@ -12,6 +12,8 @@ call; after that the hang-up goes through (and spec 007 labels it as before).
 from __future__ import annotations
 
 import re
+
+from loguru import logger
 from collections.abc import Awaitable, Callable
 
 MAX_REFUSALS = 2
@@ -44,8 +46,10 @@ def guard_end_call(original: Callable[..., Awaitable[None]]) -> Callable[..., Aw
         self._early_end_refusals = refused + 1
         from pipecat.frames.frames import FunctionCallResultProperties
 
-        # No new persona turn now: the persona answers again when the bot next speaks.
-        await params.result_callback({"status": "not ended", "message": KEEP_GOING}, properties=FunctionCallResultProperties(run_llm=False))
+        logger.warning(f"persona_guard: refused the simulated restaurant's end_call before the bot said goodbye ({refused + 1}/{MAX_REFUSALS})")
+        # The persona replies now: with run_llm=False a hang-up turn that had no words left both sides waiting until the
+        # silence limit (scored run 3, 20261202-160144 happy_path). At worst the persona speaks twice in a row.
+        await params.result_callback({"status": "not ended", "message": KEEP_GOING}, properties=FunctionCallResultProperties(run_llm=True))
 
     guarded.__wrapped__ = original  # type: ignore[attr-defined]
     return guarded

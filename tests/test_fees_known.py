@@ -93,3 +93,42 @@ def test_prompt_says_record_no_minimum(brief):
     from order_agent.controller.prompt import build_system_prompt
 
     assert "record no minimum with set_minimum_order 0" in build_system_prompt(brief)
+
+
+# Scored run 3 (20261202-160144) price_drop_optional: the restaurant ignored "is there any tax or minimum order?"
+# five times; the bot could not confirm and ended not_ordered. After two unanswered asks (with the restaurant
+# speaking in between), confirm_order goes ahead with the restaurant's total.
+
+
+def _drop_optional(s):
+    s.hear("We are currently offering chicken biryani at Rs 1150 each, raita at Rs 250, and a delivery fee of Rs 150. Delivery takes 45 minutes.")
+    s.agent_said("I would like 2 chicken biryani, please. Is there any tax or minimum order?")
+    assert s.add_item("chicken biryani", 2, Decimal("1150")).ok
+    assert s.set_fees(Decimal("150"), None).ok
+    s.agent_said("My delivery address is House 12, Street 4, F-7/2, Islamabad, and my callback number is 0300-0000000.")
+
+
+def test_tax_and_minimum_asked_once_still_block_confirming(brief):
+    s = OrderSession(brief, NOW, listen=True)
+    _drop_optional(s)
+    s.hear("We have 2 chicken biryani for Rs 2450, which includes the delivery fee. Would you like to add anything else?")
+    r = s.confirm_order(Decimal("2450"), 45)
+    assert not r.ok and "tax and minimum order" in r.message
+
+
+def test_after_two_unanswered_asks_the_restaurants_total_is_enough(brief):
+    s = OrderSession(brief, NOW, listen=True)
+    _drop_optional(s)
+    s.hear("We have 2 chicken biryani for Rs 2450, which includes the delivery fee. Would you like to add anything else?")
+    s.agent_said("Is there any tax or minimum order?")
+    s.hear("We have 2 chicken biryani for Rs 2450, which includes the delivery fee. Would you like to add anything else?")
+    r = s.confirm_order(Decimal("2450"), 45)
+    assert r.ok, r.message
+
+
+def test_two_asks_in_the_same_turn_count_once(brief):
+    s = OrderSession(brief, NOW, listen=True)
+    _drop_optional(s)
+    s.agent_said("Sorry, is there any tax or minimum order?")  # no restaurant line in between
+    s.hear("We have 2 chicken biryani for Rs 2450.")
+    assert not s.confirm_order(Decimal("2450"), 45).ok

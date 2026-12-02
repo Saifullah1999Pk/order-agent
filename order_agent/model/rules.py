@@ -192,6 +192,8 @@ class OrderSession:
         self._agent_lines: list[str] = []  # what the agent said (spec 008 FR-005)
         self._order_asked: dict[frozenset[str], int] = {}  # item -> restaurant lines when told to say the order
         self._spoke_after_confirm = False  # spec 009: the agent said something after the order was confirmed
+        self._asks: dict[str, int] = {}  # how many restaurant turns the agent asked about each of fee / tax / minimum
+        self._asked_at: dict[str, int] = {}  # restaurant lines heard at the last counted ask (one per restaurant turn)
         self._silent_end_refused = False  # spec 009 FR-003: refused once, never twice
         self.now = now
         self.items: list[CartItem] = []
@@ -236,6 +238,11 @@ class OrderSession:
         if callback and callback in re.sub(r"\D", "", text):
             self._callback_given = True
         asked = frozenset(what for what, pattern in _ASKS.items() if pattern.search(text))
+        if "?" in text:
+            for what in asked:  # count each question once per restaurant turn (run 3: asked five times, never answered)
+                if self._asked_at.get(what) != self._restaurant_lines:
+                    self._asked_at[what] = self._restaurant_lines
+                    self._asks[what] = self._asks.get(what, 0) + 1
         if asked:
             exists = bool(_EXISTS.search(text)) and not re.search(r"\d|includ", text, re.I)
             self._asked = asked if exists else frozenset()
@@ -784,6 +791,9 @@ class OrderSession:
             # 75 of 76 successful real confirms used a time the restaurant said; the other was invented (20261130-123059).
             return ToolResult(False, f"Refused: the restaurant has not said {minutes} minutes. Ask them how long delivery will take, then confirm with what they say (the longest end of a range).")
         unknown = [label for label, known in (("delivery fee", self._fee_known), ("tax", self._tax_known), ("minimum order", self._minimum_known)) if not known]
+        # Asked in two restaurant turns and still not answered (the restaurant spoke after the second ask): the
+        # restaurant's own total is enough for the tax and the minimum (scored run 3, 20261202-160144 price_drop_optional).
+        unknown = [u for u in unknown if not (u != "delivery fee" and self._asks.get(u, 0) >= 2 and self._restaurant_lines > self._asked_at.get(u, 0))]
         if self._listen and unknown:  # spec 005 (a live-call rule, like spec 004): fee, tax and minimum known first
             what = ", ".join(unknown[:-1]) + (" and " if len(unknown) > 1 else "") + unknown[-1]
             return ToolResult(False, f"Refused: before confirming, you must know the {what}. Ask the restaurant about the {what} once, in one question, then record each (set_fees, set_minimum_order; use 0 only when they clearly say there is none).")

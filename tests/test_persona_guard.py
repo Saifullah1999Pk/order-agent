@@ -56,7 +56,7 @@ def test_an_early_hang_up_is_refused_and_the_persona_is_told_to_carry_on():
     assert d.ended == 0 and d.observed == 1
     result, props = params.results[0]
     assert result["status"] == "not ended" and "Do not end the call" in result["message"]
-    assert props.run_llm is False  # the persona speaks again only when the bot does
+    assert props.run_llm is True  # the persona replies now (a silent refusal deadlocked run 3's happy_path)
 
 
 def test_after_the_bot_says_goodbye_the_hang_up_goes_through():
