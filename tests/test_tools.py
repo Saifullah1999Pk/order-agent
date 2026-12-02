@@ -95,6 +95,7 @@ async def test_other_handlers_delegate(h):
     assert (await h.call("set_minimum_order", minimum_pkr=1000))["ok"] is True
     assert (await h.call("set_fees", delivery_fee_pkr=100, tax_pkr="50.5"))["ok"] is True
     assert h.session.tax_pkr == Decimal("50.5")
+    h.session.hear("Sorry, chicken biryani is sold out now.")  # a required item is removed only once unavailable
     assert (await h.call("remove_item", name="chicken biryani"))["ok"] is True
     bad = await h.call("confirm_order", quoted_total_pkr="lots", delivery_minutes=30)
     assert bad["ok"] is False

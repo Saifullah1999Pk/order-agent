@@ -135,3 +135,43 @@ def test_without_listening_the_delivery_time_is_not_checked(brief):
     assert s.add_item("chicken biryani", 2, D("900")).ok
     assert s.set_fees(D("150"), D("0")).ok
     assert s.confirm_order(D("1950"), 30).ok
+
+
+# Required items stay unless the restaurant says they are unavailable (live check 20261202-150619 minimum_reachable:
+# the restaurant's version had 3 biryani and 2 raita; the bot removed its required biryani to match and swapped in pulao).
+
+
+def _two_biryani(s):
+    s.hear("Two chicken biryanis are Rs 900 each, raita Rs 150. Delivery fee Rs 150.")
+    assert s.add_item("chicken biryani", 2, D("900")).ok
+
+
+def test_a_required_item_the_restaurant_has_is_not_removed(brief):
+    s = _live(brief)
+    _two_biryani(s)
+    s.hear("The total for three chicken biryanis and two raitas is Rs 2400.")
+    r = s.remove_item("chicken biryani")
+    assert not r.ok and "unless the restaurant says it is unavailable" in r.message
+    assert "2 x chicken biryani" in r.message  # tell them your order instead
+    assert s.items and s.items[0].quantity == 2
+
+
+def test_a_sold_out_item_can_be_removed_and_swapped(brief):
+    s = _live(brief)
+    _two_biryani(s)
+    s.hear("We're sorry, but chicken biryani is sold out today. Would you like chicken karahi instead?")
+    assert s.remove_item("chicken biryani").ok
+    assert s.add_item("chicken karahi", 2).ok
+
+
+def test_an_optional_item_can_still_be_removed(brief):
+    s = _live(brief)
+    _two_biryani(s)
+    assert s.add_item("raita", 1, D("150")).ok
+    assert s.remove_item("raita").ok
+
+
+def test_without_listening_a_required_item_can_be_removed(brief):
+    s = OrderSession(brief, NOW)
+    assert s.add_item("chicken biryani", 2, D("900")).ok
+    assert s.remove_item("chicken biryani").ok

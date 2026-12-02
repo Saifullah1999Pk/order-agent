@@ -100,6 +100,13 @@ _HOUR_PHRASES = (
     (re.compile(r"\b(?:an?|one)\s+hour\s+and\s+a\s+half\b|\b(?:one|1)\s+and\s+a\s+half\s+hours?\b|\b1\.5\s*hours?\b", re.I), Decimal(90)),
     (re.compile(r"\b(?:an?|one|1)\s+hour\b", re.I), Decimal(60)),
 )
+# The restaurant saying an item is unavailable (live check 20261202-150619: the bot removed its required, available
+# biryani to match the restaurant's mistaken version of the order).
+_UNAVAILABLE = re.compile(
+    r"\b(?:sold\s+out|not\s+available|unavailable|(?:don'?t|do\s+not|doesn'?t|does\s+not)\s+have|out\s+of|finished|"
+    r"no\s+more|(?:is|are)n'?t\s+available|ran\s+out|run\s+out)\b",
+    re.I,
+)
 _NONE_TIME = re.compile(r"(?:minutes?|mins?|hours?|hrs?)", re.I)
 _NONE_LEAD = re.compile(r"^\s*(?:order|amount|charges?|fees?)\b", re.I)  # "no minimum order ...", "no delivery charges ..."
 _NONE_LINK = re.compile(r"^\s*(?:is|was|of|are|=|:|will\s+be|would\s+be|comes?\s+to|costs?)\b|^\s*[=:]", re.I)
@@ -313,6 +320,11 @@ class OrderSession:
                 out |= {a * 60 for a in amounts if 0 < a <= 12}
             out |= {minutes for pattern, minutes in _HOUR_PHRASES if pattern.search(line)}
         return out
+
+    def _said_unavailable(self, name: str) -> bool:
+        """Whether a restaurant line says this item (its dish word) is sold out or not available."""
+        dish = normalise(name.split()[-1])
+        return any(_UNAVAILABLE.search(line) and dish <= normalise(line) for line in self._lines)
 
     def _order_text(self) -> str:
         return ", ".join(f"{i.quantity} x {i.name}" for i in self.items)
@@ -627,6 +639,13 @@ class OrderSession:
         target = normalise(name)
         for item in self.items:
             if normalise(item.name) == target:
+                line = next((ln for ln in self.brief.wanted if ln.item == item.line_item), None)
+                if self._listen and line is not None and not line.optional and not self._said_unavailable(item.name):
+                    return ToolResult(False, (
+                        f"Refused: {item.name} is part of your brief ({line.quantity} x {line.item}); do not remove it unless the "
+                        "restaurant says it is unavailable. If the restaurant's version of the order differs from yours, do not "
+                        f"change your cart to match: tell them your order ({self._order_text()}) and ask for the total."
+                    ))
                 self.items.remove(item)
                 return ToolResult(True, f"Removed {item.name}. " + self._total_text() + self._minimum_hint())
         in_cart = ", ".join(i.name for i in self.items) or "nothing yet"
