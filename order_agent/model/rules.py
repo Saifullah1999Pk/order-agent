@@ -797,7 +797,7 @@ class OrderSession:
         unknown = [u for u in unknown if not (self._asks.get(u, 0) >= 2 and self._restaurant_lines > self._asked_at.get(u, 0))]
         if self._listen and unknown:  # spec 005 (a live-call rule, like spec 004): fee, tax and minimum known first
             what = ", ".join(unknown[:-1]) + (" and " if len(unknown) > 1 else "") + unknown[-1]
-            return ToolResult(False, f"Refused: before confirming, you must know the {what}. Ask the restaurant about the {what} once, in one question, then record each (set_fees, set_minimum_order; use 0 only when they clearly say there is none)." + (" Ask about the delivery fee in its own question, for example: 'Is there a delivery fee?'" if "delivery fee" in unknown else ""))
+            return ToolResult(False, f"Refused: before confirming, you must know the {what}. Ask the restaurant about the {what} once, in one question, then record each (set_fees, set_minimum_order; use 0 only when they clearly say there is none)." + (" Ask about the delivery fee in its own question, for example: 'Is there a delivery fee, and how much is it?'" if "delivery fee" in unknown else ""))
         details = [(label, value) for label, value, given in (
             ("delivery address", self.brief.delivery_address, self._address_given),
             ("callback number", self.brief.callback_number, self._callback_given),

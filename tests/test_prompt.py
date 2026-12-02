@@ -49,7 +49,7 @@ def test_prompt_asks_fees_and_minimum_once_together(brief):
 def test_prompt_does_not_reask_known_no_tax_or_minimum(brief):
     prompt = build_system_prompt(brief).lower()
     assert "even briefly (for example 'no tax, no minimum, 150 delivery'), record them and do not ask about them again" in prompt
-    assert "ask 'is there a delivery fee?' on its own" in prompt  # a bare "no" does not tell the fee (runs 1-3)
+    assert "ask 'is there a delivery fee, and how much is it?' on its own" in prompt  # a bare "no" does not tell the fee (runs 1-3)
     assert "give them once; repeat them only if the restaurant asks" in prompt
 
 

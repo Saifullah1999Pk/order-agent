@@ -156,4 +156,4 @@ def test_the_fee_refusal_gives_the_exact_question_to_ask(brief):
     assert s.add_item("chicken biryani", 2).ok
     s.agent_said("Deliver to House 12, Street 4, F-7/2, Islamabad; my number is 0300-0000000.")
     r = s.confirm_order(Decimal("1950"), 45)
-    assert not r.ok and "Is there a delivery fee?" in r.message
+    assert not r.ok and "Is there a delivery fee, and how much is it?" in r.message
