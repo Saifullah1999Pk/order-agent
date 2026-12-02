@@ -388,3 +388,40 @@ def test_a_single_required_item_said_with_a_or_an_counts_as_said(make_brief):
     s.hear("Chicken karahi is Rs 1400 each.")
     r = s.add_item("chicken karahi", 1, D("1400"))
     assert not r.ok and "over the budget" in r.message and "not told" not in r.message
+
+
+# Scored run 2 (20261202-151314): happy_path asked about the fee, tax and minimum three times after recording them;
+# sold_out_substitute said "chicken karahi will be fine" without the number. Tool results now say what is known
+# (do not ask again) and remind the bot to say a quantity it has not said. Messages only: nothing new is refused.
+
+
+def test_recording_the_fees_says_not_to_ask_again(brief):
+    s = _ordered(brief)
+    s.hear("The delivery fee is 150 Rs, there is no tax, and there is no minimum order amount.")
+    r = s.set_fees(D("150"), D("0"))
+    assert r.ok and "Do not ask about the delivery fee or tax again" in r.message
+    assert "still need: minimum order" in r.message
+    r = s.set_minimum_order(D("0"))
+    assert r.ok and "You know the delivery fee, tax and minimum order now: do not ask about them again." in r.message
+
+
+def test_the_status_names_the_address_when_it_is_still_missing(brief):
+    s = _ordered(brief)
+    s.hear("The delivery fee is 150 Rs, there is no tax, and there is no minimum order amount.")
+    s.set_fees(D("150"), D("0"))
+    r = s.set_minimum_order(D("0"))
+    assert "give your delivery address and callback number" in r.message
+
+
+def test_adding_an_item_whose_quantity_was_not_said_reminds_the_bot(brief):
+    s = _live(brief)
+    s.agent_said("Yes, chicken karahi will be fine.")
+    r = s.add_item("chicken karahi", 2)
+    assert r.ok and "tell the restaurant you want 2 x chicken karahi" in r.message
+
+
+def test_no_reminder_once_the_quantity_was_said(brief):
+    s = _live(brief)
+    s.agent_said("Yes, I'll have two chicken karahi instead.")
+    r = s.add_item("chicken karahi", 2)
+    assert r.ok and "tell the restaurant" not in r.message

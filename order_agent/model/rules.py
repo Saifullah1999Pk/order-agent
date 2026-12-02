@@ -326,6 +326,30 @@ class OrderSession:
         dish = normalise(name.split()[-1])
         return any(_UNAVAILABLE.search(line) and dish <= normalise(line) for line in self._lines)
 
+    def _call_status(self) -> str:
+        """What is known and what is still needed before confirming (scored run 2, 20261202-151314: the bot asked about
+        the fee, tax and minimum three times after recording them). Said after a fee or minimum is recorded."""
+        facts = (("delivery fee", self._fee_known), ("tax", self._tax_known), ("minimum order", self._minimum_known))
+        known = [label for label, k in facts if k]
+        missing = [label for label, k in facts if not k]
+
+        def join(words: list[str], word: str = "and") -> str:
+            return words[0] if len(words) == 1 else ", ".join(words[:-1]) + f" {word} " + words[-1]
+
+        if not missing:
+            out = " You know the delivery fee, tax and minimum order now: do not ask about them again."
+        else:
+            out = f" Do not ask about the {join(known, 'or')} again; still need: {join(missing)}." if known else ""
+        if self._listen and not (self._address_given and self._callback_given):
+            out += " Before confirming, give your delivery address and callback number."
+        return out
+
+    def _quantity_reminder(self, line, name: str) -> str:
+        """A nudge, not a refusal (run 2: "chicken karahi will be fine" with no number; the restaurant priced one)."""
+        if not self._listen or line.optional or self._told_quantity(name, line.quantity):
+            return ""
+        return f" If you have not said the number, tell the restaurant you want {line.quantity} x {name}."
+
     def _order_text(self) -> str:
         return ", ".join(f"{i.quantity} x {i.name}" for i in self.items)
 
@@ -596,8 +620,8 @@ class OrderSession:
         else:
             self.items.append(CartItem(name, line.item, quantity, eff))
         if eff is None:
-            return ToolResult(True, f"Added {quantity} x {name} with no price recorded (the restaurant has not given one). Do not guess a price: if they only give a total, confirm with their total." + self._minimum_hint())
-        return ToolResult(True, f"Added {quantity} x {name} at {_fmt(eff)} PKR each. " + self._total_text() + self._minimum_hint())
+            return ToolResult(True, f"Added {quantity} x {name} with no price recorded (the restaurant has not given one). Do not guess a price: if they only give a total, confirm with their total." + self._minimum_hint() + self._quantity_reminder(line, name))
+        return ToolResult(True, f"Added {quantity} x {name} at {_fmt(eff)} PKR each. " + self._total_text() + self._minimum_hint() + self._quantity_reminder(line, name))
 
     def set_price(self, name: str, unit_price_pkr: Decimal, price_corrected: bool = False) -> ToolResult:
         args = {"name": name, "unit_price_pkr": unit_price_pkr, "price_corrected": price_corrected}
@@ -687,7 +711,7 @@ class OrderSession:
             missing = "The delivery fee is not recorded yet: ask the restaurant for it ('including delivery' is not a fee). "
         elif not self._tax_known:
             missing = "The tax is not recorded yet: ask the restaurant whether there is any. "
-        return ToolResult(True, f"Fees recorded: {recorded}. " + missing + self._total_text() + self._minimum_hint())
+        return ToolResult(True, f"Fees recorded: {recorded}. " + missing + self._total_text() + self._minimum_hint() + self._call_status())
 
     def set_minimum_order(self, minimum_pkr: Decimal) -> ToolResult:
         return self._record("set_minimum_order", {"minimum_pkr": minimum_pkr}, self._set_minimum_order(minimum_pkr))
@@ -703,12 +727,12 @@ class OrderSession:
             if self.minimum_order_pkr is not None:
                 return ToolResult(False, f"Refused: the restaurant already said the minimum order is {_fmt(self.minimum_order_pkr)} PKR. Do not drop it; if they clearly say there is no minimum after all, ask them to confirm.")
             self._minimum_known = True
-            return ToolResult(True, "Recorded: no minimum order.")
+            return ToolResult(True, "Recorded: no minimum order." + self._call_status())
         if refusal := self._ungrounded(minimum, "minimum order"):
             return refusal
         self.minimum_order_pkr = minimum
         self._minimum_known = True
-        return ToolResult(True, f"Minimum order recorded: {_fmt(minimum)} PKR of food (before delivery fee and tax). Food subtotal is now {_fmt(self._items_total())} PKR." + self._minimum_hint())
+        return ToolResult(True, f"Minimum order recorded: {_fmt(minimum)} PKR of food (before delivery fee and tax). Food subtotal is now {_fmt(self._items_total())} PKR." + self._minimum_hint() + self._call_status())
 
     def missing_lines(self) -> list[str]:
         out = []
