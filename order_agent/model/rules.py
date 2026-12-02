@@ -61,17 +61,17 @@ _NO = r"\bno\b(?!\s+problem)[^.?!\d]{0,30}"
 _AFTER = r"(?![^.?!,;]{0,14}\d)"  # "No, the delivery fee is Rs 150" is not "no delivery fee" (an amount follows)
 _IS_ZERO = r"\s+(?:is|of)\s+(?:rs\.?\s*)?(?:zero|0|nil|nothing)\b"  # "the minimum order is zero" (replay 20261130-122949)
 _NONE_SAID = {
-    "delivery fee": re.compile(_NO + r"\b(?:delivery\s+)?(?:fee|charge)\b" + r"|\bfree\s+delivery\b|\bdelivery\s+is\s+free\b"
+    "delivery fee": re.compile(_NO + r"\b(?:delivery\s+)?(?:fees?|charges?)\b" + r"|\bfree\s+delivery\b|\bdelivery\s+is\s+free\b"
                                r"|\b(?:delivery\s+)?(?:fee|charge)" + _IS_ZERO +
                                r"|\bdon[’']?t\s+charge\s+(?:for\s+)?delivery\b|\bwithout\s+(?:a\s+|any\s+)?delivery\s+(?:fee|charge)\b", re.I),
-    "tax": re.compile(_NO + r"\btax\b" + r"|\btax" + _IS_ZERO + r"|\bdon[’']?t\s+charge\s+(?:any\s+)?tax\b|\btax[- ]free\b|\bwithout\s+tax\b", re.I),
+    "tax": re.compile(_NO + r"\btax(?:es)?\b" + r"|\btax" + _IS_ZERO + r"|\bdon[’']?t\s+charge\s+(?:any\s+)?tax\b|\btax[- ]free\b|\bwithout\s+tax\b", re.I),
     "minimum order": re.compile(_NO + r"\bminimum\b" + r"|\bminimum(?:\s+order)?" + _IS_ZERO + r"|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b", re.I),
 }
 
 # What an agent line asks about, so a bare "no" in the restaurant's reply can answer it (terse_staff 20261130-153555).
 _ASKS = {
-    "delivery fee": re.compile(r"\bdelivery\s+(?:fee|charge)\b|\bfee\b", re.I),
-    "tax": re.compile(r"\btax\b", re.I),
+    "delivery fee": re.compile(r"\bdelivery\s+(?:fees?|charges?)\b|\bfees?\b", re.I),
+    "tax": re.compile(r"\btax(?:es)?\b", re.I),
     "minimum order": re.compile(r"\bminimum\b", re.I),
 }
 # Review fix 2026-12-01: only a question about whether something exists. "Does that total include the delivery
@@ -90,7 +90,7 @@ _TOTAL_TALK = re.compile(r"\b(?:total\w*|subtotal|order|comes?\s+to|altogether|a
 
 # What follows a "no ..." match decides whether it stands (noise replay of 395 saved calls, 2026-12-01: Whisper may
 # drop punctuation, so "fee 150 no tax no minimum 45 minutes" must still be no tax and no minimum).
-_NONE_CUT = re.compile(r"[.?!,;]|\b(?:no|not|tax|minimum|delivery|fee|charge|total|minutes?|mins?|hours?|hrs?)\b", re.I)
+_NONE_CUT = re.compile(r"[.?!,;]|\b(?:no|not|tax(?:es)?|minimum|delivery|fees?|charges?|total|minutes?|mins?|hours?|hrs?)\b", re.I)
 # With punctuation lost, Whisper still capitalises a new sentence ("... no minimum order The chicken biryani is
 # Rs 900"); "Rs", "RS" and "PKR" are not sentence starts. Case-sensitive on purpose.
 _NEW_SENTENCE = re.compile(r"(?<=\s)(?!(?:Rs|RS|PKR)\b)[A-Z][a-z]+\b")
@@ -792,11 +792,12 @@ class OrderSession:
             return ToolResult(False, f"Refused: the restaurant has not said {minutes} minutes. Ask them how long delivery will take, then confirm with what they say (the longest end of a range).")
         unknown = [label for label, known in (("delivery fee", self._fee_known), ("tax", self._tax_known), ("minimum order", self._minimum_known)) if not known]
         # Asked in two restaurant turns and still not answered (the restaurant spoke after the second ask): the
-        # restaurant's own total is enough for the tax and the minimum (scored run 3, 20261202-160144 price_drop_optional).
-        unknown = [u for u in unknown if not (u != "delivery fee" and self._asks.get(u, 0) >= 2 and self._restaurant_lines > self._asked_at.get(u, 0))]
+        # restaurant's own total is enough (scored run 3, 20261202-160144: price_drop_optional ignored the tax and minimum
+        # question five times; terse_staff answered every combined fee question with a bare "no.").
+        unknown = [u for u in unknown if not (self._asks.get(u, 0) >= 2 and self._restaurant_lines > self._asked_at.get(u, 0))]
         if self._listen and unknown:  # spec 005 (a live-call rule, like spec 004): fee, tax and minimum known first
             what = ", ".join(unknown[:-1]) + (" and " if len(unknown) > 1 else "") + unknown[-1]
-            return ToolResult(False, f"Refused: before confirming, you must know the {what}. Ask the restaurant about the {what} once, in one question, then record each (set_fees, set_minimum_order; use 0 only when they clearly say there is none).")
+            return ToolResult(False, f"Refused: before confirming, you must know the {what}. Ask the restaurant about the {what} once, in one question, then record each (set_fees, set_minimum_order; use 0 only when they clearly say there is none)." + (" Ask about the delivery fee in its own question, for example: 'Is there a delivery fee?'" if "delivery fee" in unknown else ""))
         details = [(label, value) for label, value, given in (
             ("delivery address", self.brief.delivery_address, self._address_given),
             ("callback number", self.brief.callback_number, self._callback_given),

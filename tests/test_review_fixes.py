@@ -226,3 +226,20 @@ def test_a_percentage_tax_is_not_a_none(line):
 ])
 def test_a_capital_letter_starts_a_new_sentence_when_punctuation_is_lost(line, nones):
     assert none_said_in(line) == nones
+
+
+@pytest.mark.parametrize("line, nones", [
+    ("There are no taxes.", {"tax"}),
+    ("No delivery charges and no taxes today.", {"delivery fee", "tax"}),
+    ("We have no delivery fees.", {"delivery fee"}),
+])
+def test_plural_fees_and_taxes_are_read(line, nones):
+    """Scored run 3 terse_staff: the bot asked about "delivery fees or taxes"; plurals were not recognised."""
+    assert none_said_in(line) == nones
+
+
+def test_a_bare_no_to_a_plural_question_answers_it():
+    s = OrderSession(_brief(), NOW, listen=True)
+    s.agent_said("Are there any taxes?")
+    s.hear("no.")
+    assert s.set_fees(None, D("0")).ok

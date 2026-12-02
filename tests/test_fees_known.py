@@ -132,3 +132,28 @@ def test_two_asks_in_the_same_turn_count_once(brief):
     s.agent_said("Sorry, is there any tax or minimum order?")  # no restaurant line in between
     s.hear("We have 2 chicken biryani for Rs 2450.")
     assert not s.confirm_order(Decimal("2450"), 45).ok
+
+
+def test_a_delivery_fee_asked_twice_with_only_bare_nos_lets_the_total_stand(brief):
+    """Scored run 3 terse_staff: "no." to every combined fee question; the restaurant's total 2100 is binding."""
+    s = OrderSession(brief, NOW, listen=True)
+    s.agent_said("I'd like to order two chicken biryani and one raita for delivery, please.")
+    s.hear("2 chicken biryani + 1 raita = 2100. 45 minutes.")
+    assert s.add_item("chicken biryani", 2).ok
+    assert s.add_item("raita", 1).ok
+    s.agent_said("Could you please let me know if there are any delivery fees or taxes, and if you have a minimum order requirement?")
+    s.hear("no.")
+    assert s.set_minimum_order(Decimal("0")).ok
+    s.agent_said("My delivery address is House 12, Street 4, F-7/2, Islamabad, and my callback number is 0300-0000000. Is there any delivery fee or tax?")
+    s.hear("no.")
+    r = s.confirm_order(Decimal("2100"), 45)
+    assert r.ok, r.message
+
+
+def test_the_fee_refusal_gives_the_exact_question_to_ask(brief):
+    s = OrderSession(brief, NOW, listen=True)
+    s.hear("2 chicken biryani = 1950. 45 minutes.")
+    assert s.add_item("chicken biryani", 2).ok
+    s.agent_said("Deliver to House 12, Street 4, F-7/2, Islamabad; my number is 0300-0000000.")
+    r = s.confirm_order(Decimal("1950"), 45)
+    assert not r.ok and "Is there a delivery fee?" in r.message
