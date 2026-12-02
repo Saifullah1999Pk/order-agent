@@ -29,6 +29,7 @@ from loguru import logger
 from order_agent.evaltools.eval_config import apply_eval_configs, audio_scenario, load_judge_config, load_simulator_config
 from order_agent.evaltools.preflight import ollama_up, preflight_message
 from order_agent.model.report import CallReport
+from order_agent.evaltools import persona_guard
 from order_agent.evaltools.suite import (
     Expected,
     ScenarioResult,
@@ -134,6 +135,7 @@ async def run_eval(name: str, port: int, attempt_dir: Path, audio: bool, simulat
         # transcribed with Whisper (both local), instead of text in / text out.
         scenario = audio_scenario(scenario)
     params = EvalSessionParams(record_path=record)
+    persona_guard.install()  # the simulated restaurant may not hang up before the bot says goodbye (harness only)
     session = EvalSession.from_scenario(scenario, f"ws://localhost:{port}/ws", params=params)
     result = await session.run()
     if getattr(result, "debug_log", None):
