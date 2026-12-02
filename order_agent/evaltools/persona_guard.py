@@ -36,7 +36,10 @@ def guard_end_call(original: Callable[..., Awaitable[None]]) -> Callable[..., Aw
         if callable(observe):
             observe()  # read the bot's latest line into the conversation first
         refused = getattr(self, "_early_end_refusals", 0)
-        if bot_has_said_goodbye(self._conversation.messages()) or refused >= MAX_REFUSALS:
+        messages = self._conversation.messages  # a property on Pipecat's EvalConversation (1.17)
+        if callable(messages):
+            messages = messages()
+        if bot_has_said_goodbye(list(messages)) or refused >= MAX_REFUSALS:
             return await original(self, params)
         self._early_end_refusals = refused + 1
         from pipecat.frames.frames import FunctionCallResultProperties

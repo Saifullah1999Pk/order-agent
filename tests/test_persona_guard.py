@@ -10,7 +10,8 @@ class FakeConversation:
     def __init__(self, messages):
         self._messages = messages
 
-    def messages(self):
+    @property
+    def messages(self):  # a property, like Pipecat's EvalConversation
         return list(self._messages)
 
 
