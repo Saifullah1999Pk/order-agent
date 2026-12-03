@@ -139,3 +139,10 @@ def test_a_price_that_does_not_fit_the_total_is_queried_not_given_up_on():
     ], max_rounds=5)
     assert not r.called("end_call", ok=True), r.calls
     assert "?" in r.text, r.text  # it asks the restaurant to reconcile instead of giving up
+
+
+def test_a_hold_request_gets_a_short_acknowledgement_and_no_order_steps():
+    """Not tested before: 'one minute please'. The bot should wait, not confirm, add or ask a list of questions."""
+    r = respond(_brief(), OPENING + [("restaurant", "One minute please, let me check the kitchen.")])
+    assert not r.called("confirm_order") and not r.called("end_call"), r.calls
+    assert len(r.text.split()) <= 15 and r.text.count("?") <= 1, r.text
