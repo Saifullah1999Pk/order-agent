@@ -53,7 +53,7 @@ def test_readme_unit_test_count_matches_collection():
     import sys
 
     out = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "--ignore=tests/live"],  # live LLM tests are not unit tests
         cwd=ROOT, capture_output=True, text=True, check=True,
     ).stdout
     count = int(re.search(r"(\d+) tests? collected", out).group(1))

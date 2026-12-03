@@ -142,6 +142,8 @@ The default judge (`evals/judge.yaml`) is throttled for Groq's free 8000 tokens/
 
 **Scoring (since 2026-12-03).** Like [τ-bench](https://arxiv.org/abs/2406.12045), a call is scored by its end state: the deterministic report checks (outcome, items, forbidden items, budget, menu prices and fees, and that the confirmed total equals the cart's menu total), plus one whole-call judgement of the scenario's `success` text, which also covers courtesy. Per-turn metrics were removed: one noisy turn failed a correct call (verified in scored runs 2-4), and they used most of the judge's daily token budget. Every failure is still read by hand.
 
+**Single-turn tests.** `RUN_LIVE=1 uv run pytest tests/live -q` gives the bot's real LLM the call so far at moments where real calls went wrong and checks its next move (tool calls run through the real controller, then what it says). A few Gemini requests per test, no simulated restaurant and no judge: use them to check a prompt or rule change before spending a full simulated call.
+
 Fully local run (bot, restaurant and judge all on Ollama):
 
 ```bash
@@ -278,6 +280,7 @@ bot.py                 entry point: starts the voice agent (wiring only)
 run_suite.py           entry point: eval runner (pass@3, report checks, quota handling, --rescore)
 replay_calls.py        dev tool: replay saved calls through two versions of the rules (offline)
 replay_noise.py        dev tool: replay saved calls with speech-to-text-like noise (offline)
+turn_test.py           dev tool: single-turn tests against the bot's real LLM (tests/live, RUN_LIVE=1)
 order_agent/
   model/               pure rules and data: brief, matching, rules engine, report
   controller/          one call, no framework: CallController, tool dispatch, prompt, nudges
