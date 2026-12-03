@@ -1029,3 +1029,19 @@ def test_a_confirmed_total_equal_to_the_menu_total_is_fine():
     r = make_report(items=[item("chicken biryani", "2", None), item("raita", "1", None)], total=None, quoted="2100",
                     delivery_fee_pkr=Decimal("150"), tax_pkr=Decimal("0"))
     assert not any("confirmed total" in x for x in check_report_full(r, priced()).violations)
+
+
+# Scored run 6 (20261203-174905): Gemini's daily quota ran out; the runner retried every remaining scenario after a
+# 65 s pause and then ran the next one, all failing at once. A per-day limit is not retried, and it stops the run.
+
+from order_agent.evaltools.suite import DAILY_QUOTA_NOTE, daily_quota_hit  # noqa: E402
+
+
+def test_a_per_day_bot_quota_is_recognised_in_the_bot_log():
+    assert daily_quota_hit('quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"')
+    assert not daily_quota_hit('quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"')
+
+
+def test_a_daily_quota_error_is_not_retried():
+    daily = _attempt("quota_error", ["bot LLM hit 429/503 (see bot.log) and the call did not complete: recorded as quota_error", DAILY_QUOTA_NOTE])
+    assert not retry_for_quota(daily, retries_left=1)

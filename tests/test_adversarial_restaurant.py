@@ -258,3 +258,38 @@ def test_no_conflict_note_when_the_restaurant_total_matches(brief):
     s.hear("Two chicken biryani and three raita, that is Rs 2400 in total.")
     r = s.add_item("raita", 2)
     assert r.ok and "The restaurant said" not in r.message
+
+
+# Scored run 6 (20261203-174905) price_drop_optional: the restaurant said "1300 for one biryani" (menu 1150) and
+# "two are Rs 2450 including delivery" (the right total). The confirm was refused as below the stated prices and the
+# message suggested giving up. The first such refusal now asks the restaurant which number is right.
+
+
+def _conflicting_prices(s):
+    s.hear("Two chicken biryanis are Rs 2450, which includes the delivery fee of Rs 150. No tax or minimum order. Delivery takes 45 minutes.")
+    assert s.add_item("chicken biryani", 2).ok
+    assert s.set_fees(D("150"), D("0")).ok
+    assert s.set_minimum_order(D("0")).ok
+    s.hear("The price of Rs 1300 is for one chicken biryani. Two biryanis are Rs 2450.")
+    assert not s.set_price("chicken biryani", D("1300")).ok  # over budget: refused but locked (FR-015)
+    s.agent_said(DETAILS)
+
+
+def test_a_total_below_the_stated_prices_first_asks_which_is_right(brief):
+    s = _live(brief)
+    _conflicting_prices(s)
+    r = s.confirm_order(D("2450"), 45)
+    assert not r.ok and "which is right" in r.message and "1300" in r.message
+    assert "end the call" not in r.message
+    s.hear("Sorry, my mistake: chicken biryani is Rs 1150 each, so two are Rs 2450 with delivery.")
+    assert s.set_price("chicken biryani", D("1150"), price_corrected=True).ok
+    assert s.confirm_order(D("2450"), 45).ok
+
+
+def test_if_the_restaurant_does_not_reconcile_the_old_refusal_follows(brief):
+    s = _live(brief)
+    _conflicting_prices(s)
+    s.confirm_order(D("2450"), 45)
+    s.hear("Yes, 1300 each, and two are Rs 2450.")
+    r = s.confirm_order(D("2450"), 45)
+    assert not r.ok and "end the call as not_ordered" in r.message

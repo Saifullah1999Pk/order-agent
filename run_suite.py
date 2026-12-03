@@ -35,6 +35,8 @@ from order_agent.evaltools.suite import (
     ScenarioResult,
     downgrade_for_bot_quota,
     retry_for_quota,
+    DAILY_QUOTA_NOTE,
+    daily_quota_hit,
     check_report_full,
     classify_error,
     classify_result,
@@ -215,6 +217,8 @@ def _run_attempt(
         if downgrade_for_bot_quota("error", [], None, bot_log):
             status = "quota_error"
             notes.append("bot LLM hit 429/503 (see bot.log); no report")
+            if daily_quota_hit(bot_log):
+                notes.append(DAILY_QUOTA_NOTE)
         return ScenarioResult(name, status, result.passed, ["no call report was written"], None, requests, attempt, notes)
 
     report = CallReport.model_validate_json(report_file.read_text(encoding="utf-8"))
@@ -234,6 +238,8 @@ def _run_attempt(
         notes += fault_notes
     if downgrade_for_bot_quota(status, checked.violations, report.outcome, bot_log, report.quoted_total_pkr):
         notes.append("bot LLM hit 429/503 (see bot.log) and the call did not complete: recorded as quota_error")
+        if daily_quota_hit(bot_log):
+            notes.append(DAILY_QUOTA_NOTE)
         status = "quota_error"
     return ScenarioResult(name, status, result.passed, checked.violations, report_file, requests, attempt, notes)
 
@@ -324,6 +330,9 @@ def main() -> int:
             if scored < args.attempts:
                 time.sleep(args.sleep)
         print(f"[{name}] {scenario_outcome(results[name], args.attempts)[1]}", flush=True)
+        if any(DAILY_QUOTA_NOTE in r.notes for r in results[name]):
+            print(f"stopping: {DAILY_QUOTA_NOTE} (the remaining scenarios would fail at once)", flush=True)
+            break
         if si < len(names) - 1:
             time.sleep(args.sleep)
 

@@ -204,6 +204,7 @@ class OrderSession:
         self._asks: dict[str, int] = {}  # how many restaurant turns the agent asked about each of fee / tax / minimum
         self._asked_at: dict[str, int] = {}  # restaurant lines heard at the last counted ask (one per restaurant turn)
         self._silent_end_refused = False  # spec 009 FR-003: refused once, never twice
+        self._floor_asked_at: int | None = None  # restaurant lines when asked to reconcile a price with its total (run 6)
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -902,6 +903,20 @@ class OrderSession:
                 # unpriced items free: the restaurant's total does not include them.
                 return ToolResult(False, f"Refused: Rs {_fmt(quoted)} is exactly what the other items and fees already add up to, so it does not include {', '.join(unpriced)}. Ask the restaurant whether {', '.join(unpriced)} is part of the order and for the total including it; if it is not available, remove it (remove_item).")
             floor = self._stated_floor()
+            if quoted < floor and self._listen and (self._floor_asked_at is None or self._restaurant_lines == self._floor_asked_at):
+                # Scored run 6 (20261203-174905) price_drop_optional: "1300 for one biryani" but "two are Rs 2450 with
+                # delivery" (the right total); the bot gave up. Ask once which number is right before that.
+                self._floor_asked_at = self._restaurant_lines
+                stated = ", ".join(
+                    f"{item.name} at {_fmt(locked[1])} each"
+                    for item in self.items
+                    if item.unit_price_pkr is None and (locked := self._price_lock.get(normalise(item.name)))
+                )
+                return ToolResult(False, (
+                    f"Refused: the restaurant said {stated}, which does not fit its total of Rs {_fmt(quoted)}. Ask them "
+                    "which is right: the price of one, or the total. Do not state a total yourself. If they correct the price, "
+                    "record it with set_price and price_corrected=true, then confirm again."
+                ))
             if quoted < floor:
                 return ToolResult(False, f"Refused: Rs {_fmt(quoted)} is less than the prices the restaurant already stated ({_fmt(floor)} PKR with the recorded fees). Never confirm a total the restaurant did not say. If they will not lower the price, end the call as not_ordered.")
             if quoted > self.brief.budget_pkr:

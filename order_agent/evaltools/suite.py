@@ -553,11 +553,25 @@ class ScenarioResult:
     notes: list[str] = field(default_factory=list)
 
 
+DAILY_QUOTA_NOTE = "the bot's LLM hit its DAILY quota: no more calls today"
+
+
+def daily_quota_hit(bot_log: str) -> bool:
+    """Whether the bot's LLM hit a per-day limit (scored run 6, 20261203-174905: retries and later scenarios all
+    failed at once). A per-minute limit is not this."""
+    return "PerDay" in bot_log
+
+
 def retry_for_quota(result: ScenarioResult, retries_left: int) -> bool:
     """Whether to run this attempt again instead of scoring it: the bot's own LLM hit a rate limit (Gemini's free
     tier allows 15 requests a minute; terse calls burst past it, run 20261201-161714). Not for the judge or persona,
     whose limits are per day, so a retry would only spend the bot's quota again."""
-    return retries_left > 0 and result.status == "quota_error" and any(n.startswith("bot LLM hit") for n in result.notes)
+    return (
+        retries_left > 0
+        and result.status == "quota_error"
+        and any(n.startswith("bot LLM hit") for n in result.notes)
+        and DAILY_QUOTA_NOTE not in result.notes  # a per-day limit does not clear in 65 s
+    )
 
 
 def scenario_outcome(attempts: list[ScenarioResult], max_attempts: int) -> tuple[Status, str]:
