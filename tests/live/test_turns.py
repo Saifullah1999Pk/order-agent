@@ -8,7 +8,6 @@ controller) and what it says. No simulated restaurant and no judge, so no noise 
 import re
 from pathlib import Path
 
-import pytest
 
 from turn_test import respond
 from order_agent.model.brief import load_brief
