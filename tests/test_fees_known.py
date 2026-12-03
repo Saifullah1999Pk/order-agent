@@ -157,3 +157,26 @@ def test_the_fee_refusal_gives_the_exact_question_to_ask(brief):
     s.agent_said("Deliver to House 12, Street 4, F-7/2, Islamabad; my number is 0300-0000000.")
     r = s.confirm_order(Decimal("1950"), 45)
     assert not r.ok and "Is there a delivery fee, and how much is it?" in r.message
+
+
+# Sweep 20261203-155634 late_delivery: set_fees(fee 0, tax 0) was refused as a whole because "includes the delivery
+# fee" is not "no fee", so the "no tax" the restaurant really said was lost and the bot asked about tax again.
+
+
+def test_the_part_the_restaurant_said_is_recorded_when_the_other_part_is_refused(brief):
+    s = OrderSession(brief, NOW, listen=True)
+    s.hear("The total for two chicken biryani and one raita is Rs 2100, which includes the delivery fee. There is no tax or minimum order.")
+    r = s.set_fees(Decimal("0"), Decimal("0"))
+    assert not r.ok
+    assert "Recorded: tax 0 PKR" in r.message and "has not said there is no delivery fee" in r.message
+    assert s.set_minimum_order(Decimal("0")).ok
+    s.hear("The delivery fee is Rs 150, which is already included in the total.")
+    assert s.set_fees(Decimal("150"), None).ok
+    assert s.tax_pkr == 0 and s.delivery_fee_pkr == 150
+
+
+def test_both_parts_unsaid_records_nothing(brief):
+    s = OrderSession(brief, NOW, listen=True)
+    s.hear("The total is Rs 2100.")
+    r = s.set_fees(Decimal("0"), Decimal("0"))
+    assert not r.ok and "Recorded" not in r.message

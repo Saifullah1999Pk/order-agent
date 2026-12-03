@@ -696,6 +696,13 @@ class OrderSession:
                 continue
             if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
                 return ToolResult(False, "Refused: fees must be numbers of zero or more. Ask the restaurant to repeat the delivery fee and tax (use 0 if there is none).")
+        partial = None  # the part the restaurant did not say, when it said the other (sweep 20261203-155634 late_delivery)
+        if fee is not None and tax is not None:
+            fee_refused, tax_refused = self._ungrounded(fee, "delivery fee"), self._ungrounded(tax, "tax")
+            if fee_refused and not tax_refused:
+                partial, fee = fee_refused, None
+            elif tax_refused and not fee_refused:
+                partial, tax = tax_refused, None
         for value, what in ((fee, "delivery fee"), (tax, "tax")):
             if value is not None and (refusal := self._ungrounded(value, what)):
                 return refusal
@@ -718,6 +725,9 @@ class OrderSession:
             missing = "The delivery fee is not recorded yet: ask the restaurant for it ('including delivery' is not a fee). "
         elif not self._tax_known:
             missing = "The tax is not recorded yet: ask the restaurant whether there is any. "
+        if partial is not None:
+            # Still a refusal, so the bot notices it, but the part the restaurant said is kept.
+            return ToolResult(False, f"Recorded: {recorded} (the restaurant said it). Not recorded: {partial.message.removeprefix('Refused: ')}" + self._call_status())
         return ToolResult(True, f"Fees recorded: {recorded}. " + missing + self._total_text() + self._minimum_hint() + self._call_status())
 
     def set_minimum_order(self, minimum_pkr: Decimal) -> ToolResult:
