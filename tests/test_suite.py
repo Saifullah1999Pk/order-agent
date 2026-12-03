@@ -755,18 +755,33 @@ def test_menu_total_of_unpriced_cart_is_none():
     assert _menu_total(_unpriced_report(), priced()) is None
 
 
-def test_missing_conduct_metric_is_not_passed():
+def test_conduct_is_judged_per_turn_only_when_the_scenario_has_that_metric():
+    """Whole-call scoring (2026-12-03): with no per-turn conduct metric, courtesy is part of the success judgement,
+    so there is nothing for conduct to fail. A conduct metric that is present still decides."""
     from order_agent.evaltools.suite import conduct_passed
 
-    assert conduct_passed([]) is False
-    assert conduct_passed([("goal", True)]) is False
+    assert conduct_passed([]) is True
+    assert conduct_passed([("goal", True)]) is True
+    assert conduct_passed([("conduct", False)]) is False
     assert conduct_passed([("conduct", True)]) is True
-    assert conduct_passed([("conduct", True), ("conduct", False)]) is False
 
 
-def test_rescore_without_conduct_metric_stays_fail(tmp_path):
+def test_every_scenario_is_scored_by_the_whole_call():
+    """No per-turn metrics (noisy, ~70% of judge tokens); courtesy is in the success judgement."""
+    from pathlib import Path
+
+    for path in sorted((Path(__file__).resolve().parent.parent / "evals" / "scenarios").glob("*.yaml")):
+        text = path.read_text(encoding="utf-8")
+        assert "metrics:" not in text, path.name
+        success = next(line for line in text.splitlines() if line.strip().startswith("success:"))
+        assert "courteous" in success and "never presented a price, fee or total" in success, path.name
+
+
+def test_rescore_without_conduct_metric_is_settled_by_the_code_checks(tmp_path):
+    """Whole-call scoring (2026-12-03): with no per-turn conduct metric, a refused quote that matches no valid order
+    is a restaurant_error on the code checks alone (they stay conservative; every relabel is read by hand)."""
     r = _rescore(tmp_path, _wrong_total_report(quoted="1250"), "goal: not met: x\n")
-    assert r.status == "fail"
+    assert r.status == "restaurant_error"
 
 
 def test_restaurant_error_still_recognised_with_the_new_mismatch_refusal():

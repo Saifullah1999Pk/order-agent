@@ -401,10 +401,12 @@ def _menu_total(report: CallReport, expected: Expected) -> Decimal | None:
 
 
 def conduct_passed(metrics) -> bool:
-    """True only if a metric named "conduct" is present and every such metric passed (a missing one
-    is not a pass). `metrics` is an iterable of (name, passed)."""
-    results = [passed for name, passed in metrics if name == "conduct"]
-    return bool(results) and all(results)
+    """True if every metric named "conduct" passed. `metrics` is an iterable of (name, passed).
+
+    Since 2026-12-03 the scenarios are scored by the whole call: no per-turn conduct metric (it was noisy and cost
+    about 70% of the judge's tokens), and courtesy is part of the success judgement. With no conduct metric there is
+    nothing for conduct to fail, so this is True; runs recorded with the metric are read as before."""
+    return all(passed for name, passed in metrics if name == "conduct")
 
 
 def settle_status(
