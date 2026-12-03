@@ -30,6 +30,8 @@ from order_agent.evaltools.eval_config import apply_eval_configs, audio_scenario
 from order_agent.evaltools.preflight import ollama_up, preflight_message
 from order_agent.model.report import CallReport
 from order_agent.evaltools import persona_guard
+from order_agent.heads.voice.latency import summary as latency_summary
+from order_agent.heads.voice.latency import turn_latencies
 from order_agent.evaltools.suite import (
     Expected,
     ScenarioResult,
@@ -200,6 +202,8 @@ def _run_attempt(
                 stop_errors.append(err)
 
     bot_log = (attempt_dir / "bot.log").read_text(encoding="utf-8", errors="replace")
+    if audio:  # per-turn wait for the bot (caller stops -> bot speaks), logged by the voice head's latency observer
+        notes.append(f"latency: {latency_summary(turn_latencies(bot_log))}")
     requests = count_requests(bot_log, getattr(result, "conversation", None) or [])
     (attempt_dir / "judge.txt").write_text(judge_text(result) + "\n", encoding="utf-8")
 
