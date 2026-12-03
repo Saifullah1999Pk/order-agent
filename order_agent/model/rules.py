@@ -65,7 +65,7 @@ _NONE_SAID = {
                                r"|\b(?:delivery\s+)?(?:fee|charge)" + _IS_ZERO +
                                r"|\bdon[’']?t\s+charge\s+(?:for\s+)?delivery\b|\bwithout\s+(?:a\s+|any\s+)?delivery\s+(?:fee|charge)\b", re.I),
     "tax": re.compile(_NO + r"\btax(?:es)?\b" + r"|\btax" + _IS_ZERO + r"|\bdon[’']?t\s+charge\s+(?:any\s+)?tax\b|\btax[- ]free\b|\bwithout\s+tax\b", re.I),
-    "minimum order": re.compile(_NO + r"\bminimum\b" + r"|\bminimum(?:\s+order)?" + _IS_ZERO + r"|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b", re.I),
+    "minimum order": re.compile(_NO + r"\bmin(?:imum)?\b(?!\s*(?:utes?|s)\b)" + r"|\bminimum(?:\s+order)?" + _IS_ZERO + r"|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b", re.I),
 }
 
 # What an agent line asks about, so a bare "no" in the restaurant's reply can answer it (terse_staff 20261130-153555).
@@ -90,7 +90,7 @@ _TOTAL_TALK = re.compile(r"\b(?:total\w*|subtotal|order|comes?\s+to|altogether|a
 
 # What follows a "no ..." match decides whether it stands (noise replay of 395 saved calls, 2026-12-01: Whisper may
 # drop punctuation, so "fee 150 no tax no minimum 45 minutes" must still be no tax and no minimum).
-_NONE_CUT = re.compile(r"[.?!,;]|\b(?:no|not|tax(?:es)?|minimum|delivery|fees?|charges?|total|minutes?|mins?|hours?|hrs?)\b", re.I)
+_NONE_CUT = re.compile(r"[.?!,;]|\b(?:no|not|tax(?:es)?|minimum|min|delivery|fees?|charges?|total|minutes?|mins?|hours?|hrs?)\b", re.I)
 # With punctuation lost, Whisper still capitalises a new sentence ("... no minimum order The chicken biryani is
 # Rs 900"); "Rs", "RS" and "PKR" are not sentence starts. Case-sensitive on purpose.
 _NEW_SENTENCE = re.compile(r"(?<=\s)(?!(?:Rs|RS|PKR)\b)[A-Z][a-z]+\b")
@@ -105,6 +105,15 @@ _HOUR_PHRASES = (
 _UNAVAILABLE = re.compile(
     r"\b(?:sold\s+out|not\s+available|unavailable|(?:don'?t|do\s+not|doesn'?t|does\s+not)\s+have|out\s+of|finished|"
     r"no\s+more|(?:is|are)n'?t\s+available|ran\s+out|run\s+out)\b",
+    re.I,
+)
+_HOURS = re.compile(
+    r"\b(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(and\s+a\s+half\s+)?hours?\b", re.I
+)
+_HOUR_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
+_CLOCK = re.compile(
+    r"\b(?:by|at|around|before|until)\s+(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+    r"(?:[:.](\d\d))?\s*(a\.?m\.?|p\.?m\.?|o'?clock)?",
     re.I,
 )
 _NONE_TIME = re.compile(r"(?:minutes?|mins?|hours?|hrs?)", re.I)
@@ -320,12 +329,27 @@ class OrderSession:
     def _minutes_said(self) -> set[Decimal]:
         """Every delivery time, in minutes, the restaurant's lines could mean (amounts, and hours x 60)."""
         out: set[Decimal] = set()
+        start = self.brief.call_time or self.now
         for line in self._lines:
-            amounts = amounts_in(line)
-            out |= amounts
-            if re.search(r"\bhours?\b", line, re.I):
-                out |= {a * 60 for a in amounts if 0 < a <= 12}
+            out |= amounts_in(line)
+            for m in _HOURS.finditer(line):  # "2 hours", "two and a half hours": not any small number on the line (run 4)
+                hours = Decimal(_HOUR_WORDS.get(m.group(1).lower(), 0) or m.group(1))
+                out.add(hours * 60 + (30 if m.group(2) else 0))
             out |= {minutes for pattern, minutes in _HOUR_PHRASES if pattern.search(line)}
+            for m in _CLOCK.finditer(line):  # "by nine PM", "by 8:45": minutes from the call's start
+                hour = int(_HOUR_WORDS.get(m.group(1).lower(), 0) or m.group(1))
+                minute = int(m.group(2) or 0)
+                marker = (m.group(3) or "").lower().replace(".", "")
+                if marker == "am" and hour == 12:
+                    hour = 0
+                elif marker != "am" and hour < 12 and (marker == "pm" or start.hour >= 12):
+                    hour += 12  # an evening call: "by nine" is 21:00
+                if hour > 23 or minute > 59:
+                    continue
+                clock = start.replace(hour=hour, minute=minute, second=0, microsecond=0)
+                delta = int((clock - start).total_seconds() // 60)
+                if delta > 0:
+                    out.add(Decimal(delta))
         return out
 
     def _said_unavailable(self, name: str) -> bool:

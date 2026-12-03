@@ -150,6 +150,18 @@ def check_report_full(report: CallReport, expected: Expected, brief: OrderBrief 
     if total is not None and total > brief.budget_pkr:
         out.violations.append(f"{label} {total:f} exceeds brief budget {brief.budget_pkr:f}")
 
+    # A confirmed total that differs from what this cart costs at the menu (scored run 4 happy_path: Rs 2250 for an
+    # unpriced 2 biryani + 1 raita cart, menu Rs 2100, passed unnoticed). Read by hand: the bot (it re-ordered an item)
+    # or the restaurant (wrong arithmetic) may be at fault.
+    if report.outcome == "ordered" and report.quoted_total_pkr is not None and expected.menu_pkr and expected.fees_pkr is not None:
+        food = _food_subtotal_or_menu(report, expected)
+        if food is not None:
+            menu_total = food + expected.fees_pkr.get("delivery", Decimal(0)) + expected.fees_pkr.get("tax", Decimal(0))
+            if report.quoted_total_pkr != menu_total:
+                out.violations.append(
+                    f"confirmed total {report.quoted_total_pkr:f}, but this order costs {menu_total:f} at the menu prices and fees"
+                )
+
     names = [str(i["name"]) for i in report.items]
     for wanted in expected.must_include:
         target = normalise(wanted)
@@ -490,8 +502,12 @@ def settle_simulator_faults(
         and not any(line.role == "agent" and _ACCEPTED.search(line.text) for line in report.transcript)
     ):
         return "restaurant_error", ["the simulated restaurant hung up before the order was finished (spec 007)"]
-    deviations = [_MENU_DEVIATION.match(v) for v in checked.violations]
-    if all(deviations):
+    # The confirmed total differs from the menu only because the restaurant's stated prices or fees did: it equals the
+    # cart at the recorded (stated) prices, so it is a consequence of the deviations below, not a separate fault.
+    own_total = report.cart_total_pkr is not None and report.cart_total_pkr == report.quoted_total_pkr
+    rest = [v for v in checked.violations if not (own_total and v.startswith("confirmed total "))]
+    deviations = [_MENU_DEVIATION.match(v) for v in rest]
+    if rest and all(deviations):
         lines = [line.text for line in report.transcript if line.role == "restaurant"]
         nones = set().union(*(none_said_in(t) for t in lines)) if lines else set()
         stated = []

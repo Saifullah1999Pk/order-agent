@@ -175,3 +175,27 @@ def test_without_listening_a_required_item_can_be_removed(brief):
     s = OrderSession(brief, NOW)
     assert s.add_item("chicken biryani", 2, D("900")).ok
     assert s.remove_item("chicken biryani").ok
+
+
+# Scored run 4 (20261203-161428) late_delivery: "two chicken biryani and one raita ... delivered in 2 hours" let a
+# confirm with 60 minutes through ("one" x 60). Only a number attached to "hour(s)" is hours; a clock time ("by nine
+# PM") is read as the minutes from the call's start.
+
+
+def test_a_number_not_attached_to_hours_is_not_hours(brief):
+    s = _live(brief)
+    _ready(s, "The total for two chicken biryani and one raita is Rs 2100. Your order will be delivered in 2 hours.")
+    r = s.confirm_order(D("1950"), 60)
+    assert not r.ok and "has not said 60 minutes" in r.message
+
+
+@pytest.mark.parametrize("line, minutes", [
+    ("We can deliver by nine PM.", 90),   # the call starts at 19:30
+    ("It will be there by 9 pm.", 90),
+    ("We'll deliver by 8:45.", 75),
+])
+def test_a_clock_time_is_read_as_minutes_from_the_start_of_the_call(brief, line, minutes):
+    s = _live(brief)
+    _ready(s, line)
+    r = s.confirm_order(D("1950"), minutes)
+    assert r.ok or "deadline" in r.message, r.message

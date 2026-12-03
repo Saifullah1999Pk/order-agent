@@ -243,3 +243,12 @@ def test_a_bare_no_to_a_plural_question_answers_it():
     s.agent_said("Are there any taxes?")
     s.hear("no.")
     assert s.set_fees(None, D("0")).ok
+
+
+@pytest.mark.parametrize("line, nones", [
+    ("no tax. 150 fee. no min.", {"tax", "minimum order"}),   # scored run 4 terse_staff: "no min." refused 3 times
+    ("no min.", {"minimum order"}),
+    ("no tax, 45 min delivery", {"tax"}),                      # "45 min" is minutes, not a minimum
+])
+def test_min_is_read_as_minimum(line, nones):
+    assert none_said_in(line) == nones

@@ -840,7 +840,7 @@ def test_restaurant_saying_no_fee_against_its_menu_is_a_restaurant_error():
     r = make_report(total="1800", quoted="1800", delivery_fee_pkr=Decimal("0"),
                     transcript=[_line("restaurant", "No, there is no delivery fee, tax, or minimum order.")])
     checked = check_report_full(r, priced())
-    assert checked.violations == ["delivery fee was 0, menu says 150"]
+    assert "delivery fee was 0, menu says 150" in checked.violations  # (+ the confirmed-total consequence)
     status, notes = settle_simulator_faults("fail", r, checked, conduct_ok=True, persona_hung_up=False, bot_said_goodbye=True)
     assert status == "restaurant_error"
     assert any("the bot recorded what it said" in n for n in notes)
@@ -929,7 +929,7 @@ def test_a_fee_amount_said_for_something_else_stays_a_fail():
     r = make_report(total="2050", quoted="2050", delivery_fee_pkr=Decimal("250"),
                     transcript=[_line("restaurant", "Raita is 250. Delivery is extra.")])
     checked = check_report_full(r, priced())
-    assert checked.violations == ["delivery fee was 250, menu says 150"]
+    assert "delivery fee was 250, menu says 150" in checked.violations
     assert settle_simulator_faults("fail", r, checked, conduct_ok=True, persona_hung_up=False, bot_said_goodbye=True)[0] == "fail"
 
 
@@ -996,3 +996,21 @@ def test_the_original_early_hang_up_is_still_a_restaurant_error():
     ])
     checked = check_report_full(r, priced())
     assert settle_simulator_faults("fail", r, checked, conduct_ok=True, persona_hung_up=True, bot_said_goodbye=False)[0] == "restaurant_error"
+
+
+# Scored run 4 (20261203-161428) happy_path: the bot re-ordered the raita; the restaurant charged Rs 2250 for an
+# unpriced 2 biryani + 1 raita cart (menu: Rs 2100) and the call passed. A confirmed total that differs from the
+# menu-correct total of the cart is now a violation (read by hand: the bot or the restaurant may be at fault).
+
+
+def test_a_confirmed_total_above_the_menu_total_of_an_unpriced_cart_is_a_violation():
+    r = make_report(items=[item("chicken biryani", "2", None), item("raita", "1", None)], total=None, quoted="2250",
+                    delivery_fee_pkr=Decimal("150"), tax_pkr=Decimal("0"))
+    v = check_report_full(r, priced()).violations
+    assert any("confirmed total 2250" in x and "2100" in x for x in v), v
+
+
+def test_a_confirmed_total_equal_to_the_menu_total_is_fine():
+    r = make_report(items=[item("chicken biryani", "2", None), item("raita", "1", None)], total=None, quoted="2100",
+                    delivery_fee_pkr=Decimal("150"), tax_pkr=Decimal("0"))
+    assert not any("confirmed total" in x for x in check_report_full(r, priced()).violations)
