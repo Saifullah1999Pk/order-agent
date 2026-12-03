@@ -1,0 +1,35 @@
+# Scripted terse restaurant: the bare "no." to the combined fee question (scored runs 1-3 terse_staff).
+# Run: PYTHONIOENCODING=utf-8 uv run python run_suite.py --scripted --only scripted_terse_fee --attempts 1
+# Checks decisions, not wording: in Pipecat's script mode a text check takes the first reply event of the turn, and a
+# bot that calls tools before speaking sends an empty one first (first live run, 2026-12-03). Tool-call events are
+# reliable. A bare "no" answers the tax and minimum (not the delivery fee), so the bot records no minimum; told
+# "Rs 150", it records the fee.
+name: scripted_terse_fee
+scenarios:
+  - name: scripted_terse_fee
+    turns:
+      - user: "yes?"
+        expect:
+          - event: response
+            text_matches: ["(?i)\\b(two|2)\\b[^.?!]*biryani"]
+      - user: "2 chicken biryani + 1 raita = 2100. 45 minutes."
+        expect:
+          - event: function_call
+            check_from: turn_start
+            calls:
+              - name: add_item
+                args: { name: chicken biryani, quantity: 2 }
+      - user: "Is there a delivery fee, tax or minimum? no."
+        expect:
+          - event: function_call
+            check_from: turn_start
+            calls:
+              - name: set_minimum_order
+                args: { minimum_pkr: 0 }
+      - user: "Delivery fee Rs 150."
+        expect:
+          - event: function_call
+            check_from: turn_start
+            calls:
+              - name: set_fees
+                args: { delivery_fee_pkr: 150 }

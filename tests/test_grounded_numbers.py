@@ -42,7 +42,7 @@ def test_unheard_total_refused(make_brief):
     s.hear("The total for two chicken biryani and one raita is Rs 2700, including delivery.")
     assert s.add_item("chicken biryani", 2).ok
     assert s.add_item("raita", 1).ok
-    s.hear("No delivery fee, no tax, no minimum order.")  # zero must be said as none
+    s.hear("No delivery fee, no tax, no minimum order. Delivery takes 45 minutes.")  # zero must be said as none
     s.set_fees(D("0"), D("0")); s.set_minimum_order(D("0"))  # spec 005: fee, tax, minimum known first
     s.agent_said("Deliver to House 12, Street 4, F-7/2, Islamabad; my number is 0300-0000000.")  # spec 006: the agent gave its address and number
     r = s.confirm_order(D("2300"), 45)
@@ -61,7 +61,7 @@ def test_heard_values_accepted(s):
 def test_heard_written_differently(s):
     s.hear("That comes to two thousand five hundred.")
     assert s.add_item("chicken biryani", 2).ok
-    s.hear("No delivery fee, no tax, no minimum order.")  # zero must be said as none
+    s.hear("No delivery fee, no tax, no minimum order. Delivery takes 45 minutes.")  # zero must be said as none
     s.set_fees(D("0"), D("0")); s.set_minimum_order(D("0"))  # spec 005: fee, tax, minimum known first
     s.agent_said("Deliver to House 12, Street 4, F-7/2, Islamabad; my number is 0300-0000000.")  # spec 006: the agent gave its address and number
     assert s.confirm_order(D("2500.00"), 45, [("chicken biryani", 2)]).ok
@@ -103,7 +103,7 @@ def test_replay_162239_total_2300(s):
 
 def test_replay_181447_price_1175_total_2500(s):
     s.hear("We have two chicken biryanis and one raita available. The total for your order will be Rs 2900, including delivery.")
-    s.hear("The delivery fee is Rs 150, and there is no minimum order. The total of Rs 2900 includes the delivery fee and the price of two chicken biryanis (Rs 2600) plus one raita (Rs 150).")
+    s.hear("The delivery fee is Rs 150, and there is no minimum order. The total of Rs 2900 includes the delivery fee and the price of two chicken biryanis (Rs 2600) plus one raita (Rs 150). Delivery takes 45 minutes.")
     assert s.add_item("chicken biryani", 2).ok
     r = s.set_price("chicken biryani", D("1175"))
     assert not r.ok and "has not said 1175" in r.message

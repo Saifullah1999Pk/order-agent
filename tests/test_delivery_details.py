@@ -19,7 +19,7 @@ CALLBACK = "0300-0000000"
 
 def _ready(s):
     """A live session with everything else needed to confirm Rs 1950 (spec 004 and 005 rules met)."""
-    s.hear("Biryani Rs 900, delivery Rs 150, no tax, no minimum. Total Rs 1950.")
+    s.hear("Biryani Rs 900, delivery Rs 150, no tax, no minimum. Total Rs 1950. Delivery takes 45 minutes.")
     assert s.add_item("chicken biryani", 2, D("900")).ok
     assert s.set_fees(D("150"), D("0")).ok
     assert s.set_minimum_order(D("0")).ok
@@ -91,7 +91,7 @@ def test_guard_reports_spoken_sentences_but_not_dropped_ones():
     guard = SpokenTextGuard(on_spoken=spoken.append)
     asyncio.run(guard(f"My number is {CALLBACK}.", "sentence"))
     asyncio.run(guard("oz.py:1: UserWarning: over budget", "sentence"))  # dropped: never said
-    assert spoken == [f"My number is {CALLBACK}."]
+    assert spoken == ["My number is 0 3 0 0, 0 0 0 0 0 0 0."]  # reported as spoken: phone digits are spelled out
 
 
 def test_pipeline_reports_spoken_sentences_to_the_controller():

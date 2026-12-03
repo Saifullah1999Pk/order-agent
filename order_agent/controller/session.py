@@ -206,13 +206,29 @@ class CallController:
         re-ran it, it repeated the goodbye, and the call ran to max turns (20261129-160739). Ignored once
         the order is confirmed or the call has already ended.
         """
-        if self.finished or self.session.state != "open" or self._hooks is None:
-            return
-        self._goodbye_end = asyncio.ensure_future(self._end_after_goodbye())
+        self._end_after_goodbye_line("over budget: the agent told the restaurant it would not order")
 
-    async def _end_after_goodbye(self) -> None:
+    def mismatch_goodbye_said(self) -> None:
+        """The agent has said the exact mismatch goodbye: the restaurant's total still did not match its own prices
+        after itemising (audio run 20261130-140214 looped to max duration). Code ends the call as not_ordered."""
+        self._end_after_goodbye_line("the restaurant's total did not match its own prices: the agent told the restaurant it would not order")
+
+    def order_goodbye_said(self) -> bool:
+        """The agent has said the exact closing line after a confirmed order (spec 009): code ends the call as ordered.
+
+        Why: 69 of 80 ordered calls ended without the bot saying anything after confirming. Ignored unless the order
+        is confirmed and the call is still on; returns False when ignored, so the speech filter lets it be said again."""
+        return self._end_after_goodbye_line("order placed: the agent said yes and goodbye", outcome="ordered", state="confirmed")
+
+    def _end_after_goodbye_line(self, reason: str, outcome: Literal["ordered", "not_ordered"] = "not_ordered", state: str = "open") -> bool:
+        if self.finished or self.session.state != state or self._hooks is None:
+            return False
+        self._goodbye_end = asyncio.ensure_future(self._end_after_goodbye(reason, outcome))
+        return True
+
+    async def _end_after_goodbye(self, reason: str, outcome: Literal["ordered", "not_ordered"] = "not_ordered") -> None:
         try:
-            await self.finish("not_ordered", "over budget: the agent told the restaurant it would not order")
+            await self.finish(outcome, reason)
         except Exception:
             logger.exception("Could not write the report; the call will still end")
         self._nudge_scheduler.cancel()

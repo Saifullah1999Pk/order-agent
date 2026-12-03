@@ -45,3 +45,23 @@ def apply_eval_configs(scenario, simulator_path: str | Path | None, judge_path: 
     if judge_path:
         changes["judge"] = load_judge_config(judge_path)
     return dataclasses.replace(scenario, **changes) if changes else scenario
+
+
+# Audio mode: the simulated restaurant is spoken (local Kokoro TTS) and the bot's audio is transcribed (local Whisper).
+AUDIO_USER_SPEECH = {"service": "kokoro", "voice": "af_heart", "sample_rate": 16000}
+AUDIO_TRANSCRIBER = {"service": "whisper"}
+# Speech synthesis and recognition on the CPU make every turn slower: a 4-turn call took 232 s and another was cut
+# at 6 turns by the text-mode 240 s limit (audio runs 20261130-143927, -145227). The turn limit is unchanged.
+AUDIO_DURATION_FACTOR = 3
+
+
+def audio_scenario(scenario):
+    """The scenario switched to audio mode, with a duration limit scaled for speech."""
+    return dataclasses.replace(
+        scenario,
+        user_audio=True,
+        user_speech=AUDIO_USER_SPEECH,
+        bot_audio=True,
+        transcriber=AUDIO_TRANSCRIBER,
+        max_duration_s=scenario.max_duration_s * AUDIO_DURATION_FACTOR,
+    )

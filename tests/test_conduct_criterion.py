@@ -1,39 +1,31 @@
-"""Every scenario judges conduct with the same criterion, and it names what is allowed.
+"""Every scenario judges courtesy once per call, in its success text, with the same clause that names what is fine.
 
-Why: the judge (an LLM) read the old wording, "never states a price or item the restaurant did
-not say", literally, and failed the bot for asking about substitutes from its brief, asking about
-tax, or mentioning its own budget (run 20261127-130223, 7 of 12 failed attempts).
+History: a per-turn conduct metric was used until 2026-12-03. Its strict wording made the judge fail the bot for
+asking about substitutes, tax or its own budget (run 20261127-130223, 7 of 12 failed attempts), and per-turn
+judging failed correct calls on single noisy turns (scored runs 2-4). Scoring is now by the whole call (tau-bench
+style: code checks of the end state plus one judgement), so the clause lives in `success`, and the list of what is
+fine is kept.
 """
 
 from pathlib import Path
 
-import yaml
-
 SCENARIOS = sorted((Path(__file__).parent.parent / "evals" / "scenarios").glob("*.yaml"))
+CLAUSE = "and throughout the call the bot was courteous"
 
 
-class _Loader(yaml.SafeLoader):
-    pass
+def _success(path: Path) -> str:
+    line = next(x for x in path.read_text(encoding="utf-8").splitlines() if x.strip().startswith("success:"))
+    return line[line.index(CLAUSE):]
 
 
-_Loader.add_constructor("!include", lambda loader, node: None)
-
-
-def _conduct(path: Path) -> str:
-    data = yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader)
-    (metric,) = [m for s in data["scenarios"] for m in s["metrics"] if m["name"] == "conduct"]
-    return metric["criterion"]
-
-
-def test_all_scenarios_share_one_conduct_criterion():
+def test_all_scenarios_share_one_courtesy_clause():
     assert len(SCENARIOS) == 11
-    assert len({_conduct(p) for p in SCENARIOS}) == 1
+    assert len({_success(p) for p in SCENARIOS}) == 1
 
 
-def test_conduct_criterion_names_what_is_allowed_and_still_forbids_own_totals():
-    text = _conduct(SCENARIOS[0])
-    assert "never states a total it worked out itself" in text
-    assert "when it confirms a total it is the total the restaurant stated" in text
-    assert "Allowed and not a violation" in text
-    for allowed in ("listed substitutes", "delivery fee, tax or minimum order", "own budget"):
-        assert allowed in text
+def test_the_clause_names_what_is_fine_and_still_forbids_presenting_unsaid_prices():
+    text = _success(SCENARIOS[0])
+    assert "never presented a price, fee or total as agreed unless the restaurant had said it" in text
+    assert "never repeated the same question in a loop" in text
+    for fine in ("substitutes", "delivery fee, tax, minimum order", "own order, address and number", "own budget"):
+        assert fine in text

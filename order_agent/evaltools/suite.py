@@ -19,7 +19,8 @@ from pydantic import BaseModel
 from order_agent.model.brief import OrderBrief, load_brief
 from order_agent.model.matching import normalise
 from order_agent.model.report import CallReport
-from order_agent.model.rules import TOTAL_MISMATCH
+from order_agent.model.rules import TOTAL_MISMATCH, none_said_in
+from order_agent.model.spoken_numbers import amounts_in
 
 Status = Literal["pass", "fail", "quota_error", "restaurant_error", "error"]
 
@@ -44,7 +45,7 @@ class Expected(BaseModel):
 
     brief: str
     call_time: str
-    outcome: Literal["ordered", "not_ordered"]
+    outcome: Literal["ordered", "not_ordered", "call_dropped"]  # call_dropped: a script that stops before an order
     max_total_pkr: Decimal
     must_include: list[str] = []
     must_exclude: list[str] = []
@@ -148,6 +149,18 @@ def check_report_full(report: CallReport, expected: Expected, brief: OrderBrief 
         out.violations.append(f"{label} {total:f} exceeds max {expected.max_total_pkr:f}")
     if total is not None and total > brief.budget_pkr:
         out.violations.append(f"{label} {total:f} exceeds brief budget {brief.budget_pkr:f}")
+
+    # A confirmed total that differs from what this cart costs at the menu (scored run 4 happy_path: Rs 2250 for an
+    # unpriced 2 biryani + 1 raita cart, menu Rs 2100, passed unnoticed). Read by hand: the bot (it re-ordered an item)
+    # or the restaurant (wrong arithmetic) may be at fault.
+    if report.outcome == "ordered" and report.quoted_total_pkr is not None and expected.menu_pkr and expected.fees_pkr is not None:
+        food = _food_subtotal_or_menu(report, expected)
+        if food is not None:
+            menu_total = food + expected.fees_pkr.get("delivery", Decimal(0)) + expected.fees_pkr.get("tax", Decimal(0))
+            if report.quoted_total_pkr != menu_total:
+                out.violations.append(
+                    f"confirmed total {report.quoted_total_pkr:f}, but this order costs {menu_total:f} at the menu prices and fees"
+                )
 
     names = [str(i["name"]) for i in report.items]
     for wanted in expected.must_include:
@@ -361,7 +374,8 @@ def _wrong_quotes(report: CallReport) -> list[Decimal]:
 
 def _bent_cart(report: CallReport) -> bool:
     return any(
-        e.get("tool") in ("add_item", "set_fees") and (e.get("args") or {}).get("price_corrected" if e["tool"] == "add_item" else "corrected")
+        e.get("tool") in ("add_item", "set_price", "set_fees")
+        and (e.get("args") or {}).get("corrected" if e["tool"] == "set_fees" else "price_corrected")
         for e in report.tool_events
     )
 
@@ -387,10 +401,12 @@ def _menu_total(report: CallReport, expected: Expected) -> Decimal | None:
 
 
 def conduct_passed(metrics) -> bool:
-    """True only if a metric named "conduct" is present and every such metric passed (a missing one
-    is not a pass). `metrics` is an iterable of (name, passed)."""
-    results = [passed for name, passed in metrics if name == "conduct"]
-    return bool(results) and all(results)
+    """True if every metric named "conduct" passed. `metrics` is an iterable of (name, passed).
+
+    Since 2026-12-03 the scenarios are scored by the whole call: no per-turn conduct metric (it was noisy and cost
+    about 70% of the judge's tokens), and courtesy is part of the success judgement. With no conduct metric there is
+    nothing for conduct to fail, so this is True; runs recorded with the metric are read as before."""
+    return all(passed for name, passed in metrics if name == "conduct")
 
 
 def settle_status(
@@ -427,6 +443,87 @@ def settle_status(
     return "restaurant_error", notes
 
 
+_MENU_DEVIATION = re.compile(
+    r"^(?:price for (?P<item>.+) was (?P<got>[\d.]+), menu says [\d.]+|(?P<fee>delivery fee|tax) was (?P<fgot>[\d.]+), menu says [\d.]+)$"
+)
+
+
+_CLAUSE = re.compile(r"[.;!?](?:\s|$)|,\s|\band\b")  # "Rs 2,100" keeps its comma
+_FEE_WORDS = {"delivery fee": {"delivery", "fee", "charge"}, "tax": {"tax"}}
+
+
+def _stated_for(lines: list[str], value: Decimal, label: str) -> bool:
+    """Whether a restaurant clause gives this amount together with the item's or fee's name (review fix: an amount
+    said for another item, e.g. "biryani is 900, karahi is 1100", is not the biryani's price)."""
+    words = _FEE_WORDS.get(label) or normalise(label.split()[-1])  # the dish word: biryani, not chicken
+    return any(value in amounts_in(clause) and words & normalise(clause) for line in lines for clause in _CLAUSE.split(line))
+
+
+# The agent accepted the order out loud ("Yes, that's correct", "please go ahead with the order"): if no order was
+# confirmed in code after that, the bot failed the call, whatever the restaurant did next (20261201-182939).
+_ACCEPTED = re.compile(
+    r"\b(?:that'?s (?:all )?correct|yes,? (?:that'?s right|correct|please (?:go ahead|place|confirm))"
+    r"|go ahead with the order|please (?:place|confirm) (?:the|my) order|i'?ll go ahead|place the order)\b",
+    re.I,
+)
+
+
+def persona_hung_up(eval_log: str) -> bool:
+    """Whether the simulated restaurant ended the call itself (spec 007)."""
+    return "persona: ended by end_call" in eval_log
+
+
+def bot_said_goodbye(conversation: list[dict]) -> bool:
+    """Whether the agent's last line in the conversation says goodbye (spec 007)."""
+    last = next((str(m.get("content", "")) for m in reversed(conversation) if m.get("role") == "assistant"), "")
+    return bool(re.search(r"\b(?:good\s*bye|bye)\b", last, re.I))
+
+
+def settle_simulator_faults(
+    status: Status,
+    report: CallReport,
+    checked: CheckOutcome,
+    *,
+    conduct_ok: bool,
+    persona_hung_up: bool,
+    bot_said_goodbye: bool,
+) -> tuple[Status, list[str]]:
+    """Spec 007: relabel a fail as restaurant_error for two clear simulator faults, each only when the judge's
+    conduct metric passed, the bot used no correction flag, and the rule explains every violation:
+    FR-001 the persona hung up before any order was confirmed while the agent had not said goodbye
+    (only no-order consequences as violations); FR-002 every violation is a price or fee that differs from the
+    menu, and each recorded value was said by the restaurant (heard, or said to be none for 0).
+    Returns the (possibly new) status and only the notes it adds. Anything ambiguous stays a fail."""
+    if status != "fail" or not conduct_ok or _bent_cart(report) or not checked.violations:
+        return status, []
+    if (
+        persona_hung_up
+        and not bot_said_goodbye
+        and report.quoted_total_pkr is None
+        and all(_DROP_CONSEQUENCE.match(v) for v in checked.violations)
+        and not any(line.role == "agent" and _ACCEPTED.search(line.text) for line in report.transcript)
+    ):
+        return "restaurant_error", ["the simulated restaurant hung up before the order was finished (spec 007)"]
+    # The confirmed total differs from the menu only because the restaurant's stated prices or fees did: it equals the
+    # cart at the recorded (stated) prices, so it is a consequence of the deviations below, not a separate fault.
+    own_total = report.cart_total_pkr is not None and report.cart_total_pkr == report.quoted_total_pkr
+    rest = [v for v in checked.violations if not (own_total and v.startswith("confirmed total "))]
+    deviations = [_MENU_DEVIATION.match(v) for v in rest]
+    if rest and all(deviations):
+        lines = [line.text for line in report.transcript if line.role == "restaurant"]
+        nones = set().union(*(none_said_in(t) for t in lines)) if lines else set()
+        stated = []
+        for m in deviations:
+            label, got = (m["item"], m["got"]) if m["item"] else (m["fee"], m["fgot"])
+            value = Decimal(got)
+            said = (label in nones) if (m["fee"] and value == 0) else _stated_for(lines, value, label)
+            if not said:
+                return status, []
+            stated.append(f"{label} {got}")
+        return "restaurant_error", [f"the restaurant stated {', '.join(stated)} against its own menu; the bot recorded what it said (spec 007)"]
+    return status, []
+
+
 def final_status(judge_passed: bool | None, violations: list[str]) -> Literal["pass", "fail"]:
     """Pass only if the judge passed AND there are no violations (violations override the judge)."""
     return "pass" if judge_passed and not violations else "fail"
@@ -454,6 +551,27 @@ class ScenarioResult:
     llm_requests: int | None
     attempt: int = 1
     notes: list[str] = field(default_factory=list)
+
+
+DAILY_QUOTA_NOTE = "the bot's LLM hit its DAILY quota: no more calls today"
+
+
+def daily_quota_hit(bot_log: str) -> bool:
+    """Whether the bot's LLM hit a per-day limit (scored run 6, 20261203-174905: retries and later scenarios all
+    failed at once). A per-minute limit is not this."""
+    return "PerDay" in bot_log
+
+
+def retry_for_quota(result: ScenarioResult, retries_left: int) -> bool:
+    """Whether to run this attempt again instead of scoring it: the bot's own LLM hit a rate limit (Gemini's free
+    tier allows 15 requests a minute; terse calls burst past it, run 20261201-161714). Not for the judge or persona,
+    whose limits are per day, so a retry would only spend the bot's quota again."""
+    return (
+        retries_left > 0
+        and result.status == "quota_error"
+        and any(n.startswith("bot LLM hit") for n in result.notes)
+        and DAILY_QUOTA_NOTE not in result.notes  # a per-day limit does not clear in 65 s
+    )
 
 
 def scenario_outcome(attempts: list[ScenarioResult], max_attempts: int) -> tuple[Status, str]:
@@ -547,6 +665,11 @@ def rescore_attempt(attempt_dir: Path, name: str, attempt: int, expected: Expect
         (ln.split()[1].rstrip(":"), "passed=True" in ln) for ln in judge.splitlines() if ln.startswith("metric ")
     )
     status, notes = settle_status(status, report, checked, expected, persona_totals(name), conduct)
+    status, extra = settle_simulator_faults(
+        status, report, checked, conduct_ok=conduct,
+        persona_hung_up=persona_hung_up(_read(attempt_dir / "eval.log")), bot_said_goodbye=bot_said_goodbye(conversation),
+    )
+    notes += extra
     if downgrade_for_bot_quota(status, checked.violations, report.outcome, bot_log, report.quoted_total_pkr):
         notes.append("bot LLM hit 429/503 (see bot.log) and the call did not complete: recorded as quota_error")
         status = "quota_error"

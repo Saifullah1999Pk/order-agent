@@ -155,7 +155,7 @@ def _new(client, name="example"):
 
 def _said(client, sid):
     """Spec 004: the restaurant states the amounts a test records, through the HTTP head itself."""
-    said = "Biryani Rs 900, raita Rs 100, delivery Rs 150; total Rs 1950. No tax, no minimum order."
+    said = "Biryani Rs 900, raita Rs 100, delivery Rs 150; total Rs 1950. No tax, no minimum order. Delivery takes 45 minutes."
     assert client.post(f"/sessions/{sid}/transcript", json={"role": "restaurant", "text": said}).status_code == 204
 
 
@@ -313,6 +313,7 @@ def _order_and_end(client, sid):
     assert _act(client, sid, "set_minimum_order", minimum_pkr=0).json()["ok"]  # spec 005: the restaurant said there is no minimum
     assert client.post(f"/sessions/{sid}/transcript", json={"role": "agent", "text": "Deliver to House 12, Street 4, F-7/2, Islamabad; my number is 0300-0000000."}).status_code == 204  # spec 006: the agent gave its address and number
     assert _act(client, sid, "confirm_order", quoted_total_pkr=1950, delivery_minutes=45).json()["ok"]
+    assert client.post(f"/sessions/{sid}/transcript", json={"role": "agent", "text": "Yes, please go ahead with the order. Thank you, goodbye."}).status_code == 204  # spec 009
     r = _act(client, sid, "end_call", outcome="ordered", reason="order placed")
     assert r.json()["ended"] is True
 

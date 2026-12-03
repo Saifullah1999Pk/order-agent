@@ -37,6 +37,7 @@ def test_happy_path_through_http(tmp_path):
     total = 2 * menu["chicken biryani"] + menu["raita"] + fees["delivery"] + fees["tax"]
     client.post(f"/sessions/{sid}/transcript", json={"role": "restaurant", "text": f"That's Rs {total} in total, about 45 minutes."})  # spec 004: total said
     assert act("confirm_order", quoted_total_pkr=float(total), delivery_minutes=45)["ok"]
+    client.post(f"/sessions/{sid}/transcript", json={"role": "agent", "text": "Yes, please go ahead with the order. Thank you, goodbye."})  # spec 009
     end = act("end_call", outcome=EXPECTED["outcome"], reason="order placed")
     assert end["ok"] and end["ended"]
 
@@ -48,7 +49,7 @@ def test_happy_path_through_http(tmp_path):
     assert Decimal(body["cart_total_pkr"]) == total
     assert Decimal(body["delivery_fee_pkr"]) == fees["delivery"]
     assert any("chicken biryani" in i["name"] for i in body["items"])
-    assert len(body["transcript"]) == 4  # spec 004: the restaurant states the total; spec 006: the agent gives its address
+    assert len(body["transcript"]) == 5  # spec 004: the restaurant states the total; spec 006: the agent gives its address; spec 009: closing line
 
     probe = CallController(load_brief(ROOT / "evals" / "briefs" / "happy_path.yaml"), reports_dir=tmp_path / "x")
     expected_keys = set(build_report(probe.session, "ordered", "r", [], datetime.now(), datetime.now()).model_dump().keys())

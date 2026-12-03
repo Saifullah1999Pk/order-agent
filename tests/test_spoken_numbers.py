@@ -52,3 +52,26 @@ def test_no_float():
 
 def test_decimal_amount_kept():
     assert D("1300.50") in amounts_in("1300.50 each")
+
+
+def test_spoken_price_with_oh_for_zero():
+    """Found by stress-testing every amount 1..10000 (2026-12-01): "eleven oh five" (1105) was never read."""
+    assert Decimal(1105) in amounts_in("That's eleven oh five, please.")
+    assert Decimal(2109) in amounts_in("twenty-one oh nine")
+
+
+def test_oh_as_an_exclamation_is_not_a_number():
+    assert amounts_in("Oh, sorry, the total is 2100.") == {Decimal(2100)}
+    assert amounts_in("Oh okay, two chicken biryani.") == {Decimal(2)}
+
+
+def test_a_full_stop_ends_a_number_said_in_words():
+    """Noise replay: "...two thousand one hundred. Forty-five minutes." was read as 2145, never 2100."""
+    got = amounts_in("Two chicken biryanis and one raita. Two thousand one hundred. Forty-five minutes.")
+    assert Decimal(2100) in got and Decimal(45) in got and Decimal(2145) not in got
+
+
+def test_comma_separated_parts_are_also_read_on_their_own():
+    """Noise replay: "nine hundred, one chicken karahi is ..." read only as 901."""
+    assert Decimal(900) in amounts_in("one chicken biryani is nine hundred, one chicken karahi is one thousand four hundred")
+    assert Decimal(2750) in amounts_in("two thousand, seven hundred and fifty")  # the joined reading stays

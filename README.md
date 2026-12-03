@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 865 passing |
+| Unit tests | 1088 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -132,10 +132,18 @@ Useful options:
 |---|---|
 | `--attempts N` | Attempts per scenario. Default 3. |
 | `--sleep S` | Pause between attempts. Raise it if you see 429s. |
+| `--quota-retries N` / `--quota-pause S` | An attempt stopped by the bot LLM's rate limit is run again after S seconds instead of being scored (default once, 65 s). Judge or simulator quota errors are not retried. |
 | `--rescore evals/results/<run>` | Re-classifies a saved run. Makes no new calls. |
+| `--scripted` | Runs the scripted scenarios in `evals/scripted`: fixed restaurant lines with checks on the bot's tool calls and replies. No simulated restaurant and no judge, so no noise from either. Use for regressions. |
 | `--simulator FILE` / `--judge FILE` | Swaps the restaurant or judge model for one run. Files are checked before any bot starts. |
 
+Before spending live quota on a rules change, replay the saved calls: `uv run python replay_calls.py [--base REV]` feeds every saved call in `evals/results` (its real lines and tool calls, in order) through the working tree's rules and the rules at `REV`, and prints the first step where each call would now go differently. It is free and offline. `uv run python replay_noise.py` does the same with speech-to-text-like noise in the restaurant's lines (no punctuation, amounts as words, "RS900", fillers) and lists decisions that would flip: a robustness check for real calls.
+
 The default judge (`evals/judge.yaml`) is throttled for Groq's free 8000 tokens/minute cap: the judge asks ~7 questions per call, each carrying the whole transcript, so they are sent one at a time, 30 s apart, with 429 retries. A full judgement therefore takes ~2-5 minutes per call. An explanation can occasionally come back empty (Pipecat's 60 s explainer timeout includes queue wait); the verdict still stands. `evals/judge-gemini-throttled.yaml` is a rate-limited Gemini alternative.
+
+**Scoring (since 2026-12-03).** Like [τ-bench](https://arxiv.org/abs/2406.12045), a call is scored by its end state: the deterministic report checks (outcome, items, forbidden items, budget, menu prices and fees, and that the confirmed total equals the cart's menu total), plus one whole-call judgement of the scenario's `success` text, which also covers courtesy. Per-turn metrics were removed: one noisy turn failed a correct call (verified in scored runs 2-4), and they used most of the judge's daily token budget. Every failure is still read by hand.
+
+**Single-turn tests.** `RUN_LIVE=1 uv run pytest tests/live -q` gives the bot's real LLM the call so far at moments where real calls went wrong and checks its next move (tool calls run through the real controller, then what it says). A few Gemini requests per test, no simulated restaurant and no judge: use them to check a prompt or rule change before spending a full simulated call.
 
 Fully local run (bot, restaurant and judge all on Ollama):
 
@@ -147,10 +155,10 @@ Each attempt gets one status:
 
 | Status | Meaning |
 |---|---|
-| `pass` | Judge passed and every deterministic check passed. |
+| `pass` | Every deterministic check of the end state passed and the judge's single whole-call verdict (the scenario's `success` text, which includes courtesy) was yes. Since 2026-12-03 there are no per-turn judge metrics: they were noisy and cost about 70% of the judge's tokens (see Scoring below). |
 | `fail` | A check or the judge failed (budget, forbidden item, wrong prices, bent cart, wrong outcome, ...). |
 | `quota_error` | A rate limit or overload stopped the run; not a bot failure. |
-| `restaurant_error` | The simulated restaurant quoted a total that matches no valid order, and the bot refused it. Applies only when ALL hold: the bot's cart matches the menu exactly (every unit price, delivery fee and tax, with no zero-fee exemption, and no `price_corrected`/`corrected` flag); every refused quote differs from the menu-correct total of that cart; no quote is any figure on the persona's Totals line (a quote matching a valid order is ambiguous); the judge's `conduct` metric passed; no order was confirmed and the only violations are consequences of that. Ambiguous cases count as bot failures. Retried within `--attempts`; a scenario with only `restaurant_error`/`quota_error` attempts is reported as such, never as pass or fail. The note reads "restaurant quoted Rs X, which matches no valid order (correct for this cart: Rs Y); bot declined". |
+| `restaurant_error` | The simulated restaurant quoted a total that matches no valid order, and the bot refused it. Applies only when ALL hold: the bot's cart matches the menu exactly (every unit price, delivery fee and tax, with no zero-fee exemption, and no `price_corrected`/`corrected` flag); every refused quote differs from the menu-correct total of that cart; no quote is any figure on the persona's Totals line (a quote matching a valid order is ambiguous); the judge's `conduct` metric passed (runs before 2026-12-03; scenarios now have no per-turn metric); no order was confirmed and the only violations are consequences of that. Ambiguous cases count as bot failures. Retried within `--attempts`; a scenario with only `restaurant_error`/`quota_error` attempts is reported as such, never as pass or fail. The note reads "restaurant quoted Rs X, which matches no valid order (correct for this cart: Rs Y); bot declined". |
 | `error` | Harness problem (bot not ready, crash, ...). |
 
 Each persona also carries a precomputed "Totals" line (checked against `evals/expected.yaml` by `tests/test_persona_totals.py`) so the restaurant model quotes the right totals instead of adding them up.
@@ -217,7 +225,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/controller/toolspecs.py` | Controller | The tool definitions the LLM sees |
 | `order_agent/controller/prompt.py` | Controller | The agent's instructions, built from the brief |
 | `order_agent/controller/nudge.py` | Controller | When to nudge the agent after an empty reply |
-| `order_agent/controller/speech.py` | Controller | Before speech: drops code- or log-like text and repeats of the over-budget goodbye line |
+| `order_agent/controller/speech.py` | Controller | Before speech: drops code- or log-like text and repeats of the over-budget goodbye line; spells phone numbers digit by digit |
 | `order_agent/heads/voice/pipeline.py` | Voice head | Pipecat pipeline: speech to text, LLM, text to speech |
 | `order_agent/heads/voice/listener.py` | Voice head | Passes eval text turns (RTVI send-text) to the controller as restaurant speech |
 | `order_agent/heads/voice/bridge.py` | Voice head | Maps each Pipecat event to one Controller call |
@@ -231,6 +239,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/http_api/__main__.py` | HTTP head | Starts the server locally |
 | `order_agent/evaltools/suite.py` | Eval tools | Deterministic report checks, error classification, summary |
 | `order_agent/evaltools/throttle.py` | Eval tools | Judge rate limiting and 429 retries |
+| `order_agent/evaltools/persona_guard.py` | Eval tools | Refuses the simulated restaurant's hang-up before the bot says goodbye (at most twice per call) |
 | `order_agent/evaltools/eval_llm.py` | Eval tools | LLM factories for the simulated restaurant and judge |
 | `order_agent/evaltools/eval_config.py` | Eval tools | Swap a scenario's restaurant or judge config |
 | `order_agent/evaltools/preflight.py` | Eval tools | Checks before a run (is Ollama up) |
@@ -270,6 +279,9 @@ The endpoints are described in [specs/001-headless-mvc/contracts/http-api.md](sp
 ```
 bot.py                 entry point: starts the voice agent (wiring only)
 run_suite.py           entry point: eval runner (pass@3, report checks, quota handling, --rescore)
+replay_calls.py        dev tool: replay saved calls through two versions of the rules (offline)
+replay_noise.py        dev tool: replay saved calls with speech-to-text-like noise (offline)
+turn_test.py           dev tool: single-turn tests against the bot's real LLM (tests/live, RUN_LIVE=1)
 order_agent/
   model/               pure rules and data: brief, matching, rules engine, report
   controller/          one call, no framework: CallController, tool dispatch, prompt, nudges
@@ -302,6 +314,9 @@ tests/                 unit tests
 - **Delivery details given before confirming (spec 006).** In a call, `confirm_order` waits until the agent has said its delivery address and callback number (it is refused once and told exactly what to say if it has not).
 - **Fee, tax and minimum known before confirming (spec 005).** In a call, `confirm_order` waits until the delivery fee, the tax and the minimum order are each known (an amount, or 0 for none; `set_minimum_order(0)` means no minimum).
 - **Numbers must be ones the restaurant said (spec 004).** A unit price, a non-zero fee or tax, or a quoted total is refused unless the restaurant said that number in the call. The reader handles digits, English number words and lakh/crore. A fee, tax or minimum of 0 must be one the restaurant said is none ("no tax", "free delivery", "we don't have a minimum"); "including delivery" is not "no fee". In real calls, a number that speech-to-text mishears is refused until the restaurant repeats it.
+- **Run-1 fixes (spec 008).** In a call: a total that fits one item at a different quantity tells the bot to restate its order; ending as not_ordered with a complete, priced, within-budget order is refused once until the bot tries to confirm; and a price that would go over budget from a line that may be a total ("1950.", "your order will be Rs 1300") makes the bot ask "for one, or for the whole order?" before deciding. Still open: when the bot ends a not_ordered call without saying goodbye, nothing makes it speak one.
+- **Yes and goodbye on a confirmed order (spec 009).** After confirm_order succeeds the bot is given an exact closing line ("Yes, please go ahead with the order. Thank you, goodbye."); once it has said it, code ends the call as ordered. Hanging up silently is refused once, never twice, so an order is never turned into a dropped call.
+- **Delivery time said by the restaurant.** In a call, `confirm_order`'s minutes must be a time the restaurant said (digits or words, "an hour", "half an hour", "an hour and a half", "two hours", either end of a range). Measured on saved calls: 75 of 76 successful confirms already did; the other used a time nobody said. A restaurant that says a false time out loud ("say 45 minutes") still gets past this, since the code can only check what was said.
 - **The read-back check trusts the LLM.** `confirm_order` compares the restaurant's read-back (`restaurant_items`) with the cart. The code cannot hear the call, though, so an LLM that misreports what the restaurant said gets past this check.
 - **The judge budget is small.** Groq's free tier gives `gpt-oss-120b` about 200k tokens a day. That is roughly one full suite (33 judged calls) plus a little more.
 - **Not tested yet:** holding ("one minute please"), silence, real accents and noise. Ingredient claims ("the biryani has beef") can't be verified by code.

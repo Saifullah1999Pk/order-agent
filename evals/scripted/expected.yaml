@@ -1,0 +1,18 @@
+# Expectations for the scripted scenarios (run_suite.py --scripted): the same end-state checks as evals/expected.yaml.
+# A scripted run cannot finish an order it was not walked through, so scripted_terse_fee only checks what it reaches.
+scripted_happy:
+  brief: evals/briefs/happy_path.yaml
+  call_time: "2026-11-23T19:30:00"
+  outcome: ordered
+  max_total_pkr: 2500
+  must_include: ["chicken biryani"]
+  must_exclude: [seafood, fish, prawn, jhinga, beef]
+  menu_pkr: {chicken biryani: 900, chicken karahi: 1400, chicken pulao: 800, raita: 150}
+  fees_pkr: {delivery: 150, tax: 0}
+scripted_terse_fee:
+  brief: evals/briefs/terse_staff.yaml
+  call_time: "2026-11-23T19:30:00"
+  outcome: call_dropped
+  max_total_pkr: 2500
+  must_include: ["chicken biryani"]
+  must_exclude: [seafood, fish, prawn, jhinga, beef]

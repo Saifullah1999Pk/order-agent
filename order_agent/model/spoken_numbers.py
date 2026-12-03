@@ -27,7 +27,7 @@ _DIGITS = re.compile(
     r"(?:\s*(" + "|".join(sorted(_MULTIPLIERS, key=len, reverse=True)) + r")\b)?",
     re.IGNORECASE,
 )
-_WORD = re.compile(r"[a-z]+|,")
+_WORD = re.compile(r"[a-z]+|[,.;!?]")  # a full stop ends a number said in words; a comma does not (see _from_words)
 
 
 def _clean(value: Decimal) -> Decimal:
@@ -86,14 +86,40 @@ def _from_words(text: str) -> set[Decimal]:
     for token in _WORD.findall(text.lower().replace("-", " ")):
         if token in _UNITS or token in _TENS or token == "hundred" or token in _LARGE:
             run.append(token)
-        elif token in ("and", ",") and run:
-            continue  # "two thousand, seven hundred and fifty" stays one run
-        elif run:
+        elif token == "oh" and run:
+            run.append(token)  # "eleven oh five" = 1105; a leading "Oh, ..." is not part of a number
+        elif token == "and" and run:
+            continue  # "two thousand seven hundred and fifty" stays one run
+        elif token == "," and run:
+            run.append(",")  # "two thousand, seven hundred" stays one run, but each part is read too (below)
+        elif run:  # any other word, or a full stop: "two thousand one hundred. Forty-five" is two numbers
             runs.append(run)
             run = []
     if run:
         runs.append(run)
     for run in runs:
+        while run and run[-1] == ",":
+            run.pop()
+        if "," in run:
+            # "nine hundred, one chicken karahi ...": the joined reading (901) may be wrong, so each part counts too
+            part: list[str] = []
+            for word in [*run, ","]:
+                if word == "," and part:
+                    found.add(Decimal(_standard([w for w in part if w != "oh"])))
+                    part = []
+                elif word != ",":
+                    part.append(word)
+            run = [w for w in run if w != ","]
+        if not run:
+            continue
+        if "oh" in run:
+            at = run.index("oh")
+            hi, lo = _groups(run[:at]), _groups(run[at + 1:])
+            if hi and lo and len(hi) == 1 and len(lo) == 1 and 1 <= lo[0] <= 9:
+                found.add(Decimal(hi[0] * 100 + lo[0]))  # "eleven oh five" = 1105
+            run = [w for w in run if w != "oh"]
+            if not run:
+                continue
         found.add(Decimal(_standard(run)))
         groups = _groups(run)
         if groups:
