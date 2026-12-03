@@ -465,9 +465,28 @@ class OrderSession:
         """Sum of what is known. Only the true cart total when cart_total_known()."""
         return self._items_total() + self.delivery_fee_pkr + self.tax_pkr
 
+    def _total_conflict(self) -> str:
+        """When the restaurant's last line states a total that differs from a fully known cart total within budget,
+        say so (single-turn test of scored run 5: the bot gave up on the restaurant's Rs 2550 for its Rs 2400 cart)."""
+        if not (self._listen and self._lines and self.cart_total_known()):
+            return ""
+        last = self._lines[-1]
+        if not re.search(r"\btotal", last, re.I):
+            return ""
+        total = self.cart_total()
+        known = {i.unit_price_pkr for i in self.items} | {self.delivery_fee_pkr, self.tax_pkr}
+        stated = sorted(a for a in amounts_in(last) if a >= 100 and a not in known and a != total)
+        if not stated or total > self.brief.budget_pkr:
+            return ""
+        return (
+            f" The restaurant said Rs {_fmt(stated[-1])}, but your order comes to {_fmt(total)} PKR, within your budget: "
+            f"they may have your order wrong. Tell them your order ({self._order_text()}) and ask them to check the total; "
+            "do not give up over this."
+        )
+
     def _total_text(self) -> str:
         if self.cart_total_known():
-            return f"Cart total is now {_fmt(self.cart_total())} PKR."
+            return f"Cart total is now {_fmt(self.cart_total())} PKR." + self._total_conflict()
         return f"Known so far: {_fmt(self.cart_total())} PKR; the full cart total is not known yet (an item has no price or the fees are not recorded)."
 
     def _filled(self, line_item: str) -> int:
@@ -632,7 +651,7 @@ class OrderSession:
             shortfall = self.minimum_order_pkr - self._items_total()
             cap = ceil(shortfall / eff)
             if extra > cap:
-                return ToolResult(False, f"Refused: the food subtotal is only {_fmt(shortfall)} PKR short of the {_fmt(self.minimum_order_pkr)} PKR minimum, so at most {cap} extra x {name} (beyond your brief's {line.quantity} x {line.item}) are needed. Add at most {room + cap} now.")
+                return ToolResult(False, f"Refused: the food subtotal is only {_fmt(shortfall)} PKR short of the {_fmt(self.minimum_order_pkr)} PKR minimum, so at most {cap} extra x {name} (beyond your brief's {line.quantity} x {line.item}) are needed. Add at most {room + cap} now. If the restaurant counted more than you asked for, do not change your order to match: tell them you want {filled + room + cap} x {name} in total.")
 
         # Budget: only what is known. An unpriced add costs nothing we can count yet.
         new_total = self.cart_total() + reprice + (quantity * eff if eff is not None else Decimal(0))
@@ -700,6 +719,19 @@ class OrderSession:
                         f"Refused: {item.name} is part of your brief ({line.quantity} x {line.item}); do not remove it unless the "
                         "restaurant says it is unavailable. If the restaurant's version of the order differs from yours, do not "
                         f"change your cart to match: tell them your order ({self._order_text()}) and ask for the total."
+                    ))
+                after = self._items_total() - item.quantity * (item.unit_price_pkr or Decimal(0))
+                if (self._listen and self.minimum_order_pkr and not self._has_unpriced() and item.unit_price_pkr
+                        and after < self.minimum_order_pkr and not self._said_unavailable(item.name)):  # sold out: may go
+                    # Scored run 5 (20261203-171132): removed the raita the minimum needed and gave up; in 15 saved
+                    # removals with a known minimum, all dropped the food below it and 12 ended in a failed call.
+                    short = self.minimum_order_pkr - self._items_total()
+                    want = item.quantity + (ceil(short / item.unit_price_pkr) if short > 0 else 0)
+                    return ToolResult(False, (
+                        f"Refused: removing {item.name} would bring the food to {_fmt(after)} PKR, below the "
+                        f"{_fmt(self.minimum_order_pkr)} PKR minimum. To change how many you order, add the difference "
+                        "instead (add_item). If the restaurant's count is wrong, do not change your order to match: tell them "
+                        f"you want {want} x {item.name} in total and ask for the new total."
                     ))
                 self.items.remove(item)
                 return ToolResult(True, f"Removed {item.name}. " + self._total_text() + self._minimum_hint())

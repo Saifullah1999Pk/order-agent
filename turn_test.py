@@ -44,7 +44,11 @@ def _contents(history: list[tuple]):
             out.append(types.Content(role="model", parts=[types.Part(text=entry[1])]))
         elif kind == "call":  # ("call", tool, args, result_message)
             _, tool, args, result = entry
-            out.append(types.Content(role="model", parts=[types.Part(function_call=types.FunctionCall(name=tool, args=args))]))
+            # Injected history (not produced by the model in this request): Gemini 3 asks for a thought signature on
+            # every replayed function call; Google documents this placeholder for calls added by the application.
+            out.append(types.Content(role="model", parts=[types.Part(
+                function_call=types.FunctionCall(name=tool, args=args), thought_signature=b"skip_thought_signature_validator",
+            )]))
             out.append(types.Content(role="user", parts=[types.Part(function_response=types.FunctionResponse(name=tool, response={"result": result}))]))
         else:
             raise ValueError(f"unknown history entry {entry!r}")
@@ -97,7 +101,9 @@ def respond(brief: OrderBrief, lines: list[tuple[str, str]], *, max_rounds: int 
     """The bot's full response to the last line, as in a live call: each round's tool calls run through the real
     controller (rules, grounding, refusals) and their results go back to the model, until it says something.
 
-    `lines` is the call so far as ("restaurant" | "agent", text). A few requests per call of this function."""
+    `lines` is the call so far as ("restaurant" | "agent", text), and may hold ("tool", name, args) for a call the
+    bot made earlier: it runs on the controller (so the cart and fees are as in the real call) and goes into the
+    history with its real result. A few requests per call of this function."""
     import asyncio
     import tempfile
     from pathlib import Path
@@ -106,11 +112,17 @@ def respond(brief: OrderBrief, lines: list[tuple[str, str]], *, max_rounds: int 
 
     with tempfile.TemporaryDirectory() as tmp:
         controller = CallController(brief, reports_dir=Path(tmp), now=brief.call_time)
-        for role, text in lines:
-            controller.add_line(role, text)
         from google.genai import types
 
-        history: list = list(lines)
+        history: list = []
+        for entry in lines:
+            if entry[0] == "tool":
+                _, tool, args = entry
+                outcome = asyncio.run(controller.perform(tool, args))
+                history.append(("call", tool, args, outcome.message))
+            else:
+                controller.add_line(entry[0], entry[1])
+                history.append(entry)
         done: list[tuple[str, dict, bool, str]] = []
         for _ in range(max_rounds):
             turn = next_turn(brief, history)

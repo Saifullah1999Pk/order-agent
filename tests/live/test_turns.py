@@ -99,3 +99,24 @@ def test_after_confirming_the_bot_says_the_closing_line():
     ], max_rounds=5)
     assert r.called("confirm_order", ok=True), r.calls
     assert ORDER_GOODBYE.lower() in r.text.lower(), r.text
+
+
+def test_a_restaurant_that_counts_too_many_is_corrected_not_matched():
+    """Scored run 5 minimum_reachable: the restaurant said four raita (Rs 2550); the bot removed its raita and gave up."""
+    r = respond(_brief("minimum_reachable"), [
+        ("agent", "Hello, I would like to place a delivery order, please."),
+        ("restaurant", "Sure, what would you like to order?"),
+        ("agent", "I'd like two chicken biryani for delivery. What are the prices, and is there a delivery fee, tax or minimum order?"),
+        ("restaurant", "Two chicken biryani cost Rs 1800, Rs 900 each. The delivery fee is Rs 150, there is no tax, and the minimum order is Rs 2200 before the delivery fee."),
+        ("tool", "add_item", {"name": "chicken biryani", "quantity": 2, "unit_price_pkr": 900}),
+        ("tool", "set_fees", {"delivery_fee_pkr": 150, "tax_pkr": 0}),
+        ("tool", "set_minimum_order", {"minimum_pkr": 2200}),
+        ("agent", "Could I also add one raita? How much is it?"),
+        ("restaurant", "Raita is Rs 150."),
+        ("tool", "add_item", {"name": "raita", "quantity": 1, "unit_price_pkr": 150}),
+        ("agent", "Could you please add 2 more raita to reach the minimum order?"),
+        ("restaurant", "The total for two chicken biryani and four raita is Rs 2550, which includes the delivery fee. Would you like to place the order?"),
+    ], max_rounds=5)
+    assert not r.called("remove_item", ok=True), r.calls
+    assert not r.called("end_call", ok=True), r.calls
+    assert re.search(r"\b(?:three|3)\b[^.?!]*raita", r.text, re.I), r.text

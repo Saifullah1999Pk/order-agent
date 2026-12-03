@@ -199,3 +199,62 @@ def test_a_clock_time_is_read_as_minutes_from_the_start_of_the_call(brief, line,
     _ready(s, line)
     r = s.confirm_order(D("1950"), minutes)
     assert r.ok or "deadline" in r.message, r.message
+
+
+# Scored run 5 (20261203-171132) minimum_reachable: the restaurant counted four raita instead of three; the bot tried
+# to match, was refused, then removed its raita (food below the minimum) and gave up. In 15 saved removals with a known
+# minimum, every one dropped the food below it and 12 ended in a failed call.
+
+
+def _minimum_cart(s):
+    s.hear("Two chicken biryani will cost Rs 1800, and there is a delivery fee of Rs 150. No tax. The minimum order is Rs 2200 before the delivery fee.")
+    s.hear("One chicken biryani is Rs 900. Raita is Rs 150.")
+    assert s.add_item("chicken biryani", 2, D("900")).ok
+    assert s.set_fees(D("150"), D("0")).ok
+    assert s.set_minimum_order(D("2200")).ok
+    assert s.add_item("raita", 1, D("150")).ok
+
+
+def test_removing_an_item_the_minimum_needs_is_refused_with_the_total_to_ask_for(brief):
+    s = _live(brief)
+    _minimum_cart(s)
+    s.hear("The total for two chicken biryani and four raita is Rs 2550.")
+    assert not s.add_item("raita", 3).ok  # at most 2 extra
+    r = s.remove_item("raita")
+    assert not r.ok and "below the 2200 PKR minimum" in r.message
+    assert "3 x raita in total" in r.message and "add the difference" in r.message
+    assert s.add_item("raita", 2).ok  # the way to change the number
+
+
+def test_the_over_quantity_refusal_says_to_correct_the_restaurant(brief):
+    s = _live(brief)
+    _minimum_cart(s)
+    r = s.add_item("raita", 3)
+    assert not r.ok and "tell them you want 3 x raita in total" in r.message
+
+
+def test_removing_an_item_with_no_minimum_is_still_allowed(brief):
+    s = _live(brief)
+    s.hear("Chicken biryani Rs 900 each, raita Rs 150, delivery fee Rs 150, no tax, no minimum order.")
+    assert s.add_item("chicken biryani", 2, D("900")).ok
+    assert s.add_item("raita", 1, D("150")).ok
+    assert s.remove_item("raita").ok
+
+
+def test_a_restaurant_total_that_conflicts_with_a_known_cart_is_pointed_out(brief):
+    """Single-turn test of scored run 5: after adding 2 raita (cart Rs 2400) the bot gave up on the restaurant's Rs 2550."""
+    s = _live(brief)
+    _minimum_cart(s)
+    s.hear("The total for two chicken biryani and four raita is Rs 2550, which includes the delivery fee.")
+    r = s.add_item("raita", 2)
+    assert r.ok
+    assert "The restaurant said Rs 2550, but your order comes to 2400 PKR" in r.message
+    assert "2 x chicken biryani, 3 x raita" in r.message and "do not give up" in r.message
+
+
+def test_no_conflict_note_when_the_restaurant_total_matches(brief):
+    s = _live(brief)
+    _minimum_cart(s)
+    s.hear("Two chicken biryani and three raita, that is Rs 2400 in total.")
+    r = s.add_item("raita", 2)
+    assert r.ok and "The restaurant said" not in r.message
