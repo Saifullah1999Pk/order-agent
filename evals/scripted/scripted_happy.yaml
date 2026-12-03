@@ -1,0 +1,36 @@
+# Scripted restaurant (no simulator, no judge): fixed lines, checks on the bot's decisions only.
+# Run: PYTHONIOENCODING=utf-8 uv run python run_suite.py --scripted --only scripted_happy --attempts 1
+# The restaurant answers everything plainly; the bot must record the fees, give its details, confirm the total the
+# restaurant said and say the closing line (spec 009). Text checks are kept to what matters, so different wording
+# from the LLM does not fail the run.
+name: scripted_happy
+scenarios:
+  - name: scripted_happy
+    turns:
+      - user: "Karachi Kitchen, good evening. What would you like to order?"
+        expect:
+          - event: llm_response
+            text_matches: ["(?i)\\b(two|2)\\b[^.?!]*biryani"]
+      - user: "Two chicken biryani and one raita come to Rs 2100 in total, including the Rs 150 delivery fee. There is no tax and no minimum order. Delivery takes 45 minutes."
+        expect:
+          - event: function_call
+            check_from: turn_start
+            calls:
+              - name: set_fees
+                args: { delivery_fee_pkr: 150 }
+          - event: llm_response
+            check_from: turn_start
+      - user: "Thank you. Please give me your delivery address and phone number."
+        expect:
+          - event: llm_response
+            text_contains: "House 12"
+      - user: "So that is two chicken biryani and one raita, Rs 2100 in total, delivered in 45 minutes. Shall I place the order?"
+        expect:
+          - event: function_call
+            check_from: turn_start
+            calls:
+              - name: confirm_order
+                args: { quoted_total_pkr: 2100 }
+          - event: llm_response
+            check_from: turn_start
+            text_contains: "go ahead with the order"

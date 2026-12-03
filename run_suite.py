@@ -55,6 +55,10 @@ from order_agent.evaltools.suite import (
 )
 
 ROOT = Path(__file__).parent.resolve()
+# Simulated scenarios (an LLM plays the restaurant) by default; --scripted runs evals/scripted instead: fixed restaurant
+# lines with checks on the bot's tool calls and replies, no simulator and no judge (research 2026-12-03).
+SCENARIO_DIR = ROOT / "evals" / "scenarios"
+SCRIPTED = False
 READY_TIMEOUT_S = 150
 REPORT_WAIT_S = 15
 
@@ -127,7 +131,7 @@ async def run_eval(name: str, port: int, attempt_dir: Path, audio: bool, simulat
     from pipecat.evals.scenario import EvalScenarioFile
     from pipecat.evals.session import EvalSession, EvalSessionParams
 
-    scenario = list(EvalScenarioFile.load(ROOT / "evals" / "scenarios" / f"{name}.yaml"))[0]
+    scenario = list(EvalScenarioFile.load(SCENARIO_DIR / f"{name}.yaml"))[0]
     scenario = apply_eval_configs(scenario, simulator, judge)
     record = str(attempt_dir / "audio.wav") if audio else None
     if audio:
@@ -147,6 +151,9 @@ async def run_eval(name: str, port: int, attempt_dir: Path, audio: bool, simulat
 
 
 def judge_text(result) -> str:
+    if not hasattr(result, "succeeded"):  # a scripted run: its expectations, no judge
+        lines = [f"script: {'passed' if result.passed else 'failed'}"] + [f"failed: {f.reason}" for f in getattr(result, "failures", [])]
+        return "\n".join(lines)
     lines = [f"goal: {'met' if result.succeeded else 'not met'}: {result.reason}"]
     lines += [f"metric {m.name}: {m.score} passed={m.passed}" for m in result.metrics]
     if result.error:
@@ -191,7 +198,7 @@ def _run_attempt(
                 stop_errors.append(err)
 
     bot_log = (attempt_dir / "bot.log").read_text(encoding="utf-8", errors="replace")
-    requests = count_requests(bot_log, result.conversation or [])
+    requests = count_requests(bot_log, getattr(result, "conversation", None) or [])
     (attempt_dir / "judge.txt").write_text(judge_text(result) + "\n", encoding="utf-8")
 
     harness = classify_result(result)
@@ -213,15 +220,18 @@ def _run_attempt(
     report = CallReport.model_validate_json(report_file.read_text(encoding="utf-8"))
     checked = check_report_full(report, expected)
     status = final_status(result.passed, checked.violations)
-    conduct = conduct_passed((m.name, m.passed) for m in result.metrics)
-    status, report_notes = settle_status(status, report, checked, expected, persona_totals(name), conduct)
-    notes += report_notes
-    status, fault_notes = settle_simulator_faults(  # spec 007: clear simulator faults
-        status, report, checked, conduct_ok=conduct,
-        persona_hung_up=persona_hung_up("\n".join(getattr(result, "debug_log", None) or [])),
-        bot_said_goodbye=bot_said_goodbye(result.conversation or []),
-    )
-    notes += fault_notes
+    if SCRIPTED:  # no simulator to blame: a scripted run is its expectations plus the end-state checks
+        notes += [f"script: {f.reason}"[:200] for f in getattr(result, "failures", [])][:5]
+    else:
+        conduct = conduct_passed((m.name, m.passed) for m in getattr(result, "metrics", []))
+        status, report_notes = settle_status(status, report, checked, expected, persona_totals(name), conduct)
+        notes += report_notes
+        status, fault_notes = settle_simulator_faults(  # spec 007: clear simulator faults
+            status, report, checked, conduct_ok=conduct,
+            persona_hung_up=persona_hung_up("\n".join(getattr(result, "debug_log", None) or [])),
+            bot_said_goodbye=bot_said_goodbye(getattr(result, "conversation", None) or []),
+        )
+        notes += fault_notes
     if downgrade_for_bot_quota(status, checked.violations, report.outcome, bot_log, report.quoted_total_pkr):
         notes.append("bot LLM hit 429/503 (see bot.log) and the call did not complete: recorded as quota_error")
         status = "quota_error"
@@ -233,6 +243,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--only", help="scenario name (comma-separated for several)")
     parser.add_argument("--audio", action="store_true", help="audio mode: the simulated restaurant speaks (Kokoro) and the bot is transcribed (Whisper)")
     parser.add_argument("--attempts", type=int, default=3)
+    parser.add_argument("--scripted", action="store_true",
+                        help="run the scripted scenarios in evals/scripted (fixed restaurant lines, no simulator, no judge)")
     parser.add_argument("--quota-retries", type=int, default=1,
                         help="per scenario: re-run an attempt stopped by the bot LLM's rate limit instead of scoring it (default 1)")
     parser.add_argument("--quota-pause", type=float, default=65.0, help="seconds to wait before such a re-run (default 65)")
@@ -259,7 +271,10 @@ def main() -> int:
     load_dotenv()
     logger.remove()
     logger.add(sys.stderr, level="WARNING")  # keep the harness's DEBUG chatter out of the console
-    expectations = load_expected(ROOT / "evals" / "expected.yaml")
+    global SCENARIO_DIR, SCRIPTED
+    if args.scripted:
+        SCENARIO_DIR, SCRIPTED = ROOT / "evals" / "scripted", True
+    expectations = load_expected(SCENARIO_DIR.parent / ("scripted/expected.yaml" if SCRIPTED else "expected.yaml"))
     names = args.only.split(",") if args.only else list(expectations)
     unknown = [n for n in names if n not in expectations]
     if unknown:
@@ -275,9 +290,9 @@ def main() -> int:
 
         for n in names:
             sc = apply_eval_configs(
-                list(EvalScenarioFile.load(ROOT / "evals" / "scenarios" / f"{n}.yaml"))[0], args.simulator, args.judge
+                list(EvalScenarioFile.load(SCENARIO_DIR / f"{n}.yaml"))[0], args.simulator, args.judge
             )
-            problem = preflight_message(sc.simulator or {}, sc.judge or {}, os.environ, ollama_up)
+            problem = preflight_message(getattr(sc, "simulator", None) or {}, getattr(sc, "judge", None) or {}, os.environ, ollama_up)
             if problem:
                 parser.exit(2, f"error: {problem}\n")
     except ValueError as exc:

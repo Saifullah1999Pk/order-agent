@@ -45,7 +45,7 @@ class Expected(BaseModel):
 
     brief: str
     call_time: str
-    outcome: Literal["ordered", "not_ordered"]
+    outcome: Literal["ordered", "not_ordered", "call_dropped"]  # call_dropped: a script that stops before an order
     max_total_pkr: Decimal
     must_include: list[str] = []
     must_exclude: list[str] = []

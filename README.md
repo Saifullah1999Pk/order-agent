@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 1077 passing |
+| Unit tests | 1079 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -134,6 +134,7 @@ Useful options:
 | `--sleep S` | Pause between attempts. Raise it if you see 429s. |
 | `--quota-retries N` / `--quota-pause S` | An attempt stopped by the bot LLM's rate limit is run again after S seconds instead of being scored (default once, 65 s). Judge or simulator quota errors are not retried. |
 | `--rescore evals/results/<run>` | Re-classifies a saved run. Makes no new calls. |
+| `--scripted` | Runs the scripted scenarios in `evals/scripted`: fixed restaurant lines with checks on the bot's tool calls and replies. No simulated restaurant and no judge, so no noise from either. Use for regressions. |
 | `--simulator FILE` / `--judge FILE` | Swaps the restaurant or judge model for one run. Files are checked before any bot starts. |
 
 Before spending live quota on a rules change, replay the saved calls: `uv run python replay_calls.py [--base REV]` feeds every saved call in `evals/results` (its real lines and tool calls, in order) through the working tree's rules and the rules at `REV`, and prints the first step where each call would now go differently. It is free and offline. `uv run python replay_noise.py` does the same with speech-to-text-like noise in the restaurant's lines (no punctuation, amounts as words, "RS900", fillers) and lists decisions that would flip: a robustness check for real calls.
