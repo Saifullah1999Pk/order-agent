@@ -8,8 +8,10 @@ from loguru import logger
 from order_agent.config import Settings, load_settings, pick_model
 from order_agent.controller import CallController
 from order_agent.controller.speech import SpokenTextGuard
+from order_agent.heads.voice.clause_tts import ClauseKokoroTTSService
 from order_agent.heads.voice.bridge import register_events
 from order_agent.heads.voice.hooks import PipecatHooks
+from order_agent.heads.voice.latency import latency_observer
 from order_agent.heads.voice.listener import RestaurantTextObserver
 from order_agent.heads.voice.llm_factory import build_bot_llm
 from order_agent.heads.voice.probe import make_probe
@@ -75,7 +77,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     llm_text = LLMTextProcessor(text_transforms=[("*", SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said, on_spoken=controller.agent_spoke, on_mismatch_goodbye=controller.mismatch_goodbye_said, on_order_goodbye=controller.order_goodbye_said))])
 
     # 3. Mouth: text -> speech, locally (model files auto-download on first run).
-    tts = KokoroTTSService(settings=KokoroTTSService.Settings(voice="af_heart"))
+    tts = ClauseKokoroTTSService(settings=KokoroTTSService.Settings(voice="af_heart"))  # speaks clause by clause (first audio sooner)
 
     # Handlers on the FunctionSchemas are registered automatically from the context's tools.
     context = LLMContext(tools=build_tools(controller))
@@ -102,7 +104,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
         params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
         idle_timeout_secs=runner_args.pipeline_idle_timeout_secs,
         processor_unusable_policy=ProcessorUnusablePolicy.END,
-        observers=[RestaurantTextObserver(controller)],  # eval text turns reach the controller (spec 004 G1)
+        observers=[RestaurantTextObserver(controller), latency_observer()],  # eval text turns reach the controller (spec 004 G1); per-turn latency
     )
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)

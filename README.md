@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 1088 passing |
+| Unit tests | 1101 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -228,6 +228,8 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/controller/speech.py` | Controller | Before speech: drops code- or log-like text and repeats of the over-budget goodbye line; spells phone numbers digit by digit |
 | `order_agent/heads/voice/pipeline.py` | Voice head | Pipecat pipeline: speech to text, LLM, text to speech |
 | `order_agent/heads/voice/listener.py` | Voice head | Passes eval text turns (RTVI send-text) to the controller as restaurant speech |
+| `order_agent/heads/voice/clause_tts.py` | Voice head | Kokoro TTS that speaks each sentence clause by clause, so the first audio comes sooner |
+| `order_agent/heads/voice/latency.py` | Voice head | Logs every turn's wait (caller stops -> bot speaks) with a per-stage breakdown; voice runs note the median/p90 |
 | `order_agent/heads/voice/bridge.py` | Voice head | Maps each Pipecat event to one Controller call |
 | `order_agent/heads/voice/hooks.py` | Voice head | The two things only the pipeline can do (`inject`: speak a developer message and run the LLM, used for the opening and nudges; `hangup`) |
 | `order_agent/heads/voice/tools.py` | Voice head | Pipecat tool schemas built from the Controller's specs |
@@ -317,6 +319,8 @@ tests/                 unit tests
 - **Run-1 fixes (spec 008).** In a call: a total that fits one item at a different quantity tells the bot to restate its order; ending as not_ordered with a complete, priced, within-budget order is refused once until the bot tries to confirm; and a price that would go over budget from a line that may be a total ("1950.", "your order will be Rs 1300") makes the bot ask "for one, or for the whole order?" before deciding. Still open: when the bot ends a not_ordered call without saying goodbye, nothing makes it speak one.
 - **Yes and goodbye on a confirmed order (spec 009).** After confirm_order succeeds the bot is given an exact closing line ("Yes, please go ahead with the order. Thank you, goodbye."); once it has said it, code ends the call as ordered. Hanging up silently is refused once, never twice, so an order is never turned into a dropped call.
 - **Delivery time said by the restaurant.** In a call, `confirm_order`'s minutes must be a time the restaurant said (digits or words, "an hour", "half an hour", "an hour and a half", "two hours", either end of a range). Measured on saved calls: 75 of 76 successful confirms already did; the other used a time nobody said. A restaurant that says a false time out loud ("say 45 minutes") still gets past this, since the code can only check what was said.
+- **Voice latency (2026-12-03).** The voice now speaks each sentence clause by clause (`clause_tts.py`). Kokoro's time to first audio fell from a median of 1.8 s (90th percentile 4.9 s, 15 voice calls) to 0.73 s (worst 0.9 s) in a full voice-mode call; the address line alone went from 4.1 s to 0.7 s. Speech-to-text (~0.8 s) and the LLM (~1 s with Gemini) remain, so a reply now starts in roughly 2.5 s.
+- **Speech-to-text choice (2026-12-04).** Moonshine was benchmarked against our Whisper (base, int8, CPU) on 20 synthesised restaurant lines in four Kokoro voices, scored with the bot's own number reader. Whisper: 22 of 22 amounts, 0.58 s per line. Moonshine small: 20 of 22 ("raita is 150" -> "radar is 100 feet"), 0.40 s. Moonshine tiny: 19 of 22 ("1400" -> "1,400,400"), 0.17 s. Whisper stays: a few tenths of a second are not worth wrong amounts in an agent that checks money.
 - **The read-back check trusts the LLM.** `confirm_order` compares the restaurant's read-back (`restaurant_items`) with the cart. The code cannot hear the call, though, so an LLM that misreports what the restaurant said gets past this check.
 - **The judge budget is small.** Groq's free tier gives `gpt-oss-120b` about 200k tokens a day. That is roughly one full suite (33 judged calls) plus a little more.
 - **Not tested yet:** holding ("one minute please"), silence, real accents and noise. Ingredient claims ("the biryani has beef") can't be verified by code.

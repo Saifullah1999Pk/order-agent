@@ -35,4 +35,4 @@ async def test_other_frames_ignored():
 
 
 def test_pipeline_attaches_listener():
-    assert "observers=[RestaurantTextObserver(controller)]" in inspect.getsource(pipeline.run_bot)
+    assert "observers=[RestaurantTextObserver(controller), latency_observer()]" in inspect.getsource(pipeline.run_bot)
