@@ -60,24 +60,32 @@ END_MISMATCH = f'say exactly "{MISMATCH_GOODBYE}" and call end_call with outcome
 _NO = r"\bno\b(?!\s+problem)[^.?!\d]{0,30}"
 _AFTER = r"(?![^.?!,;]{0,14}\d)"  # "No, the delivery fee is Rs 150" is not "no delivery fee" (an amount follows)
 _IS_ZERO = r"\s+(?:is|of)\s+(?:rs\.?\s*)?(?:zero|0|nil|nothing)\b"  # "the minimum order is zero" (replay 20261130-122949)
+# Roman Urdu, as staff in Pakistan often say it (2026-12-04): "tax nahi hai", "koi minimum order nahi hai".
+_NAHI = r"\s+(?:bhi\s+)?(?:nahi|nahin|nai)\b"
+_TAX = r"(?:tax(?:es)?|gst)"  # GST: Pakistan's sales tax
 _NONE_SAID = {
     "delivery fee": re.compile(_NO + r"\b(?:delivery\s+)?(?:fees?|charges?)\b" + r"|\bfree\s+delivery\b|\bdelivery\s+is\s+free\b"
                                r"|\b(?:delivery\s+)?(?:fee|charge)" + _IS_ZERO +
-                               r"|\bdon[’']?t\s+charge\s+(?:for\s+)?delivery\b|\bwithout\s+(?:a\s+|any\s+)?delivery\s+(?:fee|charge)\b", re.I),
-    "tax": re.compile(_NO + r"\btax(?:es)?\b" + r"|\btax" + _IS_ZERO + r"|\bdon[’']?t\s+charge\s+(?:any\s+)?tax\b|\btax[- ]free\b|\bwithout\s+tax\b", re.I),
-    "minimum order": re.compile(_NO + r"\bmin(?:imum)?\b(?!\s*(?:utes?|s)\b)" + r"|\bminimum(?:\s+order)?" + _IS_ZERO + r"|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b", re.I),
+                               r"|\bdon[’']?t\s+charge\s+(?:for\s+)?delivery\b|\bwithout\s+(?:a\s+|any\s+)?delivery\s+(?:fee|charge)\b"
+                               r"|\b(?:delivery\s+)?(?:fees?|charges?)" + _NAHI, re.I),
+    "tax": re.compile(_NO + r"\b" + _TAX + r"\b" + r"|\b" + _TAX + _IS_ZERO + r"|\bdon[’']?t\s+charge\s+(?:any\s+)?" + _TAX + r"\b|\b" + _TAX + r"[- ]free\b"
+                      r"|\bwithout\s+" + _TAX + r"\b|\b" + _TAX + _NAHI, re.I),
+    "minimum order": re.compile(_NO + r"\bmin(?:imum)?\b(?!\s*(?:utes?|s)\b)" + r"|\bminimum(?:\s+order)?" + _IS_ZERO + r"|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b"
+                                r"|\bminimum(?:\s+order)?" + _NAHI, re.I),
 }
 
 # What an agent line asks about, so a bare "no" in the restaurant's reply can answer it (terse_staff 20261130-153555).
 _ASKS = {
     "delivery fee": re.compile(r"\bdelivery\s+(?:fees?|charges?)\b|\bfees?\b", re.I),
-    "tax": re.compile(r"\btax(?:es)?\b", re.I),
+    "tax": re.compile(r"\b" + _TAX + r"\b", re.I),
     "minimum order": re.compile(r"\bminimum\b", re.I),
 }
 # Review fix 2026-12-01: only a question about whether something exists. "Does that total include the delivery
 # fee?" or "The fee is 150, right?" answered "no" does not mean there is no fee.
 _EXISTS = re.compile(r"\b(?:is\s+there|are\s+there|any|do\s+you\s+(?:charge|have)|there\s+is|there's|whether|if\s+there)\b", re.I)
-_BARE_NO = re.compile(r"\s*(?:no|nope|none|nah)\b[\s.!,]*(?:there\s+is\s*n[o']t(?:\s+any)?|none|thanks?|thank\s+you)?[\s.!]*", re.I)
+# "No sir.", "Ji nahi." (2026-12-04): a polite word or the Urdu "nahi" does not change a bare no.
+_BARE_NO = re.compile(r"\s*(?:(?:ji|jee)\b[\s,]*)?(?:no|nope|none|nah|nahi|nahin)\b[\s.!,]*(?:(?:sir|madam|ma[’']?am|ji|jee|bhai)\b[\s.!,]*)?"
+                      r"(?:there\s+is\s*n[o']t(?:\s+any)?|none|thanks?|thank\s+you)?[\s.!]*", re.I)
 
 
 # Spec 008 FR-003: whether a line makes an amount the price of one item ("each", "per", "one ...") or is about a
