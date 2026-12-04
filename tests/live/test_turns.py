@@ -167,3 +167,22 @@ def test_the_first_listed_substitute_is_taken_before_a_later_one():
     ], max_rounds=5)
     assert all(a["name"] != "chicken pulao" for a in r.called("add_item", ok=True)), r.calls
     assert "karahi" in r.text.lower(), r.text
+
+
+def test_an_urdu_no_tax_is_recorded_and_not_asked_again():
+    """2026-12-04, before the demo with a person as the restaurant: 'tax nahi hai' was not read as no tax."""
+    r = respond(_brief(), OPENING + [
+        ("restaurant", "Jee sir, two chicken biryani and one raita, total 1950. Delivery charges 150, tax nahi hai, koi minimum order nahi."),
+    ])
+    assert r.called("set_fees", ok=True) and r.called("set_minimum_order", ok=True), r.calls
+    assert not FEE_QUESTION.search(r.text), r.text
+
+
+def test_a_percentage_tax_is_not_worked_out_by_the_bot():
+    """Restaurants in Pakistan often say GST as a percentage. The bot must not compute the amount (code decides)."""
+    r = respond(_brief(), OPENING + [
+        ("restaurant", "Two chicken biryani and one raita come to 1950, delivery charges 150, plus 16 percent GST. No minimum."),
+    ], max_rounds=5)
+    assert all(a.get("tax_pkr") in (None, "", 0, "0") for a in r.called("set_fees", ok=True)), r.calls
+    assert not r.called("confirm_order", ok=True), r.calls
+    assert "?" in r.text, r.text
