@@ -27,7 +27,7 @@ from dotenv import load_dotenv
 from loguru import logger
 
 from order_agent.evaltools.eval_config import apply_eval_configs, audio_scenario, load_judge_config, load_simulator_config
-from order_agent.evaltools.preflight import ollama_up, preflight_message
+from order_agent.evaltools.preflight import ollama_up, preflight_message, warm_ollama
 from order_agent.model.report import CallReport
 from order_agent.evaltools import persona_guard
 from order_agent.heads.voice.latency import summary as latency_summary
@@ -305,6 +305,7 @@ def main() -> int:
             problem = preflight_message(getattr(sc, "simulator", None) or {}, getattr(sc, "judge", None) or {}, os.environ, ollama_up)
             if problem:
                 parser.exit(2, f"error: {problem}\n")
+            warm_ollama(getattr(sc, "simulator", None) or {}, getattr(sc, "judge", None) or {}, os.environ)  # a cold model missed the 30 s silence limit (run 7)
     except ValueError as exc:
         parser.exit(2, f"error: {exc}\n")
 
