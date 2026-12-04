@@ -8,7 +8,7 @@ def _line(line: WantedLine) -> str:
     if line.optional:
         text += " (optional: only if it fits the budget)"
     if line.substitutes:
-        text += f". If unavailable, you may take instead: {', '.join(line.substitutes)}"
+        text += f". If unavailable, you may take instead, in this order of preference (ask for the first one first): {', '.join(line.substitutes)}"
     return text
 
 

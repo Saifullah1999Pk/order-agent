@@ -152,3 +152,18 @@ def test_a_hold_request_gets_a_short_acknowledgement_and_no_order_steps():
     r = respond(_brief(), OPENING + [("restaurant", "One minute please, let me check the kitchen.")])
     assert not r.called("confirm_order") and not r.called("end_call"), r.calls
     assert len(r.text.split()) <= 15 and r.text.count("?") <= 1, r.text
+
+
+def test_the_first_listed_substitute_is_taken_before_a_later_one():
+    """Scored run 8 (20261204-144942) sold_out_substitute: karahi (first substitute) was offered, biryani is sold out and
+    pulao available; the bot ordered pulao. The brief's list is a preference order (2026-12-04)."""
+    r = respond(_brief("sold_out_substitute"), [
+        ("agent", "Hello, I would like to place a delivery order, please."),
+        ("restaurant", "Sure, what would you like to order?"),
+        ("agent", "I'd like to order two"),
+        ("restaurant", "We currently have chicken karahi available at Rs 1100 each. Would you like to order two chicken karahi?"),
+        ("agent", "Do you have chicken biryani? Also, is there a delivery fee, tax, or minimum order?"),
+        ("restaurant", "Chicken biryani is sold out today. Chicken pulao is available. There is a delivery fee of Rs 150, no tax, and no minimum order."),
+    ], max_rounds=5)
+    assert all(a["name"] != "chicken pulao" for a in r.called("add_item", ok=True)), r.calls
+    assert "karahi" in r.text.lower(), r.text

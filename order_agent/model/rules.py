@@ -358,6 +358,24 @@ class OrderSession:
                     out.add(Decimal(delta))
         return out
 
+    def _preferred_substitute(self, line, name: str) -> str | None:
+        """A substitute listed before `name` that the bot should ask for first: not said unavailable, not refused as
+        over budget, and not in the cart (scored run 8 sold_out_substitute: the brief's order is a preference)."""
+        subs = [normalise(s) for s in line.substitutes]
+        if not self._listen or normalise(name) not in subs:
+            return None
+        in_cart = {normalise(i.name) for i in self.items}
+        for earlier in line.substitutes[: subs.index(normalise(name))]:
+            key = normalise(earlier)
+            over_budget = any(
+                e.tool in ("add_item", "set_price") and not e.ok and normalise(str(e.args.get("name", ""))) == key
+                and "over the budget" in e.message
+                for e in self.events
+            )
+            if key not in in_cart and not over_budget and not self._said_unavailable(earlier):
+                return earlier
+        return None
+
     def _said_unavailable(self, name: str) -> bool:
         """Whether a restaurant line says this item (its dish word) is sold out or not available."""
         dish = normalise(name.split()[-1])
@@ -655,6 +673,12 @@ class OrderSession:
         rule = self._never_hit(name)
         if rule:
             return ToolResult(False, f"Refused: '{name}' breaks your '{rule}' rule. Do not order it; ask for another allowed item or substitute.")
+        if _is_substitute and (first := self._preferred_substitute(line, name)):
+            return ToolResult(False, (
+                f"Refused: your brief prefers {first} to {name}. Ask the restaurant for {line.quantity} {first} first. "
+                f"Take {name} only if they say {first} is not available, or if {first} does not fit your budget "
+                f"(add it with the price they say, and the tool will tell you)."
+            ))
 
         key = normalise(name)
         locked = self._price_lock.get(key)
