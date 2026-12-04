@@ -10,6 +10,7 @@ from order_agent.controller import CallController
 from order_agent.controller.speech import SpokenTextGuard
 from order_agent.heads.voice.clause_tts import ClauseKokoroTTSService
 from order_agent.heads.voice.bridge import register_events
+from order_agent.heads.voice.failover import attach_failover
 from order_agent.heads.voice.hooks import PipecatHooks
 from order_agent.heads.voice.latency import latency_observer
 from order_agent.heads.voice.listener import RestaurantTextObserver
@@ -112,6 +113,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     # Attached before the events are registered and before runner.run(), so before the transport
     # can connect: the opening timer, nudges and hangup are all live from the first event.
     controller.attach_hooks(PipecatHooks(context, worker, llm))
+    attach_failover(llm, worker)  # with a backup LLM: after a switch, the backup answers the unanswered line
     register_events(transport, user_aggregator, assistant_aggregator, llm, controller, runner)
 
     await runner.run()

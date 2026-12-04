@@ -19,6 +19,7 @@ class Settings(BaseModel):
     fallback_model: str = "gemini-2.5-flash"
     llm_provider: Literal["gemini", "groq", "ollama"] = "gemini"
     groq_model: str = "qwen/qwen3.8-27b"
+    backup_llm: Literal["groq", "none"] = "groq"  # used when Gemini fails mid-call, if GROQ_API_KEY is set
     ollama_model: str = "qwen3:8b"
     ollama_base_url: str = "http://localhost:11434/v1"
     reports_dir: Path = Path("reports")
@@ -42,6 +43,7 @@ def load_settings() -> Settings:
         "fallback_model": os.getenv("ORDER_AGENT_FALLBACK_MODEL"),
         "llm_provider": os.getenv("ORDER_AGENT_LLM_PROVIDER"),
         "groq_model": os.getenv("ORDER_AGENT_GROQ_MODEL"),
+        "backup_llm": os.getenv("ORDER_AGENT_BACKUP_LLM"),
         "ollama_model": os.getenv("ORDER_AGENT_OLLAMA_MODEL"),
         "ollama_base_url": os.getenv("ORDER_AGENT_OLLAMA_URL"),
         "reports_dir": os.getenv("ORDER_REPORTS_DIR"),

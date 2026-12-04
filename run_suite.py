@@ -102,6 +102,7 @@ def start_bot(name: str, expected: Expected, attempt_dir: Path, port: int):
         ORDER_CALL_TIME=expected.call_time,
         ORDER_REPORTS_DIR=str(attempt_dir),
         PYTHONIOENCODING="utf-8",
+        ORDER_AGENT_BACKUP_LLM="none",  # scored runs measure Gemini; a quota stop must stay visible
     )
     log = open(attempt_dir / "bot.log", "wb")
     proc = subprocess.Popen(
