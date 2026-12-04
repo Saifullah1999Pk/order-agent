@@ -293,3 +293,44 @@ def test_if_the_restaurant_does_not_reconcile_the_old_refusal_follows(brief):
     s.hear("Yes, 1300 each, and two are Rs 2450.")
     r = s.confirm_order(D("2450"), 45)
     assert not r.ok and "end the call as not_ordered" in r.message
+
+
+# Live test 2026-12-04 (same moment): the over-budget set_price refusal handed the bot the goodbye line, and the bot
+# gave up without trying confirm_order, although the restaurant's own total (Rs 2450) is within budget. When the
+# restaurant has just said a total that fits, the refusal asks which number is right instead (once).
+
+
+def test_an_over_budget_price_next_to_a_total_within_budget_asks_which_is_right(brief):
+    s = _live(brief)
+    s.hear("Two chicken biryanis are Rs 2450, which includes the delivery fee of Rs 150. No tax or minimum order.")
+    assert s.add_item("chicken biryani", 2).ok
+    assert s.set_fees(D("150"), D("0")).ok
+    assert s.set_minimum_order(D("0")).ok
+    s.hear("The price of Rs 1300 is for one chicken biryani. Two biryanis are Rs 2450.")
+    r = s.set_price("chicken biryani", D("1300"))
+    assert not r.ok and "Rs 2450" in r.message and "which is right" in r.message
+    assert "won't order today" not in r.message  # no goodbye line yet
+    r = s.set_price("chicken biryani", D("1300"))  # asked once: the usual refusal follows
+    assert not r.ok and "won't order today" in r.message
+
+
+def test_an_over_budget_price_with_no_total_said_keeps_the_usual_refusal(brief):
+    s = _live(brief)
+    s.hear("Chicken biryani is available. Delivery fee is Rs 150, no tax, no minimum.")
+    assert s.add_item("chicken biryani", 2).ok
+    assert s.set_fees(D("150"), D("0")).ok
+    assert s.set_minimum_order(D("0")).ok
+    s.hear("Chicken biryani is Rs 1300 each.")
+    r = s.set_price("chicken biryani", D("1300"))
+    assert not r.ok and "which is right" not in r.message and "won't order today" in r.message
+
+
+def test_another_items_price_or_a_read_back_number_is_not_taken_for_a_total(brief):
+    s = _live(brief)
+    s.hear("Delivery fee is Rs 150, no tax, no minimum.")
+    assert s.add_item("chicken biryani", 2).ok
+    assert s.set_fees(D("150"), D("0")).ok
+    assert s.set_minimum_order(D("0")).ok
+    s.hear("Your number is 0300-0000000. Chicken biryani is Rs 1300 each, and raita is Rs 200.")
+    r = s.set_price("chicken biryani", D("1300"))
+    assert not r.ok and "which is right" not in r.message and "won't order today" in r.message

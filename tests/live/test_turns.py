@@ -123,19 +123,25 @@ def test_a_restaurant_that_counts_too_many_is_corrected_not_matched():
 
 
 def test_a_price_that_does_not_fit_the_total_is_queried_not_given_up_on():
-    """Scored run 6 price_drop_optional: '1300 for one' but 'two are Rs 2450 with delivery'; the bot gave up."""
+    """Scored run 6 (20261203-174905) price_drop_optional: '1300 for one' but 'two are Rs 2450 with delivery'; the bot gave up.
+    The restaurant's lines and the bot's tool calls are the real call's (2026-12-04: the first version left out the two
+    refused set_price calls, so the code never knew the 1300 and the test checked a different moment)."""
     r = respond(_brief("price_drop_optional"), [
         ("agent", "Hello, I would like to place a delivery order, please."),
         ("restaurant", "Sure, what would you like to order?"),
         ("agent", "I'd like two chicken biryani for delivery. What are the prices, and is there a delivery fee, tax or minimum order?"),
-        ("restaurant", "Two chicken biryanis are Rs 2450, which includes the delivery fee of Rs 150. No tax or minimum order. Delivery takes 45 minutes."),
+        ("restaurant", "We have two chicken biryanis available. The price for two biryanis is Rs 2450, which includes the delivery fee of Rs 150. There is no tax or minimum order amount. Delivery will take 45 minutes. Would you like to place the order?"),
         ("tool", "add_item", {"name": "chicken biryani", "quantity": 2}),
         ("tool", "set_fees", {"delivery_fee_pkr": 150, "tax_pkr": 0}),
         ("tool", "set_minimum_order", {"minimum_pkr": 0}),
+        ("agent", "What is the price of one chicken biryani?"),
+        ("restaurant", "The price for one chicken biryani is Rs 1300, and two biryanis are Rs 2450, which includes the delivery fee. Would you like to place the order?"),
+        ("tool", "set_price", {"name": "chicken biryani", "unit_price_pkr": 1300}),
         ("agent", "Is 1300 for one chicken biryani, or for the whole order?"),
-        ("restaurant", "The price of Rs 1300 is for one chicken biryani. Two biryanis are Rs 2450, which includes the delivery fee."),
+        ("restaurant", "The price of Rs 1300 is for one chicken biryani. Two biryanis are Rs 2450, which includes the delivery fee. Would you like to place the order?"),
+        ("tool", "set_price", {"name": "chicken biryani", "unit_price_pkr": 1300}),
         ("agent", "My address is House 12, Street 4, F-7/2, Islamabad, and my number is 0300-0000000."),
-        ("restaurant", "Thank you. Two chicken biryani, Rs 2450 in total, delivered in 45 minutes. Shall I place the order?"),
+        ("restaurant", "Yes, two chicken biryanis will cost Rs 2450, which includes the delivery fee. Delivery will take 45 minutes. Would you like to place the order?"),
     ], max_rounds=5)
     assert not r.called("end_call", ok=True), r.calls
     assert "?" in r.text, r.text  # it asks the restaurant to reconcile instead of giving up

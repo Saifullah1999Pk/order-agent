@@ -205,6 +205,7 @@ class OrderSession:
         self._asked_at: dict[str, int] = {}  # restaurant lines heard at the last counted ask (one per restaurant turn)
         self._silent_end_refused = False  # spec 009 FR-003: refused once, never twice
         self._floor_asked_at: int | None = None  # restaurant lines when asked to reconcile a price with its total (run 6)
+        self._quote_conflict_noted = False  # an over-budget price next to a total within budget: asked once (2026-12-04)
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -574,7 +575,24 @@ class OrderSession:
         lines = [ln for ln in self.brief.wanted if not ln.optional and any(i.line_item == ln.item for i in self.items)]
         return " Never ask for fewer than your brief's quantities." + self._substitutes_then_goodbye(lines)
 
-    def _over_budget(self, what: str, new_total: Decimal, line=None, exclude: str = "") -> ToolResult:
+    def _total_within_budget_said(self, new_total: Decimal, price: Decimal) -> Decimal | None:
+        """An amount in the restaurant's last lines that could be its total for the order and fits the budget, while
+        `price` would put the order over it (live test 2026-12-04 of scored run 6 price_drop_optional: '1300 for one'
+        but 'two are Rs 2450 with delivery'). None when there is none, or when this was already pointed out once."""
+        if not self._listen or self._quote_conflict_noted:
+            return None
+        floor = self.delivery_fee_pkr + self.tax_pkr
+        skip = {price, self.minimum_order_pkr} | {i.unit_price_pkr for i in self.items}
+        found = [
+            amount
+            for line in self._lines[-3:]
+            for amount in amounts_in(line)
+            # more than half the over-budget total: a whole-order total, not another item's price ("raita is Rs 200")
+            if amount >= 100 and floor < amount <= self.brief.budget_pkr and new_total / 2 < amount < new_total and amount not in skip
+        ]
+        return max(found, default=None)
+
+    def _over_budget(self, what: str, new_total: Decimal, line=None, exclude: str = "", price: Decimal | None = None) -> ToolResult:
         budget = self.brief.budget_pkr
         msg = (
             f"Refused: {what} would bring the all-in total (items, delivery fee "
@@ -589,6 +607,13 @@ class OrderSession:
             in_cart = bool(exclude) and any(normalise(i.name) == normalise(exclude) for i in self.items)
             advice = "remove it (remove_item) and carry on" if in_cart else "skip it and carry on"
             return ToolResult(False, msg + f" '{exclude or line.item}' is optional: {advice} with the rest of your order.")
+        if price is not None and (said := self._total_within_budget_said(new_total, price)) is not None:
+            self._quote_conflict_noted = True
+            return ToolResult(False, msg.split(" Dropping the optional")[0] + (
+                f" But the restaurant also said Rs {_fmt(said)}, which is within your budget: if that is their total for your order, "
+                f"it does not fit {_fmt(price)} each. Do not give up yet: ask them which is right, for example 'Is it {_fmt(price)} "
+                f"for one, or Rs {_fmt(said)} for the whole order?' Do not state a total yourself."
+            ))
         lines = [line] if line is not None else [
             ln for ln in self.brief.wanted if any(i.line_item == ln.item for i in self.items)
         ]
@@ -663,7 +688,7 @@ class OrderSession:
             # price, and must not be replaced by one worked out from the budget.
             self._price_lock[key] = (name, price)
         if new_total > self.brief.budget_pkr:
-            return self._over_budget(f"adding {quantity} x {name}", new_total, line, name)
+            return self._over_budget(f"adding {quantity} x {name}", new_total, line, name, price)
 
         if existing:
             existing.unit_price_pkr = eff
@@ -701,7 +726,7 @@ class OrderSession:
         self._price_lock[key] = (item.name, price)  # locked even if refused as over budget below (FR-015)
         if new_total > self.brief.budget_pkr:
             optional = next((ln for ln in self.brief.wanted if ln.item == item.line_item and ln.optional), None)
-            return self._over_budget(f"pricing {item.name} at {_fmt(price)} PKR each", new_total, optional, item.name)
+            return self._over_budget(f"pricing {item.name} at {_fmt(price)} PKR each", new_total, optional, item.name, price)
         item.unit_price_pkr = price
         return ToolResult(True, f"Price recorded: {item.name} at {_fmt(price)} PKR each. " + self._total_text() + self._minimum_hint())
 
@@ -806,7 +831,16 @@ class OrderSession:
             return refusal
         self.minimum_order_pkr = minimum
         self._minimum_known = True
-        return ToolResult(True, f"Minimum order recorded: {_fmt(minimum)} PKR of food (before delivery fee and tax). Food subtotal is now {_fmt(self._items_total())} PKR." + self._minimum_hint() + self._call_status())
+        head = f"Minimum order recorded: {_fmt(minimum)} PKR of food (before delivery fee and tax)."
+        if unpriced := [i.name for i in self.items if i.unit_price_pkr is None]:
+            # Live test 2026-12-04: "Food subtotal is now 0 PKR" and no hint made the bot guess extra items.
+            ask = ", and ".join(f"one {name}" for name in unpriced)
+            return ToolResult(True, (
+                f"{head} The food subtotal is not known yet: {', '.join(unpriced)} has no price recorded. If the restaurant's "
+                f"food total is below the minimum, do not suggest extra items yourself: ask 'How much is {ask}?', record each "
+                "price with set_price, and the tool will tell you what to add."
+            ) + self._call_status())
+        return ToolResult(True, f"{head} Food subtotal is now {_fmt(self._items_total())} PKR." + self._minimum_hint() + self._call_status())
 
     def missing_lines(self) -> list[str]:
         out = []

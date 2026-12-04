@@ -210,6 +210,24 @@ def test_engine_path_reaches_correct_cart(brief):
     assert s.confirm_order(Decimal("2400"), 45).ok
 
 
+def test_minimum_with_unpriced_items_asks_for_item_prices_not_a_guess(brief):
+    """Live test 2026-12-04: items added without prices, then a 2200 minimum. The engine said 'Food subtotal is now 0 PKR'
+    and gave no hint, so the bot guessed ('another biryani') or asked the restaurant to add something."""
+    s = _session(brief)
+    assert s.add_item("chicken biryani", 2).ok
+    assert s.add_item("raita", 1).ok
+    message = s.set_minimum_order(Decimal("2200")).message
+    assert "subtotal is now 0" not in message
+    assert "How much is one chicken biryani, and one raita?" in message
+    assert "set_price" in message
+    assert "do not suggest extra items yourself" in message
+
+
+def test_minimum_with_priced_items_gives_no_price_question(brief):
+    s = _minimum_reachable(brief)
+    assert "How much is one" not in s.set_minimum_order(Decimal("2200")).message
+
+
 def test_met_minimum_message_has_no_shortfall_hint(brief):
     s = _two_biryani(brief)
     assert "short" not in s.set_minimum_order(Decimal("1800")).message
