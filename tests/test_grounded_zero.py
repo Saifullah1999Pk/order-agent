@@ -121,3 +121,19 @@ def test_a_no_with_an_amount_is_not_a_bare_no(s):
     s.hear("No, the delivery fee is Rs 150.")
     assert not s.set_fees(D("0"), None).ok
     assert s.set_fees(D("150"), None).ok
+
+
+# Scored run 8 (20261204-144942) terse_staff: "Is there a delivery fee, and how much is it?" got "no. 45 minutes."; the
+# delivery time after the "no" made it not count, so the bot asked about the fee again and was failed for repeating.
+
+
+def test_a_no_followed_only_by_a_delivery_time_is_still_a_bare_no(s):
+    s.agent_said("Is there a delivery fee, and how much is it?")
+    s.hear("no. 45 minutes.")
+    assert s.set_fees(D("0"), None).ok
+
+
+def test_a_no_followed_by_an_amount_that_is_not_a_time_is_not_a_bare_no(s):
+    s.agent_said("Is there a delivery fee, and how much is it?")
+    s.hear("no. 150.")
+    assert not s.set_fees(D("0"), None).ok

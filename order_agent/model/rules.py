@@ -166,8 +166,12 @@ def none_said_in(text: str) -> set[str]:
 _FILLERS = re.compile(r"^\s*(?:(?:um+|uh+|er+|ah+|hmm+|well|so)\b[\s,.!]*)+", re.I)  # "Um, no." (noise replay)
 
 
+# "no. 45 minutes.": a delivery time after the "no" does not change what it answers (scored run 8 terse_staff)
+_TIME_TAIL = re.compile(r"[\s.,!]+(?:about\s+)?\d+(?:\s*(?:-|to)\s*\d+)?\s*(?:minutes?|mins?)[\s.!]*$", re.I)
+
+
 def _bare_no(text: str) -> bool:
-    text = _FILLERS.sub("", text)
+    text = _TIME_TAIL.sub("", _FILLERS.sub("", text))
     return bool(_BARE_NO.fullmatch(text)) and not re.search(r"\d", text)
 
 
