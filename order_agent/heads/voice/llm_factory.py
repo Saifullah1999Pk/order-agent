@@ -19,13 +19,19 @@ class FailoverGroqLLMService(GivesUpOnFailure, GroqLLMService):
     """The backup: when it fails too, the switcher has nothing left and the call ends."""
 
 
-def _groq(settings: Settings, system_prompt: str, cls=GroqLLMService) -> GroqLLMService:
+# Groq's free tier caps output tokens per minute (qwen: 1000), counted from max_tokens; the default asked for 1651
+# and the backup's first request was refused (live 2026-12-04). A phone turn is a sentence or a few tool calls.
+BACKUP_MAX_TOKENS = 250
+
+
+def _groq(settings: Settings, system_prompt: str, cls=GroqLLMService, max_tokens: int | None = None) -> GroqLLMService:
     llm = cls(
         api_key=settings.groq_api_key,
         settings=GroqLLMService.Settings(
             model=settings.groq_model,
             system_instruction=system_prompt,
             reasoning_effort=groq_reasoning_effort(settings.groq_model),
+            **({"max_tokens": max_tokens} if max_tokens else {}),
         ),
     )
     # The opening and nudge messages use the "developer" role; send them as "user" messages.
@@ -82,4 +88,4 @@ def build_bot_llm(settings: Settings, system_prompt: str, gemini_model: str | No
     )
     if not backup:
         return gemini
-    return LLMSwitcher(llms=[gemini, _groq(settings, system_prompt, FailoverGroqLLMService)], strategy_type=ServiceSwitcherStrategyFailover)
+    return LLMSwitcher(llms=[gemini, _groq(settings, system_prompt, FailoverGroqLLMService, BACKUP_MAX_TOKENS)], strategy_type=ServiceSwitcherStrategyFailover)

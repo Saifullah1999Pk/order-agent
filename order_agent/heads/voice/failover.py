@@ -6,16 +6,24 @@ rest of the call: Pipecat's failover switcher (ServiceSwitcherStrategyFailover) 
 and `rerun_after_switch` makes the backup answer the line that went unanswered.
 """
 
+import re
+
 from loguru import logger
 from pipecat.frames.frames import LLMRunFrame
 from pipecat.utils.errors import ErrorCategory
 
+# One malformed tool call that the provider's server rejected (Groq: 400 tool_use_failed). The reply was bad, the
+# service is fine: the empty turn is nudged and the model tries again (live 2026-12-04, add_item without quantity).
+_BAD_REPLY = re.compile(r"tool call validation failed|tool_use_failed|failed to call a function", re.I)
+
 
 class GivesUpOnFailure:
-    """Mixin for an LLM service: any failed request, except one caused by our own tool code, leaves the
-    service unusable for the rest of the call (it has already retried by then)."""
+    """Mixin for an LLM service: any failed request, except one caused by our own tool code or one malformed
+    reply, leaves the service unusable for the rest of the call (it has already retried by then)."""
 
     async def push_error(self, error_msg, exception=None, fatal=False, category=None, force_treat_as_permanent=False):
+        if _BAD_REPLY.search(f"{error_msg} {exception or ''}"):
+            category = ErrorCategory.APPLICATION  # not the service's health: keep it usable
         if category is not ErrorCategory.APPLICATION:
             force_treat_as_permanent = True
         await super().push_error(

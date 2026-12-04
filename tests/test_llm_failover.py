@@ -7,6 +7,8 @@ restaurant's last line is answered again by the backup. Scored runs keep the bac
 """
 
 import asyncio
+
+import pytest
 from pathlib import Path
 
 from pipecat.frames.frames import ErrorFrame, LLMContextFrame, LLMRunFrame, LLMTextFrame
@@ -36,6 +38,8 @@ def test_with_a_groq_key_gemini_has_a_groq_backup():
     assert isinstance(gemini, GoogleLLMService) and isinstance(groq, GroqLLMService)
     assert gemini._settings.model == "gemini-3.5-flash-lite" and groq._settings.model == "qwen/qwen3.8-27b"
     assert groq._settings.system_instruction == "be polite" and groq.supports_developer_role is False
+    # Groq free tier: 1000 output tokens a minute on qwen, counted from max_tokens (live 2026-12-04: 429 "Requested 1651")
+    assert groq._settings.max_tokens == 250
 
 
 def test_without_a_groq_key_or_with_the_backup_off_gemini_runs_alone():
@@ -152,3 +156,16 @@ async def test_attach_failover_registers_the_rerun_only_on_a_switcher():
     attach_failover(switcher, worker)
     assert len(switcher.strategy._event_handlers["on_service_switched"].handlers) == 1
     attach_failover(FakeLLM("a"), worker)  # a single LLM: nothing to do, no error
+
+
+@pytest.mark.parametrize("message", [
+    "Error during completion: tool call validation failed: parameters for tool add_item did not match schema: errors: [missing properties: 'quantity']",
+    "Error code: 400 - {'error': {'message': 'Failed to call a function. Please adjust your prompt.', 'code': 'tool_use_failed'}}",
+])
+async def test_one_malformed_tool_call_is_a_bad_reply_not_a_broken_service(message):
+    """Live 2026-12-04: Groq's server rejected one add_item call without a quantity (400, INVALID_REQUEST, which
+    Pipecat counts as permanent) and the whole call ended. The empty turn is nudged and the model tries again."""
+    llm = FakeLLM("hi")
+    await run_test(llm, frames_to_send=[])
+    await llm.push_error(message, category=ErrorCategory.INVALID_REQUEST)
+    assert llm.is_usable
