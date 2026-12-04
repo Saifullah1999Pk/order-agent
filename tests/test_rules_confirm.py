@@ -218,7 +218,8 @@ def test_minimum_with_unpriced_items_asks_for_item_prices_not_a_guess(brief):
     assert s.add_item("raita", 1).ok
     message = s.set_minimum_order(Decimal("2200")).message
     assert "subtotal is now 0" not in message
-    assert "How much is one chicken biryani, and one raita?" in message
+    # each price on its own: "How much is one chicken biryani, and one raita?" got "together 1050" (scored run 7)
+    assert "How much is one chicken biryani, and how much is one raita?" in message
     assert "set_price" in message
     assert "do not suggest extra items yourself" in message
 

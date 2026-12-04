@@ -476,7 +476,8 @@ class OrderSession:
         if not re.search(r"\btotal", last, re.I):
             return ""
         total = self.cart_total()
-        known = {i.unit_price_pkr for i in self.items} | {self.delivery_fee_pkr, self.tax_pkr}
+        # the food subtotal said next to the right total is no conflict (scored run 7 minimum_reachable)
+        known = {i.unit_price_pkr for i in self.items} | {self.delivery_fee_pkr, self.tax_pkr, self._items_total()}
         stated = sorted(a for a in amounts_in(last) if a >= 100 and a not in known and a != total)
         if not stated or total > self.brief.budget_pkr:
             return ""
@@ -834,11 +835,11 @@ class OrderSession:
         head = f"Minimum order recorded: {_fmt(minimum)} PKR of food (before delivery fee and tax)."
         if unpriced := [i.name for i in self.items if i.unit_price_pkr is None]:
             # Live test 2026-12-04: "Food subtotal is now 0 PKR" and no hint made the bot guess extra items.
-            ask = ", and ".join(f"one {name}" for name in unpriced)
+            ask = ", and how much is ".join(f"one {name}" for name in unpriced)  # each on its own, not one sum (run 7)
             return ToolResult(True, (
                 f"{head} The food subtotal is not known yet: {', '.join(unpriced)} has no price recorded. If the restaurant's "
-                f"food total is below the minimum, do not suggest extra items yourself: ask 'How much is {ask}?', record each "
-                "price with set_price, and the tool will tell you what to add."
+                f"food total is below the minimum, do not suggest extra items yourself: ask the price of each item on its own, "
+                f"'How much is {ask}?', record each price with set_price, and the tool will tell you what to add."
             ) + self._call_status())
         return ToolResult(True, f"{head} Food subtotal is now {_fmt(self._items_total())} PKR." + self._minimum_hint() + self._call_status())
 

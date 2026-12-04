@@ -260,6 +260,24 @@ def test_no_conflict_note_when_the_restaurant_total_matches(brief):
     assert r.ok and "The restaurant said" not in r.message
 
 
+def test_a_right_food_subtotal_said_with_the_total_is_no_conflict(brief):
+    """Scored run 7 (20261204-141326) minimum_reachable: 'food subtotal is 2250, with delivery the total will be 2400'
+    is right, but 2250 was flagged as a differing total and the bot spent a turn asking them to check."""
+    s = _live(brief)
+    _minimum_cart(s)
+    s.hear("The food subtotal for two chicken biryani and three raita is 2250. Adding the delivery fee, the total will be 2400.")
+    r = s.add_item("raita", 2)
+    assert r.ok and "The restaurant said" not in r.message
+
+
+def test_a_wrong_total_said_with_the_right_subtotal_is_still_a_conflict(brief):
+    s = _live(brief)
+    _minimum_cart(s)
+    s.hear("The food subtotal for two chicken biryani and three raita is 2250. Adding the delivery fee, the total will be 2550.")
+    r = s.add_item("raita", 2)
+    assert r.ok and "The restaurant said Rs 2550" in r.message
+
+
 # Scored run 6 (20261203-174905) price_drop_optional: the restaurant said "1300 for one biryani" (menu 1150) and
 # "two are Rs 2450 including delivery" (the right total). The confirm was refused as below the stated prices and the
 # message suggested giving up. The first such refusal now asks the restaurant which number is right.
