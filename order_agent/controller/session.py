@@ -55,7 +55,7 @@ class CallController:
         now = now if now is not None else datetime.now()
         self.brief = brief
         self.reports_dir = reports_dir
-        self.session = OrderSession(brief, now, listen=True)  # spec 004: numbers must be ones the restaurant said
+        self.session = OrderSession(brief, now, listen=True, clock=datetime.now)  # spec 004: numbers must be ones the restaurant said
         self.transcript: list[TranscriptLine] = []
         self.started_at = now
         self.report: CallReport | None = None

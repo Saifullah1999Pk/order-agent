@@ -4,6 +4,7 @@ No Pipecat imports here: this must stay pure Python so it can be tested alone.
 """
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from math import ceil
@@ -199,8 +200,10 @@ def _closed(state: str, what: str) -> ToolResult:
 
 
 class OrderSession:
-    def __init__(self, brief: OrderBrief, now: datetime, listen: bool = False):
+    def __init__(self, brief: OrderBrief, now: datetime, listen: bool = False, clock: Callable[[], datetime] | None = None):
         self.brief = brief
+        # When each tool event happened, for the report; the rules themselves use `now` (the call's start).
+        self._clock = clock or (lambda: self.now)
         # Spec 004: with listening on, a recorded price, non-zero fee or tax, or total must be one the
         # restaurant said (the controller turns it on and feeds hear()). Off for a bare session.
         self._listen = listen
@@ -244,7 +247,7 @@ class OrderSession:
     # -- helpers -----------------------------------------------------------
 
     def _record(self, tool: str, args: dict, result: ToolResult) -> ToolResult:
-        self.events.append(ToolEvent(tool, args, result.ok, result.message, self.now))
+        self.events.append(ToolEvent(tool, args, result.ok, result.message, self._clock()))
         return result
 
     def record_refusal(self, tool: str, args: dict, message: str) -> ToolResult:
