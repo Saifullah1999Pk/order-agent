@@ -24,7 +24,8 @@ LAYERS = {
         + ("order_agent.heads", "order_agent.evaltools", "order_agent.config"),
     },
     "heads/voice": {
-        "third_party": {"pipecat", "google", "loguru", "dotenv"},
+        # openai: Groq's OpenAI-compatible client for hosted Whisper; numpy: audio samples for local Whisper (2026-12-06)
+        "third_party": {"pipecat", "google", "loguru", "dotenv", "openai", "numpy"},
         "internal": ("order_agent.model", "order_agent.controller", "order_agent.config", "order_agent.heads.voice"),
         "forbidden": ("fastapi", "starlette", "uvicorn", "order_agent.heads.http_api", "order_agent.evaltools")
         + _HEAD_NARROWING,

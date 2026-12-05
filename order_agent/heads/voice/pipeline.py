@@ -1,6 +1,6 @@
 """The voice head's pipeline: Pipecat STT -> LLM -> TTS wired onto a CallController.
 
-Local Whisper STT -> Gemini LLM (with order tools) -> local Kokoro TTS.
+Whisper STT (Groq first, local hedge) -> Gemini LLM (with order tools) -> local Kokoro TTS.
 """
 
 from loguru import logger
@@ -11,6 +11,7 @@ from order_agent.controller.speech import SpokenTextGuard
 from order_agent.heads.voice.clause_tts import ClauseKokoroTTSService
 from order_agent.heads.voice.bridge import register_events
 from order_agent.heads.voice.failover import attach_failover
+from order_agent.heads.voice.fast_stt import build_stt
 from order_agent.heads.voice.hooks import PipecatHooks
 from order_agent.heads.voice.latency import latency_observer
 from order_agent.heads.voice.listener import RestaurantTextObserver
@@ -31,7 +32,6 @@ from pipecat.processors.aggregators.llm_response_universal import (
 from pipecat.runner.types import RunnerArguments
 from pipecat.runner.utils import create_transport
 from pipecat.services.kokoro.tts import KokoroTTSService
-from pipecat.services.whisper.stt import Model, WhisperSTTService
 from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.workers.runner import WorkerRunner
 
@@ -64,12 +64,8 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     # Created first, without hooks: the tools need it, and the hooks need objects built below.
     controller = CallController(brief, reports_dir=settings.reports_dir)
 
-    # 1. Ears: speech -> text, locally. "base" + int8 keeps CPU latency low.
-    stt = WhisperSTTService(
-        device="cpu",
-        compute_type="int8",
-        settings=WhisperSTTService.Settings(model=Model.BASE.value),
-    )
+    # 1. Ears: speech -> text. Groq's hosted Whisper first (0.2 s), local Whisper as the hedge (fast_stt.py).
+    stt = build_stt(settings, brief)
 
     # 2. Brain: text -> text (and tool calls), via a free tier (Gemini by default, Groq optional).
     llm = build_bot_llm(settings, controller.instructions, gemini_model=model)
