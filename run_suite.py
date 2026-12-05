@@ -103,6 +103,8 @@ def start_bot(name: str, expected: Expected, attempt_dir: Path, port: int):
         ORDER_REPORTS_DIR=str(attempt_dir),
         PYTHONIOENCODING="utf-8",
         ORDER_AGENT_BACKUP_LLM="none",  # scored runs measure Gemini; a quota stop must stay visible
+        # The spoken "Okay." is presentation, not a decision: off unless asked, so scored runs stay comparable.
+        ORDER_AGENT_ACK=os.environ.get("ORDER_AGENT_ACK", "off"),
     )
     log = open(attempt_dir / "bot.log", "wb")
     proc = subprocess.Popen(

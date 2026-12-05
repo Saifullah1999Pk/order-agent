@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 1178 passing |
+| Unit tests | 1189 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -225,6 +225,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/controller/toolspecs.py` | Controller | The tool definitions the LLM sees |
 | `order_agent/controller/prompt.py` | Controller | The agent's instructions, built from the brief |
 | `order_agent/controller/nudge.py` | Controller | When to nudge the agent after an empty reply |
+| `order_agent/controller/acknowledge.py` | Controller | When to say a short "Okay." (a turn that starts with a tool call, once per restaurant turn) and dropping a second "Okay," right after it |
 | `order_agent/controller/speech.py` | Controller | Before speech: drops code- or log-like text and repeats of the over-budget goodbye line; spells phone numbers digit by digit |
 | `order_agent/heads/voice/pipeline.py` | Voice head | Pipecat pipeline: speech to text, LLM, text to speech |
 | `order_agent/heads/voice/listener.py` | Voice head | Passes eval text turns (RTVI send-text) to the controller as restaurant speech |
@@ -236,6 +237,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/voice/llm_factory.py` | Voice head | Builds the agent's LLM (Gemini, Groq or Ollama); with `GROQ_API_KEY` set, Gemini gets a Groq backup |
 | `order_agent/heads/voice/failover.py` | Voice head | The backup LLM: a Gemini request that still fails after its retries moves the call to Groq, which answers the unanswered line (off in scored runs: `ORDER_AGENT_BACKUP_LLM=none`) |
 | `order_agent/heads/voice/fast_stt.py` | Voice head | Speech to text: Groq's hosted Whisper first (about 0.2 s), local Whisper started only if Groq is slow (0.45 s) or fails; `ORDER_AGENT_STT=local` for local only |
+| `order_agent/heads/voice/acknowledge.py` | Voice head | Queues the controller's "Okay." to the TTS while a turn's tools run (`ORDER_AGENT_ACK=off` to turn it off; off in scored runs) |
 | `order_agent/heads/voice/probe.py` | Voice head | Gemini availability probe run before the call |
 | `order_agent/heads/http_api/app.py` | HTTP head | The FastAPI app: sessions, actions, transcript, report |
 | `order_agent/heads/http_api/schemas.py` | HTTP head | Request and response models |
