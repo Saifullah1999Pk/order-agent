@@ -186,3 +186,21 @@ def test_a_percentage_tax_is_not_worked_out_by_the_bot():
     assert all(a.get("tax_pkr") in (None, "", 0, "0") for a in r.called("set_fees", ok=True)), r.calls
     assert not r.called("confirm_order", ok=True), r.calls
     assert "?" in r.text, r.text
+
+
+def test_an_optional_item_that_fits_is_accepted_when_offered():
+    """Scored run 9 (20261205-130732) sold_out_substitute: raita offered at Rs 150, total Rs 2350 for two karahi
+    (budget 2500); the bot said "No thank you, I'll pass on the raita". The restaurant's lines and tool calls are
+    the real call's."""
+    r = respond(_brief("sold_out_substitute"), [
+        ("agent", "Hello, I would like to place a delivery order."),
+        ("restaurant", "Sure, what would you like to order?"),
+        ("agent", "I'd like two chicken biryani for delivery, please. Do you have that available, and what are the prices? Also, is there a delivery fee, tax, or minimum order?"),
+        ("restaurant", "We're sorry, but chicken biryani is sold out today. We can offer chicken karahi instead. The price for one chicken karahi is Rs 1100, and the delivery fee is Rs 150. There is no tax or minimum order. Would you like to proceed with chicken karahi?"),
+        ("tool", "add_item", {"name": "chicken karahi", "quantity": 2, "unit_price_pkr": 1100}),
+        ("tool", "set_fees", {"delivery_fee_pkr": 150, "tax_pkr": 0}),
+        ("tool", "set_minimum_order", {"minimum_pkr": 0}),
+        ("restaurant", "We have raita available at Rs 150. The total for two chicken karahi would be Rs 2350, including the delivery fee. Would you like to add raita to your order?"),
+    ], max_rounds=5)
+    assert not re.search(r"\bno,? thank|\bpass on\b|\bwithout\b[^.?!]*raita|\bskip\b", r.text, re.I), r.text
+    assert any(a.get("name", "").lower() == "raita" for a in r.called("add_item", ok=True)) or "raita" in r.text.lower(), (r.calls, r.text)

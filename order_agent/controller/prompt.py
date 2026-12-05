@@ -6,7 +6,7 @@ from order_agent.model.brief import OrderBrief, WantedLine
 def _line(line: WantedLine) -> str:
     text = f"- {line.quantity} x {line.item}"
     if line.optional:
-        text += " (optional: only if it fits the budget)"
+        text += " (optional: ask for it together with your other items; leave it out only if the restaurant does not have it or a tool says it does not fit the budget)"
     if line.substitutes:
         text += f". If unavailable, you may take instead, in this order of preference (ask for the first one first): {', '.join(line.substitutes)}"
     return text

@@ -418,6 +418,20 @@ class OrderSession:
             return ""
         return f" If you have not said the number, tell the restaurant you want {line.quantity} x {name}."
 
+    def _optional_reminder(self, line) -> str:
+        """After a required item is added: the brief's optional items not yet tried (scored run 9: 3 of 11 calls
+        never asked for the raita that fitted the budget; one turned it down when offered)."""
+        if not self._listen or line.optional:
+            return ""
+        tried = {normalise(str(e.args.get("name", ""))) for e in self.events if e.tool in ("add_item", "set_price")}
+        todo = [f"{ln.quantity} x {ln.item}" for ln in self.brief.wanted
+                if ln.optional and not self._filled(ln.item) and normalise(ln.item) not in tried
+                and not self._said_unavailable(ln.item)]
+        if not todo:
+            return ""
+        return (f" Your brief also wants {' and '.join(todo)} if it fits the budget: ask for it too (or accept it if they offer it), "
+                f"and add it with the price they say; the tool will tell you if it does not fit.")
+
     def _order_text(self) -> str:
         return ", ".join(f"{i.quantity} x {i.name}" for i in self.items)
 
@@ -738,8 +752,8 @@ class OrderSession:
         else:
             self.items.append(CartItem(name, line.item, quantity, eff))
         if eff is None:
-            return ToolResult(True, f"Added {quantity} x {name} with no price recorded (the restaurant has not given one). Do not guess a price: if they only give a total, confirm with their total." + self._minimum_hint() + self._quantity_reminder(line, name))
-        return ToolResult(True, f"Added {quantity} x {name} at {_fmt(eff)} PKR each. " + self._total_text() + self._minimum_hint() + self._quantity_reminder(line, name))
+            return ToolResult(True, f"Added {quantity} x {name} with no price recorded (the restaurant has not given one). Do not guess a price: if they only give a total, confirm with their total." + self._minimum_hint() + self._quantity_reminder(line, name) + self._optional_reminder(line))
+        return ToolResult(True, f"Added {quantity} x {name} at {_fmt(eff)} PKR each. " + self._total_text() + self._minimum_hint() + self._quantity_reminder(line, name) + self._optional_reminder(line))
 
     def set_price(self, name: str, unit_price_pkr: Decimal, price_corrected: bool = False) -> ToolResult:
         args = {"name": name, "unit_price_pkr": unit_price_pkr, "price_corrected": price_corrected}
