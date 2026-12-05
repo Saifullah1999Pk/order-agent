@@ -115,6 +115,9 @@ _UNAVAILABLE = re.compile(
     r"no\s+more|(?:is|are)n'?t\s+available|ran\s+out|run\s+out)\b",
     re.I,
 )
+# Where one statement about availability ends and the next (often an offer) begins; a comma does not split, so
+# "we don't have biryani or karahi" keeps both items unavailable.
+_CLAUSE_SPLIT = re.compile(r"[.?!;]+|\b(?:but|however|although|though|only|instead)\b|\bwe\s+(?:have|['’]?ve\s+got|can\s+(?:give|offer|do|make))\b", re.I)
 _HOURS = re.compile(
     r"\b(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(and\s+a\s+half\s+)?hours?\b", re.I
 )
@@ -385,9 +388,11 @@ class OrderSession:
         return None
 
     def _said_unavailable(self, name: str) -> bool:
-        """Whether a restaurant line says this item (its dish word) is sold out or not available."""
+        """Whether a restaurant sentence or clause says this item (its dish word) is sold out or not available.
+        Judged per clause: in "biryani is finished today. We have karahi" karahi is offered, not sold out (2026-12-05)."""
         dish = normalise(name.split()[-1])
-        return any(_UNAVAILABLE.search(line) and dish <= normalise(line) for line in self._lines)
+        return any(_UNAVAILABLE.search(part) and dish <= normalise(part)
+                   for line in self._lines for part in _CLAUSE_SPLIT.split(line))
 
     def _call_status(self) -> str:
         """What is known and what is still needed before confirming (scored run 2, 20261202-151314: the bot asked about

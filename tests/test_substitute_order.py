@@ -7,6 +7,8 @@ one was refused as over budget.
 """
 
 from datetime import datetime
+
+import pytest
 from decimal import Decimal as D
 
 from order_agent.model.rules import OrderSession
@@ -52,4 +54,27 @@ def test_a_later_substitute_is_allowed_once_the_first_is_over_budget(brief):
 
 def test_a_session_that_does_not_listen_is_not_held_to_the_order(brief):
     s = OrderSession(brief, NOW)
+    assert s.add_item("chicken pulao", 2).ok
+
+
+# 2026-12-05 (demo-sheet check): "biryani is finished today. We have chicken karahi and chicken pulao." counted
+# karahi as unavailable too (sold-out word and the dish in the same LINE), so pulao was taken before karahi.
+# Whether an item is unavailable is judged within one sentence or clause, not the whole line.
+@pytest.mark.parametrize("offer", [
+    "Sorry sir, chicken biryani is finished today. We have chicken karahi and chicken pulao.",
+    "Chicken biryani is sold out but chicken karahi and chicken pulao are available.",
+    "Biryani is not available today; karahi and pulao are there.",
+])
+def test_an_offer_next_to_a_sold_out_item_is_not_itself_sold_out(brief, offer):
+    s = OrderSession(brief, NOW, listen=True)
+    s.agent_said("I'd like to order two chicken biryani, please.")
+    s.hear(offer)
+    r = s.add_item("chicken pulao", 2)
+    assert not r.ok and "prefers chicken karahi" in r.message
+
+
+def test_several_items_sold_out_in_one_sentence_are_all_unavailable(brief):
+    s = OrderSession(brief, NOW, listen=True)
+    s.agent_said("I'd like to order two chicken biryani, please.")
+    s.hear("Sorry, we don't have biryani or karahi today, only pulao.")
     assert s.add_item("chicken pulao", 2).ok
