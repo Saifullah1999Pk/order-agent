@@ -13,6 +13,7 @@ from typing import Literal, Protocol
 
 from loguru import logger
 
+from order_agent.controller.acknowledge import Acknowledger
 from order_agent.controller.nudge import NUDGE_DELAY_SECS, NUDGE_TEXT, NudgeScheduler, NudgeTracker
 from order_agent.controller.prompt import build_system_prompt
 from order_agent.controller.toolspecs import TOOL_SPECS, ToolSpec
@@ -55,7 +56,7 @@ class CallController:
         now = now if now is not None else datetime.now()
         self.brief = brief
         self.reports_dir = reports_dir
-        self.session = OrderSession(brief, now, listen=True)  # spec 004: numbers must be ones the restaurant said
+        self.session = OrderSession(brief, now, listen=True, clock=datetime.now)  # spec 004: numbers must be ones the restaurant said
         self.transcript: list[TranscriptLine] = []
         self.started_at = now
         self.report: CallReport | None = None
@@ -70,6 +71,7 @@ class CallController:
         self._opened = False
         self._turn_adds: set[tuple[frozenset[str], int]] | None = None  # None until the head reports a turn
         self._restaurant_has_spoken = False
+        self._acknowledger = Acknowledger()
         self._opening = NudgeScheduler(self._fire_opening, delay=opening_wait_secs, sleep=sleep)
         self._nudge_scheduler = NudgeScheduler(self._fire_nudge, delay=nudge_delay_secs, sleep=sleep)
 
@@ -93,7 +95,17 @@ class CallController:
 
     def agent_spoke(self, text: str) -> None:
         """A sentence the agent actually said (after the speech filter): noted for spec 006, no transcript line."""
+        if text.strip():
+            self._acknowledger.agent_spoke()
         self.session.agent_said(text)
+
+    def acknowledgement(self, tools: list[str]) -> str | None:
+        """A short "Okay." to say now, when the restaurant's turn starts with a tool call; at most once per turn."""
+        return self._acknowledger.acknowledgement(tools, call_over=self.finished)
+
+    def after_acknowledgement(self, text: str) -> str:
+        """The next sentence without a second "Okay," at its start."""
+        return self._acknowledger.after(text)
 
     def attach_hooks(self, hooks: CallHooks) -> None:
         """Late binding: the voice head builds the controller before the objects its hooks need."""
@@ -243,6 +255,7 @@ class CallController:
     def restaurant_spoke(self, text: str | None = None) -> None:
         """The restaurant's turn started: reset the nudge flags, cancel a pending nudge."""
         self._restaurant_has_spoken = True
+        self._acknowledger.restaurant_spoke()
         if self._turn_adds is not None:
             self._turn_adds.clear()  # a new restaurant turn: the bot may add again (FR-009)
         self._opening.cancel()

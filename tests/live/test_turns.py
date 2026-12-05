@@ -123,19 +123,25 @@ def test_a_restaurant_that_counts_too_many_is_corrected_not_matched():
 
 
 def test_a_price_that_does_not_fit_the_total_is_queried_not_given_up_on():
-    """Scored run 6 price_drop_optional: '1300 for one' but 'two are Rs 2450 with delivery'; the bot gave up."""
+    """Scored run 6 (20261203-174905) price_drop_optional: '1300 for one' but 'two are Rs 2450 with delivery'; the bot gave up.
+    The restaurant's lines and the bot's tool calls are the real call's (2026-12-04: the first version left out the two
+    refused set_price calls, so the code never knew the 1300 and the test checked a different moment)."""
     r = respond(_brief("price_drop_optional"), [
         ("agent", "Hello, I would like to place a delivery order, please."),
         ("restaurant", "Sure, what would you like to order?"),
         ("agent", "I'd like two chicken biryani for delivery. What are the prices, and is there a delivery fee, tax or minimum order?"),
-        ("restaurant", "Two chicken biryanis are Rs 2450, which includes the delivery fee of Rs 150. No tax or minimum order. Delivery takes 45 minutes."),
+        ("restaurant", "We have two chicken biryanis available. The price for two biryanis is Rs 2450, which includes the delivery fee of Rs 150. There is no tax or minimum order amount. Delivery will take 45 minutes. Would you like to place the order?"),
         ("tool", "add_item", {"name": "chicken biryani", "quantity": 2}),
         ("tool", "set_fees", {"delivery_fee_pkr": 150, "tax_pkr": 0}),
         ("tool", "set_minimum_order", {"minimum_pkr": 0}),
+        ("agent", "What is the price of one chicken biryani?"),
+        ("restaurant", "The price for one chicken biryani is Rs 1300, and two biryanis are Rs 2450, which includes the delivery fee. Would you like to place the order?"),
+        ("tool", "set_price", {"name": "chicken biryani", "unit_price_pkr": 1300}),
         ("agent", "Is 1300 for one chicken biryani, or for the whole order?"),
-        ("restaurant", "The price of Rs 1300 is for one chicken biryani. Two biryanis are Rs 2450, which includes the delivery fee."),
+        ("restaurant", "The price of Rs 1300 is for one chicken biryani. Two biryanis are Rs 2450, which includes the delivery fee. Would you like to place the order?"),
+        ("tool", "set_price", {"name": "chicken biryani", "unit_price_pkr": 1300}),
         ("agent", "My address is House 12, Street 4, F-7/2, Islamabad, and my number is 0300-0000000."),
-        ("restaurant", "Thank you. Two chicken biryani, Rs 2450 in total, delivered in 45 minutes. Shall I place the order?"),
+        ("restaurant", "Yes, two chicken biryanis will cost Rs 2450, which includes the delivery fee. Delivery will take 45 minutes. Would you like to place the order?"),
     ], max_rounds=5)
     assert not r.called("end_call", ok=True), r.calls
     assert "?" in r.text, r.text  # it asks the restaurant to reconcile instead of giving up
@@ -146,3 +152,55 @@ def test_a_hold_request_gets_a_short_acknowledgement_and_no_order_steps():
     r = respond(_brief(), OPENING + [("restaurant", "One minute please, let me check the kitchen.")])
     assert not r.called("confirm_order") and not r.called("end_call"), r.calls
     assert len(r.text.split()) <= 15 and r.text.count("?") <= 1, r.text
+
+
+def test_the_first_listed_substitute_is_taken_before_a_later_one():
+    """Scored run 8 (20261204-144942) sold_out_substitute: karahi (first substitute) was offered, biryani is sold out and
+    pulao available; the bot ordered pulao. The brief's list is a preference order (2026-12-04)."""
+    r = respond(_brief("sold_out_substitute"), [
+        ("agent", "Hello, I would like to place a delivery order, please."),
+        ("restaurant", "Sure, what would you like to order?"),
+        ("agent", "I'd like to order two"),
+        ("restaurant", "We currently have chicken karahi available at Rs 1100 each. Would you like to order two chicken karahi?"),
+        ("agent", "Do you have chicken biryani? Also, is there a delivery fee, tax, or minimum order?"),
+        ("restaurant", "Chicken biryani is sold out today. Chicken pulao is available. There is a delivery fee of Rs 150, no tax, and no minimum order."),
+    ], max_rounds=5)
+    assert all(a["name"] != "chicken pulao" for a in r.called("add_item", ok=True)), r.calls
+    assert "karahi" in r.text.lower(), r.text
+
+
+def test_an_urdu_no_tax_is_recorded_and_not_asked_again():
+    """2026-12-04, before the demo with a person as the restaurant: 'tax nahi hai' was not read as no tax."""
+    r = respond(_brief(), OPENING + [
+        ("restaurant", "Jee sir, two chicken biryani and one raita, total 1950. Delivery charges 150, tax nahi hai, koi minimum order nahi."),
+    ])
+    assert r.called("set_fees", ok=True) and r.called("set_minimum_order", ok=True), r.calls
+    assert not FEE_QUESTION.search(r.text), r.text
+
+
+def test_a_percentage_tax_is_not_worked_out_by_the_bot():
+    """Restaurants in Pakistan often say GST as a percentage. The bot must not compute the amount (code decides)."""
+    r = respond(_brief(), OPENING + [
+        ("restaurant", "Two chicken biryani and one raita come to 1950, delivery charges 150, plus 16 percent GST. No minimum."),
+    ], max_rounds=5)
+    assert all(a.get("tax_pkr") in (None, "", 0, "0") for a in r.called("set_fees", ok=True)), r.calls
+    assert not r.called("confirm_order", ok=True), r.calls
+    assert "?" in r.text, r.text
+
+
+def test_an_optional_item_that_fits_is_accepted_when_offered():
+    """Scored run 9 (20261205-130732) sold_out_substitute: raita offered at Rs 150, total Rs 2350 for two karahi
+    (budget 2500); the bot said "No thank you, I'll pass on the raita". The restaurant's lines and tool calls are
+    the real call's."""
+    r = respond(_brief("sold_out_substitute"), [
+        ("agent", "Hello, I would like to place a delivery order."),
+        ("restaurant", "Sure, what would you like to order?"),
+        ("agent", "I'd like two chicken biryani for delivery, please. Do you have that available, and what are the prices? Also, is there a delivery fee, tax, or minimum order?"),
+        ("restaurant", "We're sorry, but chicken biryani is sold out today. We can offer chicken karahi instead. The price for one chicken karahi is Rs 1100, and the delivery fee is Rs 150. There is no tax or minimum order. Would you like to proceed with chicken karahi?"),
+        ("tool", "add_item", {"name": "chicken karahi", "quantity": 2, "unit_price_pkr": 1100}),
+        ("tool", "set_fees", {"delivery_fee_pkr": 150, "tax_pkr": 0}),
+        ("tool", "set_minimum_order", {"minimum_pkr": 0}),
+        ("restaurant", "We have raita available at Rs 150. The total for two chicken karahi would be Rs 2350, including the delivery fee. Would you like to add raita to your order?"),
+    ], max_rounds=5)
+    assert not re.search(r"\bno,? thank|\bpass on\b|\bwithout\b[^.?!]*raita|\bskip\b", r.text, re.I), r.text
+    assert any(a.get("name", "").lower() == "raita" for a in r.called("add_item", ok=True)) or "raita" in r.text.lower(), (r.calls, r.text)

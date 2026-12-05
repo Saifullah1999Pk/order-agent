@@ -95,3 +95,32 @@ def test_run_suite_main_exits_when_ollama_is_down(monkeypatch, capsys):
         run_suite.main()
     assert e.value.code != 0
     assert "Ollama is not running at" in capsys.readouterr().err
+
+
+# Scored run 7 (20261204-141326) happy_path: the persona model was not loaded yet (the scripted calls before it use no
+# Ollama), its first reply took 43 s, and the 30 s silence limit ended the call before the restaurant spoke.
+
+
+def test_the_persona_model_is_loaded_before_the_first_call():
+    from order_agent.evaltools.preflight import warm_ollama
+
+    sent = []
+    warm_ollama(OLLAMA_PERSONA, GROQ_JUDGE, {}, lambda url, body: sent.append((url, body)))
+    assert sent == [(f"{DEFAULT}/api/generate", {"model": "qwen3:8b", "prompt": "", "keep_alive": "30m"})]
+
+
+def test_nothing_is_warmed_when_no_ollama_model_is_used():
+    from order_agent.evaltools.preflight import warm_ollama
+
+    sent = []
+    warm_ollama(GROQ_PERSONA, GROQ_JUDGE, {}, lambda url, body: sent.append((url, body)))
+    assert sent == []
+
+
+def test_run_suite_warms_ollama_before_the_first_scenario():
+    import inspect
+
+    import run_suite
+
+    source = inspect.getsource(run_suite.main)
+    assert "warm_ollama(" in source and source.index("warm_ollama(") < source.index("for si, name in enumerate(names)")

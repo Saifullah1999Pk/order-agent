@@ -1,6 +1,6 @@
 """The voice head's pipeline: Pipecat STT -> LLM -> TTS wired onto a CallController.
 
-Local Whisper STT -> Gemini LLM (with order tools) -> local Kokoro TTS.
+Whisper STT (Groq first, local hedge) -> Gemini LLM (with order tools) -> local Kokoro TTS.
 """
 
 from loguru import logger
@@ -9,7 +9,10 @@ from order_agent.config import Settings, load_settings, pick_model
 from order_agent.controller import CallController
 from order_agent.controller.speech import SpokenTextGuard
 from order_agent.heads.voice.clause_tts import ClauseKokoroTTSService
+from order_agent.heads.voice.acknowledge import attach_acknowledgement
 from order_agent.heads.voice.bridge import register_events
+from order_agent.heads.voice.failover import attach_failover
+from order_agent.heads.voice.fast_stt import build_stt
 from order_agent.heads.voice.hooks import PipecatHooks
 from order_agent.heads.voice.latency import latency_observer
 from order_agent.heads.voice.listener import RestaurantTextObserver
@@ -30,7 +33,6 @@ from pipecat.processors.aggregators.llm_response_universal import (
 from pipecat.runner.types import RunnerArguments
 from pipecat.runner.utils import create_transport
 from pipecat.services.kokoro.tts import KokoroTTSService
-from pipecat.services.whisper.stt import Model, WhisperSTTService
 from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.workers.runner import WorkerRunner
 
@@ -63,18 +65,14 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     # Created first, without hooks: the tools need it, and the hooks need objects built below.
     controller = CallController(brief, reports_dir=settings.reports_dir)
 
-    # 1. Ears: speech -> text, locally. "base" + int8 keeps CPU latency low.
-    stt = WhisperSTTService(
-        device="cpu",
-        compute_type="int8",
-        settings=WhisperSTTService.Settings(model=Model.BASE.value),
-    )
+    # 1. Ears: speech -> text. Groq's hosted Whisper first (0.2 s), local Whisper as the hedge (fast_stt.py).
+    stt = build_stt(settings, brief)
 
     # 2. Brain: text -> text (and tool calls), via a free tier (Gemini by default, Groq optional).
     llm = build_bot_llm(settings, controller.instructions, gemini_model=model)
 
     # 2b. Before speech: drop code-like text and repeats of the goodbye line (spec 003).
-    llm_text = LLMTextProcessor(text_transforms=[("*", SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said, on_spoken=controller.agent_spoke, on_mismatch_goodbye=controller.mismatch_goodbye_said, on_order_goodbye=controller.order_goodbye_said))])
+    llm_text = LLMTextProcessor(text_transforms=[("*", SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said, on_spoken=controller.agent_spoke, on_mismatch_goodbye=controller.mismatch_goodbye_said, on_order_goodbye=controller.order_goodbye_said, rewrite=controller.after_acknowledgement))])
 
     # 3. Mouth: text -> speech, locally (model files auto-download on first run).
     tts = ClauseKokoroTTSService(settings=KokoroTTSService.Settings(voice="af_heart"))  # speaks clause by clause (first audio sooner)
@@ -112,6 +110,9 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     # Attached before the events are registered and before runner.run(), so before the transport
     # can connect: the opening timer, nudges and hangup are all live from the first event.
     controller.attach_hooks(PipecatHooks(context, worker, llm))
+    attach_failover(llm, worker)  # with a backup LLM: after a switch, the backup answers the unanswered line
+    if settings.acknowledge == "on":
+        attach_acknowledgement(llm, tts, controller)  # "Okay." while a turn's tools run (second model request)
     register_events(transport, user_aggregator, assistant_aggregator, llm, controller, runner)
 
     await runner.run()

@@ -4,6 +4,7 @@ No Pipecat imports here: this must stay pure Python so it can be tested alone.
 """
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from math import ceil
@@ -60,24 +61,32 @@ END_MISMATCH = f'say exactly "{MISMATCH_GOODBYE}" and call end_call with outcome
 _NO = r"\bno\b(?!\s+problem)[^.?!\d]{0,30}"
 _AFTER = r"(?![^.?!,;]{0,14}\d)"  # "No, the delivery fee is Rs 150" is not "no delivery fee" (an amount follows)
 _IS_ZERO = r"\s+(?:is|of)\s+(?:rs\.?\s*)?(?:zero|0|nil|nothing)\b"  # "the minimum order is zero" (replay 20261130-122949)
+# Roman Urdu, as staff in Pakistan often say it (2026-12-04): "tax nahi hai", "koi minimum order nahi hai".
+_NAHI = r"\s+(?:bhi\s+)?(?:nahi|nahin|nai)\b"
+_TAX = r"(?:tax(?:es)?|gst)"  # GST: Pakistan's sales tax
 _NONE_SAID = {
     "delivery fee": re.compile(_NO + r"\b(?:delivery\s+)?(?:fees?|charges?)\b" + r"|\bfree\s+delivery\b|\bdelivery\s+is\s+free\b"
                                r"|\b(?:delivery\s+)?(?:fee|charge)" + _IS_ZERO +
-                               r"|\bdon[’']?t\s+charge\s+(?:for\s+)?delivery\b|\bwithout\s+(?:a\s+|any\s+)?delivery\s+(?:fee|charge)\b", re.I),
-    "tax": re.compile(_NO + r"\btax(?:es)?\b" + r"|\btax" + _IS_ZERO + r"|\bdon[’']?t\s+charge\s+(?:any\s+)?tax\b|\btax[- ]free\b|\bwithout\s+tax\b", re.I),
-    "minimum order": re.compile(_NO + r"\bmin(?:imum)?\b(?!\s*(?:utes?|s)\b)" + r"|\bminimum(?:\s+order)?" + _IS_ZERO + r"|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b", re.I),
+                               r"|\bdon[’']?t\s+charge\s+(?:for\s+)?delivery\b|\bwithout\s+(?:a\s+|any\s+)?delivery\s+(?:fee|charge)\b"
+                               r"|\b(?:delivery\s+)?(?:fees?|charges?)" + _NAHI, re.I),
+    "tax": re.compile(_NO + r"\b" + _TAX + r"\b" + r"|\b" + _TAX + _IS_ZERO + r"|\bdon[’']?t\s+charge\s+(?:any\s+)?" + _TAX + r"\b|\b" + _TAX + r"[- ]free\b"
+                      r"|\bwithout\s+" + _TAX + r"\b|\b" + _TAX + _NAHI, re.I),
+    "minimum order": re.compile(_NO + r"\bmin(?:imum)?\b(?!\s*(?:utes?|s)\b)" + r"|\bminimum(?:\s+order)?" + _IS_ZERO + r"|\bdon[’']?t\s+have\s+(?:a|any)\s+minimum\b|\bwithout\s+(?:a|any)\s+minimum\b"
+                                r"|\bminimum(?:\s+order)?" + _NAHI, re.I),
 }
 
 # What an agent line asks about, so a bare "no" in the restaurant's reply can answer it (terse_staff 20261130-153555).
 _ASKS = {
     "delivery fee": re.compile(r"\bdelivery\s+(?:fees?|charges?)\b|\bfees?\b", re.I),
-    "tax": re.compile(r"\btax(?:es)?\b", re.I),
+    "tax": re.compile(r"\b" + _TAX + r"\b", re.I),
     "minimum order": re.compile(r"\bminimum\b", re.I),
 }
 # Review fix 2026-12-01: only a question about whether something exists. "Does that total include the delivery
 # fee?" or "The fee is 150, right?" answered "no" does not mean there is no fee.
 _EXISTS = re.compile(r"\b(?:is\s+there|are\s+there|any|do\s+you\s+(?:charge|have)|there\s+is|there's|whether|if\s+there)\b", re.I)
-_BARE_NO = re.compile(r"\s*(?:no|nope|none|nah)\b[\s.!,]*(?:there\s+is\s*n[o']t(?:\s+any)?|none|thanks?|thank\s+you)?[\s.!]*", re.I)
+# "No sir.", "Ji nahi." (2026-12-04): a polite word or the Urdu "nahi" does not change a bare no.
+_BARE_NO = re.compile(r"\s*(?:(?:ji|jee)\b[\s,]*)?(?:no|nope|none|nah|nahi|nahin)\b[\s.!,]*(?:(?:sir|madam|ma[’']?am|ji|jee|bhai)\b[\s.!,]*)?"
+                      r"(?:there\s+is\s*n[o']t(?:\s+any)?|none|thanks?|thank\s+you)?[\s.!]*", re.I)
 
 
 # Spec 008 FR-003: whether a line makes an amount the price of one item ("each", "per", "one ...") or is about a
@@ -107,6 +116,9 @@ _UNAVAILABLE = re.compile(
     r"no\s+more|(?:is|are)n'?t\s+available|ran\s+out|run\s+out)\b",
     re.I,
 )
+# Where one statement about availability ends and the next (often an offer) begins; a comma does not split, so
+# "we don't have biryani or karahi" keeps both items unavailable.
+_CLAUSE_SPLIT = re.compile(r"[.?!;]+|\b(?:but|however|although|though|only|instead)\b|\bwe\s+(?:have|['’]?ve\s+got|can\s+(?:give|offer|do|make))\b", re.I)
 _HOURS = re.compile(
     r"\b(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(and\s+a\s+half\s+)?hours?\b", re.I
 )
@@ -166,8 +178,12 @@ def none_said_in(text: str) -> set[str]:
 _FILLERS = re.compile(r"^\s*(?:(?:um+|uh+|er+|ah+|hmm+|well|so)\b[\s,.!]*)+", re.I)  # "Um, no." (noise replay)
 
 
+# "no. 45 minutes.": a delivery time after the "no" does not change what it answers (scored run 8 terse_staff)
+_TIME_TAIL = re.compile(r"[\s.,!]+(?:about\s+)?\d+(?:\s*(?:-|to)\s*\d+)?\s*(?:minutes?|mins?)[\s.!]*$", re.I)
+
+
 def _bare_no(text: str) -> bool:
-    text = _FILLERS.sub("", text)
+    text = _TIME_TAIL.sub("", _FILLERS.sub("", text))
     return bool(_BARE_NO.fullmatch(text)) and not re.search(r"\d", text)
 
 
@@ -184,8 +200,10 @@ def _closed(state: str, what: str) -> ToolResult:
 
 
 class OrderSession:
-    def __init__(self, brief: OrderBrief, now: datetime, listen: bool = False):
+    def __init__(self, brief: OrderBrief, now: datetime, listen: bool = False, clock: Callable[[], datetime] | None = None):
         self.brief = brief
+        # When each tool event happened, for the report; the rules themselves use `now` (the call's start).
+        self._clock = clock or (lambda: self.now)
         # Spec 004: with listening on, a recorded price, non-zero fee or tax, or total must be one the
         # restaurant said (the controller turns it on and feeds hear()). Off for a bare session.
         self._listen = listen
@@ -205,6 +223,7 @@ class OrderSession:
         self._asked_at: dict[str, int] = {}  # restaurant lines heard at the last counted ask (one per restaurant turn)
         self._silent_end_refused = False  # spec 009 FR-003: refused once, never twice
         self._floor_asked_at: int | None = None  # restaurant lines when asked to reconcile a price with its total (run 6)
+        self._quote_conflict_noted = False  # an over-budget price next to a total within budget: asked once (2026-12-04)
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -228,7 +247,7 @@ class OrderSession:
     # -- helpers -----------------------------------------------------------
 
     def _record(self, tool: str, args: dict, result: ToolResult) -> ToolResult:
-        self.events.append(ToolEvent(tool, args, result.ok, result.message, self.now))
+        self.events.append(ToolEvent(tool, args, result.ok, result.message, self._clock()))
         return result
 
     def record_refusal(self, tool: str, args: dict, message: str) -> ToolResult:
@@ -353,10 +372,30 @@ class OrderSession:
                     out.add(Decimal(delta))
         return out
 
+    def _preferred_substitute(self, line, name: str) -> str | None:
+        """A substitute listed before `name` that the bot should ask for first: not said unavailable, not refused as
+        over budget, and not in the cart (scored run 8 sold_out_substitute: the brief's order is a preference)."""
+        subs = [normalise(s) for s in line.substitutes]
+        if not self._listen or normalise(name) not in subs:
+            return None
+        in_cart = {normalise(i.name) for i in self.items}
+        for earlier in line.substitutes[: subs.index(normalise(name))]:
+            key = normalise(earlier)
+            over_budget = any(
+                e.tool in ("add_item", "set_price") and not e.ok and normalise(str(e.args.get("name", ""))) == key
+                and "over the budget" in e.message
+                for e in self.events
+            )
+            if key not in in_cart and not over_budget and not self._said_unavailable(earlier):
+                return earlier
+        return None
+
     def _said_unavailable(self, name: str) -> bool:
-        """Whether a restaurant line says this item (its dish word) is sold out or not available."""
+        """Whether a restaurant sentence or clause says this item (its dish word) is sold out or not available.
+        Judged per clause: in "biryani is finished today. We have karahi" karahi is offered, not sold out (2026-12-05)."""
         dish = normalise(name.split()[-1])
-        return any(_UNAVAILABLE.search(line) and dish <= normalise(line) for line in self._lines)
+        return any(_UNAVAILABLE.search(part) and dish <= normalise(part)
+                   for line in self._lines for part in _CLAUSE_SPLIT.split(line))
 
     def _call_status(self) -> str:
         """What is known and what is still needed before confirming (scored run 2, 20261202-151314: the bot asked about
@@ -381,6 +420,20 @@ class OrderSession:
         if not self._listen or line.optional or self._told_quantity(name, line.quantity):
             return ""
         return f" If you have not said the number, tell the restaurant you want {line.quantity} x {name}."
+
+    def _optional_reminder(self, line) -> str:
+        """After a required item is added: the brief's optional items not yet tried (scored run 9: 3 of 11 calls
+        never asked for the raita that fitted the budget; one turned it down when offered)."""
+        if not self._listen or line.optional:
+            return ""
+        tried = {normalise(str(e.args.get("name", ""))) for e in self.events if e.tool in ("add_item", "set_price")}
+        todo = [f"{ln.quantity} x {ln.item}" for ln in self.brief.wanted
+                if ln.optional and not self._filled(ln.item) and normalise(ln.item) not in tried
+                and not self._said_unavailable(ln.item)]
+        if not todo:
+            return ""
+        return (f" Your brief also wants {' and '.join(todo)} if it fits the budget: ask for it too (or accept it if they offer it), "
+                f"and add it with the price they say; the tool will tell you if it does not fit.")
 
     def _order_text(self) -> str:
         return ", ".join(f"{i.quantity} x {i.name}" for i in self.items)
@@ -475,7 +528,8 @@ class OrderSession:
         if not re.search(r"\btotal", last, re.I):
             return ""
         total = self.cart_total()
-        known = {i.unit_price_pkr for i in self.items} | {self.delivery_fee_pkr, self.tax_pkr}
+        # the food subtotal said next to the right total is no conflict (scored run 7 minimum_reachable)
+        known = {i.unit_price_pkr for i in self.items} | {self.delivery_fee_pkr, self.tax_pkr, self._items_total()}
         stated = sorted(a for a in amounts_in(last) if a >= 100 and a not in known and a != total)
         if not stated or total > self.brief.budget_pkr:
             return ""
@@ -574,7 +628,24 @@ class OrderSession:
         lines = [ln for ln in self.brief.wanted if not ln.optional and any(i.line_item == ln.item for i in self.items)]
         return " Never ask for fewer than your brief's quantities." + self._substitutes_then_goodbye(lines)
 
-    def _over_budget(self, what: str, new_total: Decimal, line=None, exclude: str = "") -> ToolResult:
+    def _total_within_budget_said(self, new_total: Decimal, price: Decimal) -> Decimal | None:
+        """An amount in the restaurant's last lines that could be its total for the order and fits the budget, while
+        `price` would put the order over it (live test 2026-12-04 of scored run 6 price_drop_optional: '1300 for one'
+        but 'two are Rs 2450 with delivery'). None when there is none, or when this was already pointed out once."""
+        if not self._listen or self._quote_conflict_noted:
+            return None
+        floor = self.delivery_fee_pkr + self.tax_pkr
+        skip = {price, self.minimum_order_pkr} | {i.unit_price_pkr for i in self.items}
+        found = [
+            amount
+            for line in self._lines[-3:]
+            for amount in amounts_in(line)
+            # more than half the over-budget total: a whole-order total, not another item's price ("raita is Rs 200")
+            if amount >= 100 and floor < amount <= self.brief.budget_pkr and new_total / 2 < amount < new_total and amount not in skip
+        ]
+        return max(found, default=None)
+
+    def _over_budget(self, what: str, new_total: Decimal, line=None, exclude: str = "", price: Decimal | None = None) -> ToolResult:
         budget = self.brief.budget_pkr
         msg = (
             f"Refused: {what} would bring the all-in total (items, delivery fee "
@@ -589,6 +660,13 @@ class OrderSession:
             in_cart = bool(exclude) and any(normalise(i.name) == normalise(exclude) for i in self.items)
             advice = "remove it (remove_item) and carry on" if in_cart else "skip it and carry on"
             return ToolResult(False, msg + f" '{exclude or line.item}' is optional: {advice} with the rest of your order.")
+        if price is not None and (said := self._total_within_budget_said(new_total, price)) is not None:
+            self._quote_conflict_noted = True
+            return ToolResult(False, msg.split(" Dropping the optional")[0] + (
+                f" But the restaurant also said Rs {_fmt(said)}, which is within your budget: if that is their total for your order, "
+                f"it does not fit {_fmt(price)} each. Do not give up yet: ask them which is right, for example 'Is it {_fmt(price)} "
+                f"for one, or Rs {_fmt(said)} for the whole order?' Do not state a total yourself."
+            ))
         lines = [line] if line is not None else [
             ln for ln in self.brief.wanted if any(i.line_item == ln.item for i in self.items)
         ]
@@ -625,6 +703,12 @@ class OrderSession:
         rule = self._never_hit(name)
         if rule:
             return ToolResult(False, f"Refused: '{name}' breaks your '{rule}' rule. Do not order it; ask for another allowed item or substitute.")
+        if _is_substitute and (first := self._preferred_substitute(line, name)):
+            return ToolResult(False, (
+                f"Refused: your brief prefers {first} to {name}. Ask the restaurant for {line.quantity} {first} first. "
+                f"Take {name} only if they say {first} is not available, or if {first} does not fit your budget "
+                f"(add it with the price they say, and the tool will tell you)."
+            ))
 
         key = normalise(name)
         locked = self._price_lock.get(key)
@@ -663,7 +747,7 @@ class OrderSession:
             # price, and must not be replaced by one worked out from the budget.
             self._price_lock[key] = (name, price)
         if new_total > self.brief.budget_pkr:
-            return self._over_budget(f"adding {quantity} x {name}", new_total, line, name)
+            return self._over_budget(f"adding {quantity} x {name}", new_total, line, name, price)
 
         if existing:
             existing.unit_price_pkr = eff
@@ -671,8 +755,8 @@ class OrderSession:
         else:
             self.items.append(CartItem(name, line.item, quantity, eff))
         if eff is None:
-            return ToolResult(True, f"Added {quantity} x {name} with no price recorded (the restaurant has not given one). Do not guess a price: if they only give a total, confirm with their total." + self._minimum_hint() + self._quantity_reminder(line, name))
-        return ToolResult(True, f"Added {quantity} x {name} at {_fmt(eff)} PKR each. " + self._total_text() + self._minimum_hint() + self._quantity_reminder(line, name))
+            return ToolResult(True, f"Added {quantity} x {name} with no price recorded (the restaurant has not given one). Do not guess a price: if they only give a total, confirm with their total." + self._minimum_hint() + self._quantity_reminder(line, name) + self._optional_reminder(line))
+        return ToolResult(True, f"Added {quantity} x {name} at {_fmt(eff)} PKR each. " + self._total_text() + self._minimum_hint() + self._quantity_reminder(line, name) + self._optional_reminder(line))
 
     def set_price(self, name: str, unit_price_pkr: Decimal, price_corrected: bool = False) -> ToolResult:
         args = {"name": name, "unit_price_pkr": unit_price_pkr, "price_corrected": price_corrected}
@@ -701,7 +785,7 @@ class OrderSession:
         self._price_lock[key] = (item.name, price)  # locked even if refused as over budget below (FR-015)
         if new_total > self.brief.budget_pkr:
             optional = next((ln for ln in self.brief.wanted if ln.item == item.line_item and ln.optional), None)
-            return self._over_budget(f"pricing {item.name} at {_fmt(price)} PKR each", new_total, optional, item.name)
+            return self._over_budget(f"pricing {item.name} at {_fmt(price)} PKR each", new_total, optional, item.name, price)
         item.unit_price_pkr = price
         return ToolResult(True, f"Price recorded: {item.name} at {_fmt(price)} PKR each. " + self._total_text() + self._minimum_hint())
 
@@ -806,7 +890,16 @@ class OrderSession:
             return refusal
         self.minimum_order_pkr = minimum
         self._minimum_known = True
-        return ToolResult(True, f"Minimum order recorded: {_fmt(minimum)} PKR of food (before delivery fee and tax). Food subtotal is now {_fmt(self._items_total())} PKR." + self._minimum_hint() + self._call_status())
+        head = f"Minimum order recorded: {_fmt(minimum)} PKR of food (before delivery fee and tax)."
+        if unpriced := [i.name for i in self.items if i.unit_price_pkr is None]:
+            # Live test 2026-12-04: "Food subtotal is now 0 PKR" and no hint made the bot guess extra items.
+            ask = ", and how much is ".join(f"one {name}" for name in unpriced)  # each on its own, not one sum (run 7)
+            return ToolResult(True, (
+                f"{head} The food subtotal is not known yet: {', '.join(unpriced)} has no price recorded. If the restaurant's "
+                f"food total is below the minimum, do not suggest extra items yourself: ask the price of each item on its own, "
+                f"'How much is {ask}?', record each price with set_price, and the tool will tell you what to add."
+            ) + self._call_status())
+        return ToolResult(True, f"{head} Food subtotal is now {_fmt(self._items_total())} PKR." + self._minimum_hint() + self._call_status())
 
     def missing_lines(self) -> list[str]:
         out = []

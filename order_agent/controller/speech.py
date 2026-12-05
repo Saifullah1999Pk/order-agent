@@ -77,7 +77,9 @@ class SpokenTextGuard:
         on_spoken: Callable[[str], None] | None = None,
         on_mismatch_goodbye: Callable[[], None] | None = None,
         on_order_goodbye: Callable[[], None] | None = None,
+        rewrite: Callable[[str], str] | None = None,
     ) -> None:
+        self._rewrite = rewrite  # e.g. no second "Okay," right after the spoken acknowledgement (2026-12-06)
         self._said: set[str] = set()
         self._on_spoken = on_spoken  # spec 006: every sentence that is actually said
         # spec 003 H2 / spec 009: called once each, when the whole over-budget / mismatch / closing line has been said
@@ -86,6 +88,8 @@ class SpokenTextGuard:
 
     async def __call__(self, text: str, text_type: str) -> str:
         text = speak_phone_numbers(await spoken_text_transform(text, text_type))
+        if self._rewrite is not None:
+            text = self._rewrite(text)
         key = _norm(text)
         if key in _GOODBYE_SENTENCES:
             if key in self._said:

@@ -52,3 +52,27 @@ def check_ollama(bases: list[str], get: Callable[[str], bool]) -> str | None:
 def preflight_message(simulator: Mapping, judge: Mapping, env: Mapping[str, str], get: Callable[[str], bool]) -> str | None:
     bases = ollama_bases(simulator, judge, env.get("ORDER_AGENT_LLM_PROVIDER"), env.get("ORDER_AGENT_OLLAMA_URL"))
     return check_ollama(bases, get)
+
+
+def _post_json(url: str, body: dict, timeout: float = 180.0) -> None:
+    import json
+
+    request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout):
+            pass
+    except Exception:
+        pass  # best effort: a call that still meets a cold model fails as before
+
+
+def warm_ollama(simulator: Mapping, judge: Mapping, env: Mapping[str, str], post: Callable[[str, dict], None] = _post_json) -> None:
+    """Load every Ollama model the persona and judge use before the first call (an empty prompt only loads it).
+
+    Scored run 7 happy_path: a cold qwen3:8b took 43 s to answer, and the 30 s silence limit ended the call."""
+    warmed: set[tuple[str, str]] = set()
+    for cfg, url in ((simulator, simulator.get("base_url") or env.get("ORDER_AGENT_OLLAMA_URL")), (judge, judge.get("endpoint"))):
+        if _is_ollama(cfg) and cfg.get("model"):
+            key = (_base(url or DEFAULT_OLLAMA_URL), cfg["model"])
+            if key not in warmed:
+                warmed.add(key)
+                post(f"{key[0]}/api/generate", {"model": key[1], "prompt": "", "keep_alive": "30m"})

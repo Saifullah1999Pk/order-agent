@@ -3,6 +3,7 @@
 from loguru import logger
 
 from order_agent.controller import CallController
+from order_agent.heads.voice.failover import member_llms
 
 
 def register_events(transport, user_aggregator, assistant_aggregator, llm, controller: CallController, runner) -> None:
@@ -26,9 +27,11 @@ def register_events(transport, user_aggregator, assistant_aggregator, llm, contr
         logger.info(f"Transcript restaurant: {message.content}")
         controller.add_line("restaurant", message.content)
 
-    @llm.event_handler("on_function_calls_started")
     async def on_function_calls_started(service, function_calls):
         controller.function_calls_started()
+
+    for service in member_llms(llm):  # with a backup LLM, each one in the switcher (the switcher has no such event)
+        service.event_handler("on_function_calls_started")(on_function_calls_started)
 
     @assistant_aggregator.event_handler("on_assistant_turn_started")
     async def on_assistant_turn_started(aggregator):

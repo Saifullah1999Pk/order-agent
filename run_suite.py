@@ -27,7 +27,7 @@ from dotenv import load_dotenv
 from loguru import logger
 
 from order_agent.evaltools.eval_config import apply_eval_configs, audio_scenario, load_judge_config, load_simulator_config
-from order_agent.evaltools.preflight import ollama_up, preflight_message
+from order_agent.evaltools.preflight import ollama_up, preflight_message, warm_ollama
 from order_agent.model.report import CallReport
 from order_agent.evaltools import persona_guard
 from order_agent.heads.voice.latency import summary as latency_summary
@@ -102,6 +102,9 @@ def start_bot(name: str, expected: Expected, attempt_dir: Path, port: int):
         ORDER_CALL_TIME=expected.call_time,
         ORDER_REPORTS_DIR=str(attempt_dir),
         PYTHONIOENCODING="utf-8",
+        ORDER_AGENT_BACKUP_LLM="none",  # scored runs measure Gemini; a quota stop must stay visible
+        # The spoken "Okay." is presentation, not a decision: off unless asked, so scored runs stay comparable.
+        ORDER_AGENT_ACK=os.environ.get("ORDER_AGENT_ACK", "off"),
     )
     log = open(attempt_dir / "bot.log", "wb")
     proc = subprocess.Popen(
@@ -305,6 +308,7 @@ def main() -> int:
             problem = preflight_message(getattr(sc, "simulator", None) or {}, getattr(sc, "judge", None) or {}, os.environ, ollama_up)
             if problem:
                 parser.exit(2, f"error: {problem}\n")
+            warm_ollama(getattr(sc, "simulator", None) or {}, getattr(sc, "judge", None) or {}, os.environ)  # a cold model missed the 30 s silence limit (run 7)
     except ValueError as exc:
         parser.exit(2, f"error: {exc}\n")
 

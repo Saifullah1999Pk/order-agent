@@ -260,6 +260,24 @@ def test_no_conflict_note_when_the_restaurant_total_matches(brief):
     assert r.ok and "The restaurant said" not in r.message
 
 
+def test_a_right_food_subtotal_said_with_the_total_is_no_conflict(brief):
+    """Scored run 7 (20261204-141326) minimum_reachable: 'food subtotal is 2250, with delivery the total will be 2400'
+    is right, but 2250 was flagged as a differing total and the bot spent a turn asking them to check."""
+    s = _live(brief)
+    _minimum_cart(s)
+    s.hear("The food subtotal for two chicken biryani and three raita is 2250. Adding the delivery fee, the total will be 2400.")
+    r = s.add_item("raita", 2)
+    assert r.ok and "The restaurant said" not in r.message
+
+
+def test_a_wrong_total_said_with_the_right_subtotal_is_still_a_conflict(brief):
+    s = _live(brief)
+    _minimum_cart(s)
+    s.hear("The food subtotal for two chicken biryani and three raita is 2250. Adding the delivery fee, the total will be 2550.")
+    r = s.add_item("raita", 2)
+    assert r.ok and "The restaurant said Rs 2550" in r.message
+
+
 # Scored run 6 (20261203-174905) price_drop_optional: the restaurant said "1300 for one biryani" (menu 1150) and
 # "two are Rs 2450 including delivery" (the right total). The confirm was refused as below the stated prices and the
 # message suggested giving up. The first such refusal now asks the restaurant which number is right.
@@ -293,3 +311,44 @@ def test_if_the_restaurant_does_not_reconcile_the_old_refusal_follows(brief):
     s.hear("Yes, 1300 each, and two are Rs 2450.")
     r = s.confirm_order(D("2450"), 45)
     assert not r.ok and "end the call as not_ordered" in r.message
+
+
+# Live test 2026-12-04 (same moment): the over-budget set_price refusal handed the bot the goodbye line, and the bot
+# gave up without trying confirm_order, although the restaurant's own total (Rs 2450) is within budget. When the
+# restaurant has just said a total that fits, the refusal asks which number is right instead (once).
+
+
+def test_an_over_budget_price_next_to_a_total_within_budget_asks_which_is_right(brief):
+    s = _live(brief)
+    s.hear("Two chicken biryanis are Rs 2450, which includes the delivery fee of Rs 150. No tax or minimum order.")
+    assert s.add_item("chicken biryani", 2).ok
+    assert s.set_fees(D("150"), D("0")).ok
+    assert s.set_minimum_order(D("0")).ok
+    s.hear("The price of Rs 1300 is for one chicken biryani. Two biryanis are Rs 2450.")
+    r = s.set_price("chicken biryani", D("1300"))
+    assert not r.ok and "Rs 2450" in r.message and "which is right" in r.message
+    assert "won't order today" not in r.message  # no goodbye line yet
+    r = s.set_price("chicken biryani", D("1300"))  # asked once: the usual refusal follows
+    assert not r.ok and "won't order today" in r.message
+
+
+def test_an_over_budget_price_with_no_total_said_keeps_the_usual_refusal(brief):
+    s = _live(brief)
+    s.hear("Chicken biryani is available. Delivery fee is Rs 150, no tax, no minimum.")
+    assert s.add_item("chicken biryani", 2).ok
+    assert s.set_fees(D("150"), D("0")).ok
+    assert s.set_minimum_order(D("0")).ok
+    s.hear("Chicken biryani is Rs 1300 each.")
+    r = s.set_price("chicken biryani", D("1300"))
+    assert not r.ok and "which is right" not in r.message and "won't order today" in r.message
+
+
+def test_another_items_price_or_a_read_back_number_is_not_taken_for_a_total(brief):
+    s = _live(brief)
+    s.hear("Delivery fee is Rs 150, no tax, no minimum.")
+    assert s.add_item("chicken biryani", 2).ok
+    assert s.set_fees(D("150"), D("0")).ok
+    assert s.set_minimum_order(D("0")).ok
+    s.hear("Your number is 0300-0000000. Chicken biryani is Rs 1300 each, and raita is Rs 200.")
+    r = s.set_price("chicken biryani", D("1300"))
+    assert not r.ok and "which is right" not in r.message and "won't order today" in r.message
