@@ -57,8 +57,8 @@ At the end it reads the order back with the total and delivery time, confirms, s
 ## Known limits
 
 - It speaks English. Short Urdu words like "jee" and "nahi" are understood; long Urdu sentences may not be.
-- Replies take about 3 seconds after you stop speaking, up to 4–5 when it is writing down a price or fee. The
-  speech recognition and voice run on a laptop CPU, and the model is a free tier; faster replies would need paid or
-  GPU-hosted speech services.
+- Replies start about 2–2.5 seconds after you stop speaking. When it is writing down a price or fee it first says
+  "Okay." (about 1.5–2 seconds), then the rest a moment later. Its voice runs on a laptop CPU and the model is a
+  free tier; an occasional slow model answer can make one reply take 4–5 seconds.
 - It runs on free tiers, so heavy use in one day can hit a daily limit.
 - Occasionally it may ask something twice. Answer as staff would; it is still being tuned.
