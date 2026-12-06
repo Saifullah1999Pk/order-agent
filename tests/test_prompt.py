@@ -100,7 +100,14 @@ def test_prompt_minimum_guidance_is_honest_about_budget(brief):
 def test_prompt_forbids_bending_prices_to_match_total(brief):
     prompt = build_system_prompt(brief)
     assert "never change prices, fees or items to make a total match" in prompt
-    assert "ask them to itemise" in prompt
+
+
+def test_the_bot_may_say_a_total_only_when_a_tool_result_gives_it(brief):
+    """Saif's browser call (2026-12-06): the code's total is said when the restaurant's is wrong."""
+    p = build_system_prompt(brief)
+    assert "Never state a total you worked out yourself; say a total only when a tool result gives it to you" in p
+    assert "confirm_order's result gives you the exact line to say" in p
+    assert "ask them to itemise" not in p
 
 
 def test_prompt_total_only_rule(brief):
