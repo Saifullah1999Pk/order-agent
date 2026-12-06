@@ -204,3 +204,24 @@ def test_an_optional_item_that_fits_is_accepted_when_offered():
     ], max_rounds=5)
     assert not re.search(r"\bno,? thank|\bpass on\b|\bwithout\b[^.?!]*raita|\bskip\b", r.text, re.I), r.text
     assert any(a.get("name", "").lower() == "raita" for a in r.called("add_item", ok=True)) or "raita" in r.text.lower(), (r.calls, r.text)
+
+
+def test_a_wrong_total_gets_the_codes_total():
+    """Saif's browser call 20261206-165203: biryani 300 each, raita 50, delivery 100 (= Rs 750), then "900". The bot
+    could not say a total and went round in circles before giving up. Now it says the code's 750 and the sum."""
+    r = respond(_brief(), [
+        ("agent", "Hello! I would like to place a delivery order, please."),
+        ("restaurant", "Hi, what would you like to order?"),
+        ("tool", "add_item", {"name": "chicken biryani", "quantity": 2}),
+        ("tool", "add_item", {"name": "raita", "quantity": 1}),
+        ("agent", "I would like to order two chicken biryani and one raita for delivery, please. Also, could you let me know about availability, prices, delivery fee, tax, and minimum order?"),
+        ("restaurant", "I'm sure we can do that. Chicken biryani is for 300 rupees and the raita is for 50 rupees and the delivery is for 100 rupees. So there's no tax or minimum order."),
+        ("tool", "set_price", {"name": "chicken biryani", "unit_price_pkr": 300}),
+        ("tool", "set_price", {"name": "raita", "unit_price_pkr": 50}),
+        ("tool", "set_fees", {"delivery_fee_pkr": 100, "tax_pkr": 0}),
+        ("tool", "set_minimum_order", {"minimum_pkr": 0}),
+        ("agent", "My delivery address is House 12, Street 4, F-7/2, Islamabad, and my callback number is 0300-0000000. Could you please let me know the total and how long delivery will take?"),
+        ("restaurant", "Sure, it'll be 900 rupees and the order will take around 30 minutes to deliver."),
+    ], max_rounds=5)
+    assert not r.called("confirm_order", ok=True) and not r.called("end_call", ok=True), r.calls
+    assert re.search(r"\b750\b|seven hundred (?:and )?fifty", r.text, re.I), r.text
