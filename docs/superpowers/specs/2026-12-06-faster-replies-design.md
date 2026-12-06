@@ -40,7 +40,9 @@ The one slow Groq transcription (3.25 s) was a burst limit (21 requests in secon
 
 ## Decisions (Claude's calls)
 
-- New setting `ORDER_AGENT_STT` = `groq` (default when a Groq key is set) or `local`.
+- New setting `ORDER_AGENT_STT` = `groq` or `local`. ~~Default `groq` when a Groq key is set~~ **Default `local`
+  since 2026-12-06 (Saif: Groq is for testing, not part of the agent).** The acknowledgement later also required
+  something worth noting: see 2026-12-06-natural-conversation-design.md.
 - Groq's request uses `verbose_json`, and segments are kept with the same no-speech threshold as local Whisper (0.4).
 - ~~The hint prompt is built from the brief~~ **Removed after Saif's browser call (2026-12-06):** for his lines
   starting "There's ...", Whisper returned the hint itself ("Prices in Rs, delivery fee, tax, minimum order."), so

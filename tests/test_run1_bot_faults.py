@@ -57,7 +57,7 @@ def test_a_total_that_fits_one_karahi_asks_to_restate_the_order(brief):
     assert not r.ok
     # 2026-12-06: the line to say carries the code's total, the sum and the quantity they got wrong
     assert ('"I make it 2500: two chicken karahi at 1100, raita 150 and delivery 150. Could you check? '
-            'I only want two chicken karahi."') in r.message
+            'I want two chicken karahi."') in r.message  # they charged for one: "want", not "only want" (review)
     assert MISMATCH_GOODBYE not in r.message
     s.hear("Two chicken karahi and one raita, that is Rs 2500 in total.")
     assert s.confirm_order(D("2500"), 45).ok

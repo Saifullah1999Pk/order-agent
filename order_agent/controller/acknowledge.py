@@ -33,6 +33,7 @@ class Acknowledger:
 
     def restaurant_spoke(self) -> None:
         self._turn_open = True
+        self._strip_next = False  # a filler dropped last turn must not swallow this turn's reply ("Sure.")
 
     def heard(self, line: str) -> None:
         if worth_acknowledging(line):
