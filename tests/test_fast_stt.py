@@ -11,7 +11,7 @@ import pytest
 from pipecat.services.whisper.stt import WhisperSTTService
 
 from order_agent.config import Settings, load_settings
-from order_agent.heads.voice.fast_stt import HedgedWhisperSTTService, build_stt, first_transcript, speech_text
+from order_agent.heads.voice.fast_stt import HedgedWhisperSTTService, LocalWhisperSTTService, build_stt, first_transcript, speech_text
 
 HEDGE = 0.05
 
@@ -79,14 +79,14 @@ def no_model_load(monkeypatch):
     monkeypatch.setattr(WhisperSTTService, "_load", lambda self: None)
 
 
-def test_with_a_groq_key_speech_goes_to_groq_first(no_model_load):
-    assert isinstance(build_stt(Settings(google_api_key="g", groq_api_key="k", stt="groq")), HedgedWhisperSTTService)
+def test_with_a_groq_key_speech_goes_to_groq_first(brief, no_model_load):
+    assert isinstance(build_stt(Settings(google_api_key="g", groq_api_key="k", stt="groq"), brief), HedgedWhisperSTTService)
 
 
-def test_groq_is_sent_no_hint_prompt(no_model_load):
+def test_groq_is_sent_no_hint_prompt(brief, no_model_load):
     """Saif's browser call (2026-12-06): with a hint prompt, Whisper returned the hint itself ("Prices in Rs, delivery
     fee, tax, minimum order.") for lines starting "There's ...", so the bot never heard the answer and asked again."""
-    stt = build_stt(Settings(google_api_key="g", groq_api_key="k", stt="groq"))
+    stt = build_stt(Settings(google_api_key="g", groq_api_key="k", stt="groq"), brief)
     sent = {}
 
     async def create(**kwargs):
@@ -98,9 +98,9 @@ def test_groq_is_sent_no_hint_prompt(no_model_load):
     assert "prompt" not in sent
 
 
-def test_without_a_groq_key_or_with_local_chosen_only_local_whisper_runs(no_model_load):
-    assert type(build_stt(Settings(google_api_key="g"))) is WhisperSTTService
-    assert type(build_stt(Settings(google_api_key="g", groq_api_key="k", stt="local"))) is WhisperSTTService
+def test_without_a_groq_key_or_with_local_chosen_only_local_whisper_runs(brief, no_model_load):
+    assert type(build_stt(Settings(google_api_key="g"), brief)) is LocalWhisperSTTService
+    assert type(build_stt(Settings(google_api_key="g", groq_api_key="k", stt="local"), brief)) is LocalWhisperSTTService
 
 
 def test_the_stt_setting_is_read_from_the_environment(monkeypatch):

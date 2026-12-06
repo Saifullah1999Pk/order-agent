@@ -7,6 +7,7 @@ at most the hedge delay, never the turn.
 """
 
 import asyncio
+import re
 import wave
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from datetime import datetime
@@ -22,6 +23,7 @@ from pipecat.services.whisper.stt import WhisperSTTService
 from pipecat.utils.time import time_now_iso8601
 
 from order_agent.config import Settings
+from order_agent.model.brief import OrderBrief
 
 GROQ_URL = "https://api.groq.com/openai/v1"
 GROQ_STT_MODEL = "whisper-large-v3-turbo"
@@ -105,17 +107,51 @@ class HedgedWhisperSTTService(WhisperSTTService):
             yield TranscriptionFrame(text, self._user_id, time_now_iso8601(), self._settings.language)
 
 
-def build_stt(settings: Settings) -> WhisperSTTService:
-    """Groq first with local Whisper as the hedge when a Groq key is set and the setting allows; else local only.
-    Local Whisper (settings.whisper_model, "small" by default) with int8 on the CPU; it stays loaded, so the hedge has
-    no load delay."""
-    local = {"device": "cpu", "compute_type": "int8", "settings": WhisperSTTService.Settings(model=settings.whisper_model)}
+def stt_hint(brief: OrderBrief) -> str:
+    """The local Whisper prompt: only the brief's item names (Saif's recordings, 2026-12-06: "cry" and "pull out" for
+    karahi and pulao without it, right with it; no fee or "Rs" words, which the Groq hint had and got echoed back)."""
+    names = [n for line in brief.wanted for n in (line.item, *line.substitutes)]
+    return f"Restaurant order: {', '.join(dict.fromkeys(names))}."
+
+
+def echoes_hint(text: str, hint: str) -> bool:
+    """Whether a transcript is only the hint coming back (four or more words, nearly all of them hint words)."""
+    hint_words = set(re.findall(r"[a-z]+", hint.lower()))
+    words = re.findall(r"[a-z]+", text.lower())
+    return len(words) >= 4 and sum(w in hint_words for w in words) >= 0.9 * len(words)
+
+
+def build_stt(settings: Settings, brief: OrderBrief) -> WhisperSTTService:
+    """Local Whisper (settings.whisper_model, "small" by default, int8 on the CPU) with the brief's item names as its
+    prompt; or, with ORDER_AGENT_STT=groq and a Groq key, Groq first with local Whisper (no prompt) as the hedge."""
+    local = {"device": "cpu", "compute_type": "int8"}
     if settings.save_audio:
         local["save_dir"] = settings.save_audio
     if settings.stt == "groq" and settings.groq_api_key:
         cls = RecordingHedgedWhisperSTTService if settings.save_audio else HedgedWhisperSTTService
-        return cls(groq_api_key=settings.groq_api_key, **local)
-    return (RecordingWhisperSTTService if settings.save_audio else WhisperSTTService)(**local)
+        return cls(groq_api_key=settings.groq_api_key, settings=WhisperSTTService.Settings(model=settings.whisper_model), **local)
+    hint = stt_hint(brief)
+    cls = RecordingLocalWhisperSTTService if settings.save_audio else LocalWhisperSTTService
+    return cls(hint=hint, settings=WhisperSTTService.Settings(model=settings.whisper_model, initial_prompt=hint), **local)
+
+
+class DropsEchoedHint:
+    """Drops a transcript that is only the prompt coming back, so the bot never hears words nobody said."""
+
+    def __init__(self, *, hint: str, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._hint = hint
+
+    async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame, None]:
+        async for frame in super().run_stt(audio):
+            if isinstance(frame, TranscriptionFrame) and echoes_hint(frame.text, self._hint):
+                logger.warning(f"Dropped a transcript that only echoes the prompt: {frame.text!r}")
+                continue
+            yield frame
+
+
+class LocalWhisperSTTService(DropsEchoedHint, WhisperSTTService):
+    pass
 
 
 class SavesSegments:
@@ -144,7 +180,7 @@ class SavesSegments:
         stem.with_suffix(".txt").write_text(" ".join(heard), encoding="utf-8")
 
 
-class RecordingWhisperSTTService(SavesSegments, WhisperSTTService):
+class RecordingLocalWhisperSTTService(SavesSegments, LocalWhisperSTTService):
     pass
 
 

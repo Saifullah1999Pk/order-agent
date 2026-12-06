@@ -14,7 +14,7 @@ from pipecat.frames.frames import TranscriptionFrame
 from pipecat.services.whisper.stt import WhisperSTTService
 
 from order_agent.config import Settings, load_settings
-from order_agent.heads.voice.fast_stt import build_stt
+from order_agent.heads.voice.fast_stt import LocalWhisperSTTService, build_stt
 
 
 @pytest.fixture
@@ -22,9 +22,9 @@ def no_model_load(monkeypatch):
     monkeypatch.setattr(WhisperSTTService, "_load", lambda self: None)
 
 
-def test_off_by_default(no_model_load):
+def test_off_by_default(brief, no_model_load):
     assert Settings(google_api_key="g").save_audio is None
-    assert type(build_stt(Settings(google_api_key="g"))) is WhisperSTTService
+    assert type(build_stt(Settings(google_api_key="g"), brief)) is LocalWhisperSTTService
 
 
 def test_the_setting_is_read_from_the_environment(monkeypatch, tmp_path):
@@ -33,8 +33,8 @@ def test_the_setting_is_read_from_the_environment(monkeypatch, tmp_path):
     assert load_settings().save_audio == tmp_path
 
 
-def test_each_segment_is_saved_as_a_wav_with_what_was_heard(no_model_load, tmp_path, monkeypatch):
-    stt = build_stt(Settings(google_api_key="g", save_audio=tmp_path))
+def test_each_segment_is_saved_as_a_wav_with_what_was_heard(brief, no_model_load, tmp_path, monkeypatch):
+    stt = build_stt(Settings(google_api_key="g", save_audio=tmp_path), brief)
 
     async def fake_run_stt(self, audio):
         yield TranscriptionFrame("No tax.", "user", "2026-12-06T18:00:00")
@@ -60,13 +60,13 @@ def test_recordings_are_not_tracked_by_git():
     assert "recordings/" in ignored
 
 
-def test_the_bot_hears_with_whisper_small_by_default(no_model_load):
+def test_the_bot_hears_with_whisper_small_by_default(brief, no_model_load):
     """Saif's recorded browser call (2026-12-06): base heard "2 tags" for "no tax", "the tutorial is" for "the total
     is" and lost a karahi/pulao line; small got them right (2.1 s a line against 0.7 s). medium and large-v3-turbo
     wrote rupee amounts as dollars ("$18.50" for 1850) and took 5-8 s."""
     assert Settings(google_api_key="g").whisper_model == "small"
-    assert build_stt(Settings(google_api_key="g"))._settings.model == "small"
-    assert build_stt(Settings(google_api_key="g", whisper_model="base"))._settings.model == "base"
+    assert build_stt(Settings(google_api_key="g"), brief)._settings.model == "small"
+    assert build_stt(Settings(google_api_key="g", whisper_model="base"), brief)._settings.model == "base"
 
 
 def test_the_whisper_model_is_read_from_the_environment(monkeypatch):

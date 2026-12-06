@@ -443,6 +443,29 @@ class OrderSession:
             out += " Before confirming, give your delivery address and callback number."
         return out
 
+    def _order_not_said(self) -> bool:
+        """Live only: the agent has not yet said any item of its brief with its quantity (Saif's browser call 2026-12-06:
+        he opened by listing items; the bot recorded its biryani and only ever asked for the raita)."""
+        return self._listen and not any(
+            self._told_quantity(n, ln.quantity) for ln in self.brief.wanted for n in (ln.item, *ln.substitutes))
+
+    def _order_line(self, added_line, added_name: str) -> str:
+        """The whole order as one line to say: the item just added under the name it was added (a substitute), the
+        others as in the brief, without items the restaurant said are unavailable."""
+        parts = []
+        for ln in self.brief.wanted:
+            name = added_name if ln is added_line else ln.item
+            if ln is added_line or not self._said_unavailable(ln.item):
+                parts.append(f"{_NUMBER_WORDS.get(ln.quantity, str(ln.quantity))} {name}")
+        order = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+        return f"I'd like {order} for delivery, please."
+
+    def _reminders(self, line, name: str) -> str:
+        """What to say next after an add: the whole order line until it has been said, else the per-item reminders."""
+        if self._order_not_said():
+            return f' You have not told the restaurant your order yet: say exactly "{self._order_line(line, name)}" before anything else.'
+        return self._quantity_reminder(line, name) + self._optional_reminder(line)
+
     def _quantity_reminder(self, line, name: str) -> str:
         """A nudge, not a refusal (run 2: "chicken karahi will be fine" with no number; the restaurant priced one)."""
         if not self._listen or line.optional or self._told_quantity(name, line.quantity):
@@ -801,8 +824,8 @@ class OrderSession:
         else:
             self.items.append(CartItem(name, line.item, quantity, eff))
         if eff is None:
-            return ToolResult(True, f"Added {quantity} x {name} with no price recorded (the restaurant has not given one). Do not guess a price: if they only give a total, confirm with their total." + self._minimum_hint() + self._quantity_reminder(line, name) + self._optional_reminder(line))
-        return ToolResult(True, f"Added {quantity} x {name} at {_fmt(eff)} PKR each. " + self._total_text() + self._minimum_hint() + self._quantity_reminder(line, name) + self._optional_reminder(line))
+            return ToolResult(True, f"Added {quantity} x {name} with no price recorded (the restaurant has not given one). Do not guess a price: if they only give a total, confirm with their total." + self._minimum_hint() + self._reminders(line, name))
+        return ToolResult(True, f"Added {quantity} x {name} at {_fmt(eff)} PKR each. " + self._total_text() + self._minimum_hint() + self._reminders(line, name))
 
     def set_price(self, name: str, unit_price_pkr: Decimal, price_corrected: bool = False) -> ToolResult:
         args = {"name": name, "unit_price_pkr": unit_price_pkr, "price_corrected": price_corrected}
