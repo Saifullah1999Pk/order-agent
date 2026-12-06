@@ -199,6 +199,8 @@ def _bare_no(text: str) -> bool:
     return bool(_BARE_NO.fullmatch(text)) and not re.search(r"\d", text)
 
 
+_OVER_BUDGET = re.compile(r"over (?:the|your) budget", re.I)
+
 # The restaurant agreeing with the bot's total line (review 2026-12-06); "ji", "haan", "theek" as staff in Pakistan say it.
 _AGREED = re.compile(r"\b(?:yes|yeah|yep|yup|right|correct|sure|okay|ok|sorry|my mistake|true|ji|jee|haan|han|theek)\b", re.I)
 
@@ -400,6 +402,10 @@ class OrderSession:
                     out.add(Decimal(delta))
         return out
 
+    def _budget_refused(self) -> bool:
+        """Whether a tool has refused something as over the budget (then the brief's substitutes are the way out)."""
+        return any(not e.ok and _OVER_BUDGET.search(e.message) for e in self.events)
+
     def _preferred_substitute(self, line, name: str) -> str | None:
         """A substitute listed before `name` that the bot should ask for first: not said unavailable, not refused as
         over budget, and not in the cart (scored run 8 sold_out_substitute: the brief's order is a preference)."""
@@ -463,7 +469,8 @@ class OrderSession:
     def _reminders(self, line, name: str) -> str:
         """What to say next after an add: the whole order line until it has been said, else the per-item reminders."""
         if self._order_not_said():
-            return f' You have not told the restaurant your order yet: say exactly "{self._order_line(line, name)}" before anything else.'
+            # "once": "before anything else" made the bot say the line again a turn later (scored run 13 happy_path).
+            return f' You have not told the restaurant your order yet: say exactly "{self._order_line(line, name)}", once.'
         return self._quantity_reminder(line, name) + self._optional_reminder(line)
 
     def _quantity_reminder(self, line, name: str) -> str:
@@ -772,6 +779,12 @@ class OrderSession:
         rule = self._never_hit(name)
         if rule:
             return ToolResult(False, f"Refused: '{name}' breaks your '{rule}' rule. Do not order it; ask for another allowed item or substitute.")
+        if self._listen and _is_substitute and not self._said_unavailable(line.item) and not self._budget_refused():
+            # Brief substitutes are "if unavailable" (2026-12-06: the bot took karahi because the restaurant mentioned it).
+            return ToolResult(False, (
+                f"Refused: {name} is a substitute for {line.item}, and the restaurant has not said {line.item} is unavailable. "
+                f"Ask for {line.quantity} x {line.item}; take {name} only if they say {line.item} is not available."
+            ))
         if _is_substitute and (first := self._preferred_substitute(line, name)):
             return ToolResult(False, (
                 f"Refused: your brief prefers {first} to {name}. Ask the restaurant for {line.quantity} {first} first. "

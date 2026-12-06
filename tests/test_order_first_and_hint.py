@@ -87,3 +87,9 @@ def test_an_echoed_hint_is_dropped_not_heard(brief, no_model_load, monkeypatch):
         return [f.text async for f in stt.run_stt(b"\x00\x00" * 1600)]
 
     assert asyncio.run(run()) == ["No tax."]
+
+
+def test_the_order_line_is_asked_for_once(brief):
+    """Scored run 13 happy_path: with "before anything else" the bot said the order line again a turn later."""
+    r = _opened(brief).add_item("chicken biryani", 2)
+    assert r.message.endswith(f'say exactly "{ORDER_LINE}", once.') and "before anything else" not in r.message

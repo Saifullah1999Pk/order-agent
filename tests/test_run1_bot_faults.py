@@ -425,13 +425,15 @@ def test_with_no_quantity_said_at_all_the_whole_order_line_uses_the_substitute(b
     """2026-12-06: until any quantity has been said, one exact line with the whole order (the added substitute in its
     line's place) replaces the separate reminders."""
     s = _live(brief)
+    s.hear("Sorry, chicken biryani is sold out today. Would you like chicken karahi?")  # a substitute needs this
     s.agent_said("Yes, chicken karahi will be fine.")
     r = s.add_item("chicken karahi", 2)
-    assert r.ok and 'say exactly "I\'d like two chicken karahi and one raita for delivery, please."' in r.message
+    assert r.ok and 'I\'d like two chicken karahi and one raita for delivery, please."' in r.message
 
 
 def test_no_reminder_once_the_quantity_was_said(brief):
     s = _live(brief)
+    s.hear("Sorry, chicken biryani is sold out today. Would you like chicken karahi?")  # a substitute needs this
     s.agent_said("Yes, I'll have two chicken karahi instead.")
     r = s.add_item("chicken karahi", 2)
     assert r.ok and "tell the restaurant" not in r.message
