@@ -66,7 +66,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     controller = CallController(brief, reports_dir=settings.reports_dir)
 
     # 1. Ears: speech -> text. Groq's hosted Whisper first (0.2 s), local Whisper as the hedge (fast_stt.py).
-    stt = build_stt(settings, brief)
+    stt = build_stt(settings)
 
     # 2. Brain: text -> text (and tool calls), via a free tier (Gemini by default, Groq optional).
     llm = build_bot_llm(settings, controller.instructions, gemini_model=model)

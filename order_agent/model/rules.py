@@ -99,7 +99,8 @@ _TOTAL_TALK = re.compile(r"\b(?:total\w*|subtotal|order|comes?\s+to|altogether|a
 
 # What follows a "no ..." match decides whether it stands (noise replay of 395 saved calls, 2026-12-01: Whisper may
 # drop punctuation, so "fee 150 no tax no minimum 45 minutes" must still be no tax and no minimum).
-_NONE_CUT = re.compile(r"[.?!,;]|\b(?:no|not|tax(?:es)?|minimum|min|delivery|fees?|charges?|total|minutes?|mins?|hours?|hrs?)\b", re.I)
+# "and" starts a new part (Saif's browser call 2026-12-06: "There is no tax and the raita can come for 50 rupees").
+_NONE_CUT = re.compile(r"[.?!,;]|\b(?:no|not|and|tax(?:es)?|minimum|min|delivery|fees?|charges?|total|minutes?|mins?|hours?|hrs?)\b", re.I)
 # With punctuation lost, Whisper still capitalises a new sentence ("... no minimum order The chicken biryani is
 # Rs 900"); "Rs", "RS" and "PKR" are not sentence starts. Case-sensitive on purpose.
 _NEW_SENTENCE = re.compile(r"(?<=\s)(?!(?:Rs|RS|PKR)\b)[A-Z][a-z]+\b")
@@ -156,7 +157,7 @@ def _none_stands(said: str, rest: str) -> bool:
         cut = _NONE_CUT.search(rest)
     head = rest[: cut.start()] if cut else rest
     head = " ".join(head.split()[:8])  # an amount that belongs to it comes right after ("is one hundred and fifty rupees")
-    if cut and (_NONE_TIME.fullmatch(cut.group(0)) or (cut.group(0).isalpha() and cut.group(0).lower() not in ("no", "not")
+    if cut and (_NONE_TIME.fullmatch(cut.group(0)) or (cut.group(0).isalpha() and cut.group(0).lower() not in ("no", "not", "and")
                                                        and not _NONE_LINK.search(head))):
         # "no minimum 150 fee" / "no minimum 45 minutes": the number belongs to the next keyword or is a time
         # ("the delivery fee is 150 total 2250" keeps it: "is" links it back)
