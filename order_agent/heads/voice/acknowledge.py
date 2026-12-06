@@ -15,7 +15,9 @@ def attach_acknowledgement(llm, tts, controller: CallController) -> None:
     async def on_function_calls_started(_service, function_calls) -> None:
         text = controller.acknowledgement([getattr(c, "function_name", "") for c in function_calls])
         if text:
-            await tts.queue_frame(TTSSpeakFrame(text))
+            # Not written to the LLM context: a context-writing TTSSpeakFrame ends with LLMAssistantPushAggregationFrame,
+            # which closed the assistant turn the model's reply belonged to, so the reply was dropped (2026-12-07).
+            await tts.queue_frame(TTSSpeakFrame(text, append_to_context=False))
 
     for service in member_llms(llm):  # with a backup LLM, each one in the switcher (the switcher has no such event)
         service.add_event_handler("on_function_calls_started", on_function_calls_started)
