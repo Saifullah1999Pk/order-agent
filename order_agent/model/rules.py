@@ -176,6 +176,11 @@ def none_said_in(text: str) -> set[str]:
     return out
 
 
+def mentions_unavailable(text: str) -> bool:
+    """Whether a line says something is sold out or not available ("biryani is finished today")."""
+    return bool(_UNAVAILABLE.search(text))
+
+
 _FILLERS = re.compile(r"^\s*(?:(?:um+|uh+|er+|ah+|hmm+|well|so)\b[\s,.!]*)+", re.I)  # "Um, no." (noise replay)
 
 

@@ -105,3 +105,40 @@ def test_the_acknowledgement_setting_is_read_from_the_environment(monkeypatch):
     monkeypatch.setenv("GOOGLE_API_KEY", "g")
     monkeypatch.setenv("ORDER_AGENT_ACK", "off")
     assert load_settings().acknowledge == "off"
+
+
+# -- 2026-12-06, Saif's second browser call: "Okay." only where a person would say one ---------------------------
+
+from order_agent.controller.acknowledge import worth_acknowledging  # noqa: E402
+
+
+def test_no_acknowledgement_after_a_plain_question(brief, tmp_path):
+    c = CallController(brief, reports_dir=tmp_path, now=NOW)
+    c.restaurant_spoke("Hi, what would you like to order?")
+    assert c.acknowledgement(["add_item"]) is None
+
+
+def test_a_turn_in_pieces_is_still_acknowledged(brief, tmp_path):
+    c = CallController(brief, reports_dir=tmp_path, now=NOW)
+    c.restaurant_spoke("Biryani is 300 and raita 50.")
+    c.restaurant_spoke("Would you like to proceed?")
+    assert c.acknowledgement(["set_price"]) == "Okay."
+
+
+def test_a_read_back_with_only_quantities_is_not_acknowledged(brief, tmp_path):
+    c = CallController(brief, reports_dir=tmp_path, now=NOW)
+    c.restaurant_spoke("Your two chicken biryani is correct.")
+    assert c.acknowledgement(["confirm_order"]) is None
+
+
+def test_what_is_worth_acknowledging():
+    assert worth_acknowledging("No tax.") and worth_acknowledging("Biryani is finished today.")
+    assert worth_acknowledging("It will take 45 minutes.")
+    assert not worth_acknowledging("Would you like to proceed?")
+
+
+def test_a_filler_only_sentence_after_an_acknowledgement_is_dropped(brief, tmp_path):
+    c = _controller(brief, tmp_path)
+    c.acknowledgement(["add_item"])
+    assert c.after_acknowledgement("Okay.") == ""
+    assert c.after_acknowledgement("Okay, and the delivery time?") == "And the delivery time?"

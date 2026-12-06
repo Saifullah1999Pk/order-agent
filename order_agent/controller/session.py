@@ -89,6 +89,7 @@ class CallController:
     def add_line(self, role: Literal["agent", "restaurant"], text: str) -> None:
         self.transcript.append(TranscriptLine(role=role, text=text, at=datetime.now()))
         if role == "restaurant":
+            self._acknowledger.heard(text)
             self.session.hear(text)
         else:
             self.session.agent_said(text)
