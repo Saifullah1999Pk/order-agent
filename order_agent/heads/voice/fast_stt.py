@@ -7,7 +7,10 @@ at most the hedge delay, never the turn.
 """
 
 import asyncio
+import wave
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -106,6 +109,43 @@ def build_stt(settings: Settings) -> WhisperSTTService:
     """Groq first with local Whisper as the hedge when a Groq key is set and the setting allows; else local only.
     Local Whisper "base" with int8 keeps CPU latency low; it stays loaded, so the hedge has no load delay."""
     local = {"device": "cpu", "compute_type": "int8", "settings": WhisperSTTService.Settings(model=Model.BASE.value)}
+    if settings.save_audio:
+        local["save_dir"] = settings.save_audio
     if settings.stt == "groq" and settings.groq_api_key:
-        return HedgedWhisperSTTService(groq_api_key=settings.groq_api_key, **local)
-    return WhisperSTTService(**local)
+        cls = RecordingHedgedWhisperSTTService if settings.save_audio else HedgedWhisperSTTService
+        return cls(groq_api_key=settings.groq_api_key, **local)
+    return (RecordingWhisperSTTService if settings.save_audio else WhisperSTTService)(**local)
+
+
+class SavesSegments:
+    """Saves every segment the bot hears as a 16-bit WAV plus what was heard (.txt), to compare recognisers on a real
+    caller's voice (Saif's third browser call, 2026-12-06). Files stay on this PC; recordings/ is git-ignored."""
+
+    def __init__(self, *, save_dir: Path, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._save_dir = Path(save_dir)
+        self._save_dir.mkdir(parents=True, exist_ok=True)
+        self._saved = 0
+
+    async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame, None]:
+        self._saved += 1
+        stem = self._save_dir / f"{datetime.now():%Y%m%d-%H%M%S}-{self._saved:03d}"
+        with wave.open(str(stem.with_suffix(".wav")), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(self.segment_sample_rate)
+            w.writeframes(audio)
+        heard = []
+        async for frame in super().run_stt(audio):
+            if isinstance(frame, TranscriptionFrame):
+                heard.append(frame.text.strip())
+            yield frame
+        stem.with_suffix(".txt").write_text(" ".join(heard), encoding="utf-8")
+
+
+class RecordingWhisperSTTService(SavesSegments, WhisperSTTService):
+    pass
+
+
+class RecordingHedgedWhisperSTTService(SavesSegments, HedgedWhisperSTTService):
+    pass
