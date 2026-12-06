@@ -19,8 +19,9 @@ class Settings(BaseModel):
     fallback_model: str = "gemini-2.5-flash"
     llm_provider: Literal["gemini", "groq", "ollama"] = "gemini"
     groq_model: str = "qwen/qwen3.8-27b"
-    backup_llm: Literal["groq", "none"] = "groq"  # used when Gemini fails mid-call, if GROQ_API_KEY is set
-    stt: Literal["groq", "local"] = "groq"  # Groq's hosted Whisper first (local as a hedge), if GROQ_API_KEY is set
+    # Groq is for testing (the judge), not part of the agent (Saif, 2026-12-06): both Groq uses are off unless asked.
+    backup_llm: Literal["groq", "none"] = "none"  # "groq": Groq answers when Gemini fails mid-call (needs GROQ_API_KEY)
+    stt: Literal["groq", "local"] = "local"  # "groq": Groq's hosted Whisper first, local as a hedge (needs GROQ_API_KEY)
     acknowledge: Literal["on", "off"] = "on"  # a short "Okay." while a turn's tools run (off in scored text runs)
     ollama_model: str = "qwen3:8b"
     ollama_base_url: str = "http://localhost:11434/v1"

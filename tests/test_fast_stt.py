@@ -80,13 +80,13 @@ def no_model_load(monkeypatch):
 
 
 def test_with_a_groq_key_speech_goes_to_groq_first(no_model_load):
-    assert isinstance(build_stt(Settings(google_api_key="g", groq_api_key="k")), HedgedWhisperSTTService)
+    assert isinstance(build_stt(Settings(google_api_key="g", groq_api_key="k", stt="groq")), HedgedWhisperSTTService)
 
 
 def test_groq_is_sent_no_hint_prompt(no_model_load):
     """Saif's browser call (2026-12-06): with a hint prompt, Whisper returned the hint itself ("Prices in Rs, delivery
     fee, tax, minimum order.") for lines starting "There's ...", so the bot never heard the answer and asked again."""
-    stt = build_stt(Settings(google_api_key="g", groq_api_key="k"))
+    stt = build_stt(Settings(google_api_key="g", groq_api_key="k", stt="groq"))
     sent = {}
 
     async def create(**kwargs):
