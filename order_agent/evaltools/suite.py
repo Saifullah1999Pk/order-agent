@@ -335,6 +335,8 @@ def stop_process(
 
 
 _QUOTE_MISMATCH = re.compile(r"the restaurant quoted (\d+(?:\.\d+)?) PKR but the cart total is (\d+(?:\.\d+)?) PKR")
+# Since 2026-12-06 a wrong total's refusal gives the bot the code's total to say.
+_TOTAL_LINE = re.compile(r"^Refused: the restaurant's total \(Rs (\d+(?:\.\d+)?)\) does not match the prices and fees it gave, which add up to Rs (\d+(?:\.\d+)?)\.")
 # Violations that mean the bot's cart does not match the menu (prices, fees, unknown items).
 _PRICE_VIOLATION = re.compile(r"^(?:price for |item '.*' is not on the menu|delivery fee was |tax was )")
 
@@ -360,8 +362,8 @@ def _wrong_quotes(report: CallReport) -> list[Decimal]:
     for event in report.tool_events:
         if event.get("tool") == "confirm_order" and event.get("ok") is False:
             message = str(event.get("message", ""))
-            m = _QUOTE_MISMATCH.search(message)
-            if m:  # older reports: the refusal carried both figures
+            m = _QUOTE_MISMATCH.search(message) or _TOTAL_LINE.search(message)
+            if m:  # older reports, and the refusal with the line to say (since 2026-12-06), carry both figures
                 if Decimal(m.group(1)) != Decimal(m.group(2)):
                     quotes.append(Decimal(m.group(1)))
             elif message == TOTAL_MISMATCH:  # the refusal no longer carries figures: the quote is in the args
