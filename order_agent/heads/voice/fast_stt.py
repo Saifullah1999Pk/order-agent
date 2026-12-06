@@ -19,7 +19,6 @@ from pipecat.services.whisper.stt import Model, WhisperSTTService
 from pipecat.utils.time import time_now_iso8601
 
 from order_agent.config import Settings
-from order_agent.model.brief import OrderBrief
 
 GROQ_URL = "https://api.groq.com/openai/v1"
 GROQ_STT_MODEL = "whisper-large-v3-turbo"
@@ -35,12 +34,6 @@ def speech_text(segments: Iterable[Any], threshold: float = NO_SPEECH_PROB) -> s
     """The text of the segments that are probably speech, like local Whisper keeps them."""
     kept = [str(_field(s, "text") or "").strip() for s in segments if (_field(s, "no_speech_prob") or 0.0) < threshold]
     return " ".join(t for t in kept if t)
-
-
-def stt_hint(brief: OrderBrief) -> str:
-    """Words the speech recogniser should expect: the brief's items and substitutes, and how fees are said."""
-    names = [n for line in brief.wanted for n in (line.item, *line.substitutes)]
-    return f"Phone order: {', '.join(dict.fromkeys(names))}. Prices in Rs, delivery fee, tax, minimum order."
 
 
 async def first_transcript(
@@ -73,19 +66,18 @@ async def first_transcript(
 class HedgedWhisperSTTService(WhisperSTTService):
     """Local Whisper, asked only when Groq's hosted Whisper is slow or fails."""
 
-    def __init__(self, *, groq_api_key: str, hint: str = "", hedge_after: float = HEDGE_AFTER_SECS, **kwargs) -> None:
+    def __init__(self, *, groq_api_key: str, hedge_after: float = HEDGE_AFTER_SECS, **kwargs) -> None:
         super().__init__(**kwargs)
         self._groq = AsyncOpenAI(api_key=groq_api_key, base_url=GROQ_URL, max_retries=0)
-        self._hint = hint
         self._hedge_after = hedge_after
 
     async def _groq_text(self, audio: bytes) -> str:
+        # No hint prompt: in Saif's browser call (2026-12-06) Whisper returned the hint itself for lines starting
+        # "There's ...", so the bot never heard the answer. Item names are left to the model and the rules.
         wav = pcm_to_wav(audio, self.segment_sample_rate)
-        kwargs: dict[str, Any] = {"file": ("audio.wav", wav, "audio/wav"), "model": GROQ_STT_MODEL,
-                                  "response_format": "verbose_json", "language": "en", "temperature": 0}
-        if self._hint:
-            kwargs["prompt"] = self._hint
-        response = await self._groq.audio.transcriptions.create(**kwargs)
+        response = await self._groq.audio.transcriptions.create(
+            file=("audio.wav", wav, "audio/wav"), model=GROQ_STT_MODEL, response_format="verbose_json",
+            language="en", temperature=0)
         return speech_text(getattr(response, "segments", None) or [], NO_SPEECH_PROB)
 
     async def _local_text(self, audio: bytes) -> str:
@@ -110,10 +102,10 @@ class HedgedWhisperSTTService(WhisperSTTService):
             yield TranscriptionFrame(text, self._user_id, time_now_iso8601(), self._settings.language)
 
 
-def build_stt(settings: Settings, brief: OrderBrief) -> WhisperSTTService:
+def build_stt(settings: Settings) -> WhisperSTTService:
     """Groq first with local Whisper as the hedge when a Groq key is set and the setting allows; else local only.
     Local Whisper "base" with int8 keeps CPU latency low; it stays loaded, so the hedge has no load delay."""
     local = {"device": "cpu", "compute_type": "int8", "settings": WhisperSTTService.Settings(model=Model.BASE.value)}
     if settings.stt == "groq" and settings.groq_api_key:
-        return HedgedWhisperSTTService(groq_api_key=settings.groq_api_key, hint=stt_hint(brief), **local)
+        return HedgedWhisperSTTService(groq_api_key=settings.groq_api_key, **local)
     return WhisperSTTService(**local)

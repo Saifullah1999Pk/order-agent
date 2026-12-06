@@ -49,16 +49,15 @@ At the end it reads the order back with the total and delivery time, confirms, s
   through code that checks the brief: quantities, budget, items never to order, delivery time, and that every
   price and fee was actually said by the restaurant. That is why it will not guess a price or accept a
   total that does not add up.
-- Speech is recognised (Whisper) and spoken (Kokoro) locally. The language model is Gemini's free tier, with
-  Groq's free tier as a backup if Gemini fails mid-call.
+- Speech is recognised (Whisper) and spoken (Kokoro) locally. The language model is Gemini's free tier.
 - Tested with simulated restaurants across 11 scenarios (sold out, over budget, minimum order, terse staff,
   pushy staff, late delivery), plus over 1,100 unit tests.
 
 ## Known limits
 
 - It speaks English. Short Urdu words like "jee" and "nahi" are understood; long Urdu sentences may not be.
-- Replies start about 2–2.5 seconds after you stop speaking. When it is writing down a price or fee it first says
-  "Okay." (about 1.5–2 seconds), then the rest a moment later. Its voice runs on a laptop CPU and the model is a
-  free tier; an occasional slow model answer can make one reply take 4–5 seconds.
+- Replies start about 2.5–3 seconds after you stop speaking. When it is writing down a price or fee it first says
+  a short "Okay." (about 2 seconds), then the rest a moment later. Its hearing and voice run on a laptop CPU and the
+  model is a free tier; an occasional slow model answer can make one reply take 4–5 seconds.
 - It runs on free tiers, so heavy use in one day can hit a daily limit.
 - Occasionally it may ask something twice. Answer as staff would; it is still being tuned.

@@ -28,7 +28,7 @@ from order_agent.heads.voice.llm_factory import build_bot_llm
 
 
 def _settings(**kw):
-    return Settings(google_api_key="g", groq_api_key="k", **kw)
+    return Settings(**{"google_api_key": "g", "groq_api_key": "k", "backup_llm": "groq", **kw})  # off by default now
 
 
 def test_with_a_groq_key_gemini_has_a_groq_backup():

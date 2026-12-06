@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 1189 passing |
+| Unit tests | 1223 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -225,7 +225,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/controller/toolspecs.py` | Controller | The tool definitions the LLM sees |
 | `order_agent/controller/prompt.py` | Controller | The agent's instructions, built from the brief |
 | `order_agent/controller/nudge.py` | Controller | When to nudge the agent after an empty reply |
-| `order_agent/controller/acknowledge.py` | Controller | When to say a short "Okay." (a turn that starts with a tool call, once per restaurant turn) and dropping a second "Okay," right after it |
+| `order_agent/controller/acknowledge.py` | Controller | When to say a short "Okay." (a turn that starts with a tool call, after the restaurant said something worth noting: a price, fee, total or time, a "no fee/tax/minimum", or "sold out"; once per restaurant turn) and dropping a filler-only or doubled "Okay," right after it |
 | `order_agent/controller/speech.py` | Controller | Before speech: drops code- or log-like text and repeats of the over-budget goodbye line; spells phone numbers digit by digit |
 | `order_agent/heads/voice/pipeline.py` | Voice head | Pipecat pipeline: speech to text, LLM, text to speech |
 | `order_agent/heads/voice/listener.py` | Voice head | Passes eval text turns (RTVI send-text) to the controller as restaurant speech |
@@ -234,9 +234,9 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/voice/bridge.py` | Voice head | Maps each Pipecat event to one Controller call |
 | `order_agent/heads/voice/hooks.py` | Voice head | The two things only the pipeline can do (`inject`: speak a developer message and run the LLM, used for the opening and nudges; `hangup`) |
 | `order_agent/heads/voice/tools.py` | Voice head | Pipecat tool schemas built from the Controller's specs |
-| `order_agent/heads/voice/llm_factory.py` | Voice head | Builds the agent's LLM (Gemini, Groq or Ollama); with `GROQ_API_KEY` set, Gemini gets a Groq backup |
-| `order_agent/heads/voice/failover.py` | Voice head | The backup LLM: a Gemini request that still fails after its retries moves the call to Groq, which answers the unanswered line (off in scored runs: `ORDER_AGENT_BACKUP_LLM=none`) |
-| `order_agent/heads/voice/fast_stt.py` | Voice head | Speech to text: Groq's hosted Whisper first (about 0.2 s), local Whisper started only if Groq is slow (0.45 s) or fails; `ORDER_AGENT_STT=local` for local only |
+| `order_agent/heads/voice/llm_factory.py` | Voice head | Builds the agent's LLM (Gemini, Groq or Ollama); with `ORDER_AGENT_BACKUP_LLM=groq`, Gemini gets a Groq backup (off by default: Groq is for testing) |
+| `order_agent/heads/voice/failover.py` | Voice head | The optional backup LLM: a Gemini request that still fails after its retries moves the call to Groq, which answers the unanswered line (off unless `ORDER_AGENT_BACKUP_LLM=groq`) |
+| `order_agent/heads/voice/fast_stt.py` | Voice head | Speech to text: local Whisper by default; with `ORDER_AGENT_STT=groq`, Groq's hosted Whisper first (about 0.2 s) with local Whisper as the fallback |
 | `order_agent/heads/voice/acknowledge.py` | Voice head | Queues the controller's "Okay." to the TTS while a turn's tools run (`ORDER_AGENT_ACK=off` to turn it off; off in scored runs) |
 | `order_agent/heads/voice/probe.py` | Voice head | Gemini availability probe run before the call |
 | `order_agent/heads/http_api/app.py` | HTTP head | The FastAPI app: sessions, actions, transcript, report |
@@ -312,7 +312,7 @@ tests/                 unit tests
   - Gemini allows about 500 requests a day and 15 a minute. Groq caps tokens per minute and per day.
   - Running the simulated restaurant locally cut Gemini use by about 31% per test call (13.4 vs 19.6 requests).
 - **LLM judges are unreliable,** which is why the code checks decide pass or fail.
-- **Prices are now checked in two places.** The eval compares every price and fee in the report with the restaurant's menu in `evals/expected.yaml` (invented or off-menu items fail). At runtime the engine locks the first price it accepts for each item and the first non-zero fees, refuses later changes unless the bot flags a real correction (`price_corrected` / `corrected`), and tells the bot to ask the restaurant to itemise a total that does not match. The engine still cannot know a price is true. It trusts the first price the bot records, and the correction flags are the bot's own claim. The eval's menu check on final prices is the backstop. A correction reprices the whole line, and a tax of 0 is not locked.
+- **Prices are now checked in two places.** The eval compares every price and fee in the report with the restaurant's menu in `evals/expected.yaml` (invented or off-menu items fail). At runtime the engine locks the first price it accepts for each item and the first non-zero fees, refuses later changes unless the bot flags a real correction (`price_corrected` / `corrected`), and, for a total that does not match, gives the bot its own total and sum to say ("I make it 750: two chicken biryani at 300, raita 50 and delivery 100. Could you check?"; since 2026-12-06, before that it asked the restaurant to itemise). The engine still cannot know a price is true. It trusts the first price the bot records, and the correction flags are the bot's own claim. The eval's menu check on final prices is the backstop. A correction reprices the whole line, and a tax of 0 is not locked.
 - **Unpriced items (restaurants that only give a total).** `add_item`'s price is optional; `set_price` fills one in later. With an unpriced item, or if the delivery fee or tax was never recorded (`set_fees` takes each on its own, so the bot records only what the restaurant said), the cart total is treated as unknown: `confirm_order` then checks the restaurant's quoted total against the budget, the delivery deadline, completeness and the forbidden items, and skips the cart-sum check (the report says the order was confirmed at the restaurant's total). If a minimum order applies, `confirm_order` refuses until every item has a price. Limits: in this mode the engine cannot detect a restaurant that quotes a wrong or inflated total within budget, and a delivery fee or tax the restaurant never mentions stays unknown. Also, if the bot leaves items unpriced or never records fees even though the restaurant stated them, the quote-fidelity, price-lock and eval menu checks are skipped and the eval cannot detect it (an accepted trade-off of total-only mode).
 - **The agent's LLM sometimes ignores a rule or a refusal.**
   - `gemini-3.5-flash-lite` occasionally loops after a refusal, or adds a stray word ("data", "möchtest") to the start of a reply: about once in 20 calls.

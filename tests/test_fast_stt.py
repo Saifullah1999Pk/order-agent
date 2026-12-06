@@ -11,7 +11,7 @@ import pytest
 from pipecat.services.whisper.stt import WhisperSTTService
 
 from order_agent.config import Settings, load_settings
-from order_agent.heads.voice.fast_stt import HedgedWhisperSTTService, build_stt, first_transcript, speech_text, stt_hint
+from order_agent.heads.voice.fast_stt import HedgedWhisperSTTService, build_stt, first_transcript, speech_text
 
 HEDGE = 0.05
 
@@ -74,26 +74,33 @@ def test_segments_that_are_probably_not_speech_are_dropped_like_local_whisper():
     assert speech_text(segments, 0.4) == "Biryani is 900."
 
 
-def test_the_hint_names_the_brief_items_and_substitutes(brief):
-    hint = stt_hint(brief)
-    for line in brief.wanted:
-        assert line.item in hint and all(s in hint for s in line.substitutes)
-    assert "delivery fee" in hint and "Rs" in hint
-
-
 @pytest.fixture
 def no_model_load(monkeypatch):
     monkeypatch.setattr(WhisperSTTService, "_load", lambda self: None)
 
 
-def test_with_a_groq_key_speech_goes_to_groq_first(brief, no_model_load):
-    stt = build_stt(Settings(google_api_key="g", groq_api_key="k"), brief)
-    assert isinstance(stt, HedgedWhisperSTTService) and stt._hint == stt_hint(brief)
+def test_with_a_groq_key_speech_goes_to_groq_first(no_model_load):
+    assert isinstance(build_stt(Settings(google_api_key="g", groq_api_key="k", stt="groq")), HedgedWhisperSTTService)
 
 
-def test_without_a_groq_key_or_with_local_chosen_only_local_whisper_runs(brief, no_model_load):
-    assert type(build_stt(Settings(google_api_key="g"), brief)) is WhisperSTTService
-    assert type(build_stt(Settings(google_api_key="g", groq_api_key="k", stt="local"), brief)) is WhisperSTTService
+def test_groq_is_sent_no_hint_prompt(no_model_load):
+    """Saif's browser call (2026-12-06): with a hint prompt, Whisper returned the hint itself ("Prices in Rs, delivery
+    fee, tax, minimum order.") for lines starting "There's ...", so the bot never heard the answer and asked again."""
+    stt = build_stt(Settings(google_api_key="g", groq_api_key="k", stt="groq"))
+    sent = {}
+
+    async def create(**kwargs):
+        sent.update(kwargs)
+        return SimpleNamespace(segments=[SimpleNamespace(text="There's no tax.", no_speech_prob=0.01)])
+
+    stt._groq = SimpleNamespace(audio=SimpleNamespace(transcriptions=SimpleNamespace(create=create)))
+    assert asyncio.run(stt._groq_text(b"\x00\x00" * 1600)) == "There's no tax."
+    assert "prompt" not in sent
+
+
+def test_without_a_groq_key_or_with_local_chosen_only_local_whisper_runs(no_model_load):
+    assert type(build_stt(Settings(google_api_key="g"))) is WhisperSTTService
+    assert type(build_stt(Settings(google_api_key="g", groq_api_key="k", stt="local"))) is WhisperSTTService
 
 
 def test_the_stt_setting_is_read_from_the_environment(monkeypatch):

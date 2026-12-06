@@ -65,8 +65,8 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     # Created first, without hooks: the tools need it, and the hooks need objects built below.
     controller = CallController(brief, reports_dir=settings.reports_dir)
 
-    # 1. Ears: speech -> text. Groq's hosted Whisper first (0.2 s), local Whisper as the hedge (fast_stt.py).
-    stt = build_stt(settings, brief)
+    # 1. Ears: speech -> text. Local Whisper; ORDER_AGENT_STT=groq puts Groq's hosted Whisper first (fast_stt.py).
+    stt = build_stt(settings)
 
     # 2. Brain: text -> text (and tool calls), via a free tier (Gemini by default, Groq optional).
     llm = build_bot_llm(settings, controller.instructions, gemini_model=model)

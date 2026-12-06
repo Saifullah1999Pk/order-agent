@@ -43,6 +43,11 @@ def _fmt(amount: Decimal) -> str:
     return f"{amount:f}"
 
 
+def _say(amount: Decimal) -> str:
+    """An amount as the bot says it: a whole number without ".0" (Gemini sends 300.0; review 2026-12-06)."""
+    return f"{amount.to_integral_value():f}" if amount == amount.to_integral_value() else _fmt(amount)
+
+
 # Spec 003 FR-004: the exact words to end an over-budget call. Instructions alone did not stop the LLM
 # asking for fewer than its brief; an exact line to repeat is easier for a small model to follow.
 OVER_BUDGET_GOODBYE = "I'm sorry, that is over my budget, so I won't order today. Thank you, goodbye."
@@ -99,7 +104,9 @@ _TOTAL_TALK = re.compile(r"\b(?:total\w*|subtotal|order|comes?\s+to|altogether|a
 
 # What follows a "no ..." match decides whether it stands (noise replay of 395 saved calls, 2026-12-01: Whisper may
 # drop punctuation, so "fee 150 no tax no minimum 45 minutes" must still be no tax and no minimum).
-_NONE_CUT = re.compile(r"[.?!,;]|\b(?:no|not|tax(?:es)?|minimum|min|delivery|fees?|charges?|total|minutes?|mins?|hours?|hrs?)\b", re.I)
+# "and" starts a new part (Saif's browser call 2026-12-06: "There is no tax and the raita can come for 50 rupees").
+# Not "and it's 1000" / "and that is 150": the pronoun links the amount back (review 2026-12-06).
+_NONE_CUT = re.compile(r"[.?!,;]|\b(?:no|not|and(?!\s+(?:it|that|this)(?:['’]s|\s+is|\s+will\s+be|['’]ll\s+be)\b)|tax(?:es)?|minimum|min|delivery|fees?|charges?|total|minutes?|mins?|hours?|hrs?)\b", re.I)
 # With punctuation lost, Whisper still capitalises a new sentence ("... no minimum order The chicken biryani is
 # Rs 900"); "Rs", "RS" and "PKR" are not sentence starts. Case-sensitive on purpose.
 _NEW_SENTENCE = re.compile(r"(?<=\s)(?!(?:Rs|RS|PKR)\b)[A-Z][a-z]+\b")
@@ -156,7 +163,7 @@ def _none_stands(said: str, rest: str) -> bool:
         cut = _NONE_CUT.search(rest)
     head = rest[: cut.start()] if cut else rest
     head = " ".join(head.split()[:8])  # an amount that belongs to it comes right after ("is one hundred and fifty rupees")
-    if cut and (_NONE_TIME.fullmatch(cut.group(0)) or (cut.group(0).isalpha() and cut.group(0).lower() not in ("no", "not")
+    if cut and (_NONE_TIME.fullmatch(cut.group(0)) or (cut.group(0).isalpha() and cut.group(0).lower() not in ("no", "not", "and")
                                                        and not _NONE_LINK.search(head))):
         # "no minimum 150 fee" / "no minimum 45 minutes": the number belongs to the next keyword or is a time
         # ("the delivery fee is 150 total 2250" keeps it: "is" links it back)
@@ -175,6 +182,11 @@ def none_said_in(text: str) -> set[str]:
     return out
 
 
+def mentions_unavailable(text: str) -> bool:
+    """Whether a line says something is sold out or not available ("biryani is finished today")."""
+    return bool(_UNAVAILABLE.search(text))
+
+
 _FILLERS = re.compile(r"^\s*(?:(?:um+|uh+|er+|ah+|hmm+|well|so)\b[\s,.!]*)+", re.I)  # "Um, no." (noise replay)
 
 
@@ -187,6 +199,11 @@ def _bare_no(text: str) -> bool:
     return bool(_BARE_NO.fullmatch(text)) and not re.search(r"\d", text)
 
 
+# The restaurant agreeing with the bot's total line (review 2026-12-06); "ji", "haan", "theek" as staff in Pakistan say it.
+_AGREED = re.compile(r"\b(?:yes|yeah|yep|yup|right|correct|sure|okay|ok|sorry|my mistake|true|ji|jee|haan|han|theek)\b", re.I)
+
+
+# Only in reports written before 2026-12-06 (the eval suite still reads them); a wrong total now gets _total_line.
 TOTAL_MISMATCH = (
     "Refused: the restaurant's total does not match the prices and fees you recorded. "
     "Do not tell the restaurant a total of your own. Ask them to itemise the total: each item with its price, then the delivery fee and tax. "
@@ -212,7 +229,6 @@ class OrderSession:
         self._asked: frozenset[str] = frozenset()  # what the agent's latest question asked about (for a bare "no")
         self._restaurant_lines = 0  # how many restaurant lines have been heard (for the mismatch goodbye)
         self._mismatch_at: int | None = None  # restaurant lines heard at the first "itemise" refusal
-        self._hint_at: int | None = None  # restaurant lines heard when the quantity/fee hint was given (spec 008 FR-001)
         self._lines: list[str] = []  # what the restaurant said, line by line (spec 008 FR-003)
         self._unit_asked: dict[tuple[frozenset[str], Decimal], int] = {}  # (item, price) -> restaurant lines when asked
         self._give_up_refused = False  # spec 008 FR-002: the complete-order refusal is given once
@@ -302,6 +318,18 @@ class OrderSession:
         if value in self._heard:
             return None
         return ToolResult(False, f"Refused: the restaurant has not said {_fmt(value)}. Do not work out prices or totals yourself. Ask them to repeat the {what}, then record exactly what they say.")
+
+    def _agreed_to_total_line(self, quoted: Decimal) -> bool:
+        """After the bot said the code's total ("I make it 750 ..."), the restaurant agreed without repeating it ("Yes,
+        that's right, sorry"): that total counts as said, unless they named another amount since (review 2026-12-06)."""
+        if not self._listen or self._mismatch_at is None or self._restaurant_lines <= self._mismatch_at:
+            return False
+        if not self.cart_total_known() or quoted != self.cart_total():
+            return False
+        since = self._lines[self._mismatch_at:]
+        if any(a >= 10 and a != quoted for line in since for a in amounts_in(line)):
+            return False
+        return any(_AGREED.search(line) for line in since)
 
     def _told_quantity(self, name: str, quantity: int) -> bool:
         """Whether an agent line said this quantity of the item ("two chicken biryanis", "2 orders of biryani")."""
@@ -438,32 +466,50 @@ class OrderSession:
     def _order_text(self) -> str:
         return ", ".join(f"{i.quantity} x {i.name}" for i in self.items)
 
-    def _quantity_fit(self, quoted: Decimal) -> str | None:
-        """Spec 008 FR-001: when the restaurant's total is what the cart would cost with exactly one item at another
-        quantity, a refusal saying so (else None). Every price and fee is known when this is called."""
+    def _sum_line(self) -> str:
+        """The cart's sum as a person says it: "two chicken biryani at 300, raita 50 and delivery 100" (2026-12-06)."""
+        parts = [
+            f"{_NUMBER_WORDS.get(i.quantity, str(i.quantity))} {i.name} at {_say(i.unit_price_pkr)}" if i.quantity > 1
+            else f"{i.name} {_say(i.unit_price_pkr)}"
+            for i in self.items
+        ]
+        parts += [f"{label} {_say(fee)}" for label, fee in (("delivery", self.delivery_fee_pkr), ("tax", self.tax_pkr)) if fee > 0]
+        return parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+    def _mismatch_hint(self, quoted: Decimal) -> str:
+        """Spec 008 FR-001, said aloud: a sentence for when the restaurant's total is a fee counted twice, or what the
+        cart would cost with one item at another quantity; else "". Every price and fee is known when this is called."""
         gap = quoted - self.cart_total()
+        # The simulator's most common slip is a fee counted twice; it can look like one more item (Rs 2250 for a
+        # Rs 2100 order is the delivery fee twice, and also 2 x raita: replay of 20261130-134155 and others).
+        twice = next((label for label, fee in (("delivery fee", self.delivery_fee_pkr), ("tax", self.tax_pkr)) if fee and gap == fee), None)
         fits = []
         for item in self.items:
             count = gap / item.unit_price_pkr
             if count == count.to_integral_value() and 0 <= item.quantity + count <= 3 * item.quantity + 10:
-                fits.append((item, int(item.quantity + count)))
-        # The simulator's most common slip is a fee counted twice; it can look like one more item (Rs 2250 for a
-        # Rs 2100 order is the delivery fee twice, and also 2 x raita: replay of 20261130-134155 and others).
-        twice = next((label for label, fee in (("delivery fee", self.delivery_fee_pkr), ("tax", self.tax_pkr)) if fee and gap == fee), None)
-        reasons = []
-        if twice:
-            reasons.append(f"the difference (Rs {_fmt(gap)}) equals the {twice}, so they may have counted the {twice} twice")
-        if len(fits) == 1:
-            item, count = fits[0]
-            fit = f"what your order would cost without {item.name}" if count == 0 else f"what {count} x {item.name} would cost"
-            reasons.append(f"it is {fit}, but your order has {item.quantity} x {item.name}, so they may have the wrong quantity")
-        if not reasons:
-            return None
-        once = f", and that the {twice} is Rs {_fmt(gap)}, counted once," if twice else ""
+                fits.append((item, item.quantity + count))
+        # Name a cause only when exactly one fits; with two, the sum lets the restaurant find it (no spoken guess).
+        if twice and not fits:
+            return f" I think the {twice} was counted twice."
+        if twice or len(fits) != 1:
+            return ""
+        item, theirs = fits[0]
+        if theirs == 0:
+            return f" I think the {item.name} was left out."
+        want = f"{_NUMBER_WORDS.get(item.quantity, str(item.quantity))} {item.name}"
+        return f" I only want {want}." if theirs > item.quantity else f" I want {want}."  # "only" only if they charged more
+
+    def _total_line(self, quoted: Decimal) -> str:
+        """The refusal for a wrong total: the code's own total and sum, as a line to say (Saif's browser call
+        20261206-165203: the bot could not say a total, so it went round in circles before giving up)."""
+        total = _say(self.cart_total())
+        line = f"I make it {total}: {self._sum_line()}. Could you check?{self._mismatch_hint(quoted)}"
         return (
-            f"Refused: the restaurant's total (Rs {_fmt(quoted)}) does not match your order: {'; or '.join(reasons)}. "
-            f"Do not change your order and do not state a total yourself. Tell the restaurant your full order ({self._order_text()}){once} "
-            "and ask them for the new total. If it still differs, ask them to itemise it: each item with its price, then the delivery fee and tax."
+            f"Refused: the restaurant's total (Rs {_fmt(quoted)}) does not match the prices and fees it gave, which add up "
+            f'to Rs {total}. Say exactly: "{line}" Then record only what they say: if they agree, confirm with Rs {total}; '
+            "if they change a price, record it with set_price and price_corrected=true, or a fee, record it with set_fees "
+            "and corrected=true, then confirm again. "
+            "Do not change your order or the fees to make the totals match."
         )
 
     def _stated_total(self) -> Decimal:
@@ -942,7 +988,7 @@ class OrderSession:
             return _closed(self.state, "the order")
         if not isinstance(quoted, Decimal) or not quoted.is_finite() or quoted <= 0:
             return ToolResult(False, "Refused: the quoted total must be a number greater than zero. Ask the restaurant to repeat the total.")
-        if refusal := self._ungrounded(quoted, "total"):
+        if not self._agreed_to_total_line(quoted) and (refusal := self._ungrounded(quoted, "total")):
             return refusal
         if not isinstance(minutes, int) or isinstance(minutes, bool) or minutes < 1:
             return ToolResult(False, "Refused: delivery time must be a whole number of minutes, at least 1 (use the latest end of a range). Ask the restaurant how long it will take.")
@@ -1018,14 +1064,10 @@ class OrderSession:
             if self._listen and self._mismatch_at is not None and self._restaurant_lines > self._mismatch_at:
                 # The restaurant has spoken since the first mismatch (asked to itemise) and the total still does not match.
                 return ToolResult(False, f"Refused: the restaurant's total still does not match the prices and fees it gave, even after you asked it to check. Do not argue and do not work out a total yourself; {END_MISMATCH}.")
-            hint = self._quantity_fit(quoted)
-            if hint and self._mismatch_at is None and (self._hint_at is None or self._restaurant_lines == self._hint_at):
-                # The hint first; once the restaurant has answered it, "itemise"; then the goodbye (review fix).
-                self._hint_at = self._restaurant_lines
-                return ToolResult(False, hint)
+            # The code's total and sum, said once; if the restaurant answers with another wrong total: the goodbye above.
             if self._mismatch_at is None:
                 self._mismatch_at = self._restaurant_lines
-            return ToolResult(False, TOTAL_MISMATCH)
+            return ToolResult(False, self._total_line(quoted))
 
         if self._below_minimum():
             return ToolResult(False, self._minimum_refusal())

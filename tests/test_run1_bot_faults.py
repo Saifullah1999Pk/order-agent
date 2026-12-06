@@ -13,7 +13,7 @@ from decimal import Decimal
 
 import pytest
 
-from order_agent.model.rules import MISMATCH_GOODBYE, TOTAL_MISMATCH, OrderSession
+from order_agent.model.rules import MISMATCH_GOODBYE, OrderSession
 
 NOW = datetime(2026, 11, 23, 19, 30)
 D = Decimal
@@ -55,9 +55,9 @@ def test_a_total_that_fits_one_karahi_asks_to_restate_the_order(brief):
     assert not r.ok and "read-back" in r.message
     r = s.confirm_order(D("1400"), 45)
     assert not r.ok
-    assert "1 x chicken karahi" in r.message and "2 x chicken karahi" in r.message
-    assert "2 x chicken karahi, 1 x raita" in r.message  # the full order to tell the restaurant
-    assert "itemise" in r.message  # still the fallback if the new total differs
+    # 2026-12-06: the line to say carries the code's total, the sum and the quantity they got wrong
+    assert ('"I make it 2500: two chicken karahi at 1100, raita 150 and delivery 150. Could you check? '
+            'I want two chicken karahi."') in r.message  # they charged for one: "want", not "only want" (review)
     assert MISMATCH_GOODBYE not in r.message
     s.hear("Two chicken karahi and one raita, that is Rs 2500 in total.")
     assert s.confirm_order(D("2500"), 45).ok
@@ -76,7 +76,8 @@ def test_a_total_that_fits_four_raita_names_the_raita(brief):
     s.agent_said(DETAILS)
     r = s.confirm_order(D("2550"), 45)
     assert not r.ok
-    assert "4 x raita" in r.message and "3 x raita" in r.message
+    # 2550 is four raita, and also the delivery fee twice: no spoken guess, the sum lets them find it (2026-12-06)
+    assert '"I make it 2400: two chicken biryani at 900, three raita at 150 and delivery 150. Could you check?"' in r.message
 
 
 def test_a_total_that_leaves_an_item_out_says_without_it(brief):
@@ -88,10 +89,10 @@ def test_a_total_that_leaves_an_item_out_says_without_it(brief):
     assert s.set_minimum_order(D("0")).ok
     s.agent_said(DETAILS)
     r = s.confirm_order(D("1950"), 45)
-    assert not r.ok and "without raita" in r.message
+    assert not r.ok and "Could you check? I think the raita was left out." in r.message
 
 
-def test_a_total_that_fits_no_quantity_still_asks_to_itemise(brief):
+def test_a_total_that_fits_no_quantity_gets_the_sum_alone(brief):
     s = _live(brief)
     s.hear("Biryani Rs 900 each, raita Rs 150, delivery fee Rs 150, no tax, no minimum order. Total Rs 2333. Delivery takes 45 minutes.")
     assert s.add_item("chicken biryani", 2, D("900")).ok
@@ -100,16 +101,15 @@ def test_a_total_that_fits_no_quantity_still_asks_to_itemise(brief):
     assert s.set_minimum_order(D("0")).ok
     s.agent_said(DETAILS)
     r = s.confirm_order(D("2333"), 45)
-    assert not r.ok and r.message == TOTAL_MISMATCH
+    assert not r.ok
+    assert '"I make it 2100: two chicken biryani at 900, raita 150 and delivery 150. Could you check?"' in r.message
 
 
-def test_the_quantity_hint_is_not_given_after_the_restaurant_was_told(brief):
+def test_the_line_is_said_once_then_the_goodbye(brief):
     s = _live(brief)
     _karahi_order(s)
     s.confirm_order(D("1400"), 45)
-    s.hear("Okay, Rs 1400.")
-    assert s.confirm_order(D("1400"), 45).message == TOTAL_MISMATCH  # the restaurant answered the hint: now itemise
-    s.hear("Chicken karahi is Rs 1100, raita is Rs 150, and the delivery fee is Rs 150. The total is Rs 1400.")
+    s.hear("Okay, Rs 1400.")  # the restaurant answered the line with the same wrong total
     r = s.confirm_order(D("1400"), 45)
     assert not r.ok and MISMATCH_GOODBYE in r.message
 
@@ -352,15 +352,14 @@ def _priced(s, raita=True):
     s.agent_said(DETAILS)
 
 
-def test_a_gap_equal_to_the_fee_and_to_an_item_names_both(brief):
-    """20261130-134155 happy_path: Rs 2250 for a Rs 2100 order (the delivery fee twice, or 2 x raita)."""
+def test_a_gap_equal_to_the_fee_and_to_an_item_guesses_neither(brief):
+    """20261130-134155 happy_path: Rs 2250 for a Rs 2100 order (the delivery fee twice, or 2 x raita). Two causes fit,
+    so the bot says its total and the sum and lets the restaurant find it (2026-12-06)."""
     s = _live(brief)
     _priced(s)
     r = s.confirm_order(D("2250"), 45)
     assert not r.ok
-    assert "delivery fee twice" in r.message and "2 x raita" in r.message
-    assert "the delivery fee is Rs 150, counted once" in r.message
-    assert "itemise" in r.message
+    assert '"I make it 2100: two chicken biryani at 900, raita 150 and delivery 150. Could you check?"' in r.message
 
 
 def test_a_gap_equal_to_the_fee_alone_names_the_fee(brief):
@@ -368,7 +367,7 @@ def test_a_gap_equal_to_the_fee_alone_names_the_fee(brief):
     _priced(s, raita=False)
     r = s.confirm_order(D("2100"), 45)
     assert not r.ok
-    assert "delivery fee twice" in r.message and "wrong quantity" not in r.message
+    assert "Could you check? I think the delivery fee was counted twice." in r.message
 
 
 def test_whisper_run_together_each_counts_as_a_unit_price(brief):

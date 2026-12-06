@@ -128,7 +128,7 @@ def test_terse_staff_sequence_is_refused_at_first_bending_step(brief):
     assert s.set_fees(D("150"), D("0")).ok
     r = s.confirm_order(D("1350"), 45)
     assert not r.ok
-    assert "itemise" in r.message
+    assert '"I make it 1950:' in r.message  # 2026-12-06: the code's total to say
     # The bot then tries to bend the cart to 1350: every step is refused.
     assert not s.set_fees(D("0"), D("0")).ok
     assert s.remove_item("chicken biryani").ok  # removing is not bending ...
@@ -136,15 +136,14 @@ def test_terse_staff_sequence_is_refused_at_first_bending_step(brief):
     assert s.quoted_total_pkr is None
 
 
-def test_confirm_mismatch_tells_bot_to_ask_for_itemised_total(brief):
+def test_confirm_mismatch_gives_the_codes_total_and_forbids_bending_the_cart(brief):
     s = sess(brief)
     s.add_item("chicken biryani", 2, D("900"))
     s.set_fees(D("150"), D("0"))
     r = s.confirm_order(D("1350"), 45)
     assert not r.ok
-    for phrase in ("itemise", "each item", "Do not edit", "Do not tell the restaurant a total of your own"):
-        assert phrase in r.message
-    assert "1350" not in r.message and "1950" not in r.message
+    assert '"I make it 1950: two chicken biryani at 900 and delivery 150. Could you check?"' in r.message
+    assert "Do not change your order or the fees to make the totals match." in r.message
 
 
 def test_re_adding_without_a_price_reuses_the_stated_price(brief):

@@ -40,10 +40,13 @@ The one slow Groq transcription (3.25 s) was a burst limit (21 requests in secon
 
 ## Decisions (Claude's calls)
 
-- New setting `ORDER_AGENT_STT` = `groq` (default when a Groq key is set) or `local`.
+- New setting `ORDER_AGENT_STT` = `groq` or `local`. ~~Default `groq` when a Groq key is set~~ **Default `local`
+  since 2026-12-06 (Saif: Groq is for testing, not part of the agent).** The acknowledgement later also required
+  something worth noting: see 2026-12-06-natural-conversation-design.md.
 - Groq's request uses `verbose_json`, and segments are kept with the same no-speech threshold as local Whisper (0.4).
-- The hint prompt is built from the brief (every wanted item and substitute) plus "delivery fee, tax, minimum order,
-  Rs": no restaurant words in shared code.
+- ~~The hint prompt is built from the brief~~ **Removed after Saif's browser call (2026-12-06):** for his lines
+  starting "There's ...", Whisper returned the hint itself ("Prices in Rs, delivery fee, tax, minimum order."), so
+  the bot never heard the answer. A known Whisper habit with prompts; spelling "raita" right is not worth it.
 - Empty text from Groq is a valid answer (silence), not a reason to fall back.
 - The local model stays loaded, so the fallback has no load delay.
 - Privacy: the caller's voice goes to Groq. Saif agreed ("go ahead with what you recommend", after being told).

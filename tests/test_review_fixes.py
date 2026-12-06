@@ -13,7 +13,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from order_agent.controller.speech import SpokenTextGuard
-from order_agent.model.rules import MISMATCH_GOODBYE, ORDER_GOODBYE, TOTAL_MISMATCH, OrderSession, none_said_in
+from order_agent.model.rules import MISMATCH_GOODBYE, ORDER_GOODBYE, OrderSession, none_said_in
 
 NOW = datetime(2026, 11, 23, 19, 30)
 D = Decimal
@@ -70,15 +70,13 @@ def _priced(s):
     s.agent_said(DETAILS)
 
 
-def test_after_a_hint_the_next_mismatch_asks_to_itemise_then_the_goodbye():
+def test_the_line_is_the_same_within_a_turn_then_the_goodbye():
     s = OrderSession(_brief(), NOW, listen=True)
     _priced(s)
     first = s.confirm_order(D("2250"), 45)
-    assert "delivery fee twice" in first.message
-    assert s.confirm_order(D("2250"), 45).message == first.message  # same turn: same hint
+    assert '"I make it 2100:' in first.message  # 2026-12-06: the code's total, said once
+    assert s.confirm_order(D("2250"), 45).message == first.message  # same turn: same line
     s.hear("Okay, 2250 then.")
-    assert s.confirm_order(D("2250"), 45).message == TOTAL_MISMATCH
-    s.hear("Biryani 1800, raita 150, delivery 150, so 2250.")
     assert MISMATCH_GOODBYE in s.confirm_order(D("2250"), 45).message
 
 
