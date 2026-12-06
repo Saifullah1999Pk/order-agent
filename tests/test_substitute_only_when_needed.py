@@ -29,6 +29,9 @@ def test_a_substitute_the_restaurant_merely_mentions_is_refused(brief):
     assert "has not said chicken biryani is unavailable" in r.message
     assert "Ask for 2 x chicken biryani" in r.message
     assert "you would like 2 x chicken karahi" not in r.message  # the old refusal steered to the substitute
+    # Live 2026-12-06: with only "Ask for 2 x chicken biryani" the bot asked "Do you have chicken biryani?" and still
+    # never gave its order; until it has, the refusal carries the whole order line.
+    assert 'say exactly "I\'d like two chicken biryani and one raita for delivery, please.", once.' in r.message
 
 
 def test_a_bare_no_is_not_unavailability(brief):

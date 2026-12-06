@@ -781,9 +781,11 @@ class OrderSession:
             return ToolResult(False, f"Refused: '{name}' breaks your '{rule}' rule. Do not order it; ask for another allowed item or substitute.")
         if self._listen and _is_substitute and not self._said_unavailable(line.item) and not self._budget_refused():
             # Brief substitutes are "if unavailable" (2026-12-06: the bot took karahi because the restaurant mentioned it).
+            ask = (f' You have not told the restaurant your order yet: say exactly "{self._order_line(None, "")}", once.'
+                   if self._order_not_said() else "")
             return ToolResult(False, (
                 f"Refused: {name} is a substitute for {line.item}, and the restaurant has not said {line.item} is unavailable. "
-                f"Ask for {line.quantity} x {line.item}; take {name} only if they say {line.item} is not available."
+                f"Ask for {line.quantity} x {line.item}; take {name} only if they say {line.item} is not available.{ask}"
             ))
         if _is_substitute and (first := self._preferred_substitute(line, name)):
             return ToolResult(False, (
