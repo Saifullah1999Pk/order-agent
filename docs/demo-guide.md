@@ -56,8 +56,9 @@ At the end it reads the order back with the total and delivery time, confirms, s
 ## Known limits
 
 - It speaks English. Short Urdu words like "jee" and "nahi" are understood; long Urdu sentences may not be.
-- Replies start about 2.5–3 seconds after you stop speaking. When it is writing down a price or fee it first says
-  a short "Okay." (about 2 seconds), then the rest a moment later. Its hearing and voice run on a laptop CPU and the
-  model is a free tier; an occasional slow model answer can make one reply take 4–5 seconds.
+- Replies start about 3.5–4 seconds after you stop speaking. When it is writing down a price or fee it first says
+  a short "Okay." (about 3 seconds), then the rest a moment later. Its hearing (a mid-size Whisper model, chosen
+  because it hears real voices much better) and its voice run on a laptop CPU, and the model is a free tier; an
+  occasional slow model answer can make one reply take 5–6 seconds.
 - It runs on free tiers, so heavy use in one day can hit a daily limit.
 - Occasionally it may ask something twice. Answer as staff would; it is still being tuned.

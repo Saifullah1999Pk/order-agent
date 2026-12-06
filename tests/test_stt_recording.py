@@ -58,3 +58,18 @@ def test_recordings_are_not_tracked_by_git():
 
     ignored = (Path(__file__).resolve().parent.parent / ".gitignore").read_text(encoding="utf-8").split()
     assert "recordings/" in ignored
+
+
+def test_the_bot_hears_with_whisper_small_by_default(no_model_load):
+    """Saif's recorded browser call (2026-12-06): base heard "2 tags" for "no tax", "the tutorial is" for "the total
+    is" and lost a karahi/pulao line; small got them right (2.1 s a line against 0.7 s). medium and large-v3-turbo
+    wrote rupee amounts as dollars ("$18.50" for 1850) and took 5-8 s."""
+    assert Settings(google_api_key="g").whisper_model == "small"
+    assert build_stt(Settings(google_api_key="g"))._settings.model == "small"
+    assert build_stt(Settings(google_api_key="g", whisper_model="base"))._settings.model == "base"
+
+
+def test_the_whisper_model_is_read_from_the_environment(monkeypatch):
+    monkeypatch.setenv("GOOGLE_API_KEY", "g")
+    monkeypatch.setenv("ORDER_AGENT_WHISPER_MODEL", "base")
+    assert load_settings().whisper_model == "base"

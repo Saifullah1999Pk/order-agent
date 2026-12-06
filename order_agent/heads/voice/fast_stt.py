@@ -18,7 +18,7 @@ from loguru import logger
 from openai import AsyncOpenAI
 from pipecat.audio.utils import pcm_to_wav
 from pipecat.frames.frames import Frame, TranscriptionFrame
-from pipecat.services.whisper.stt import Model, WhisperSTTService
+from pipecat.services.whisper.stt import WhisperSTTService
 from pipecat.utils.time import time_now_iso8601
 
 from order_agent.config import Settings
@@ -107,8 +107,9 @@ class HedgedWhisperSTTService(WhisperSTTService):
 
 def build_stt(settings: Settings) -> WhisperSTTService:
     """Groq first with local Whisper as the hedge when a Groq key is set and the setting allows; else local only.
-    Local Whisper "base" with int8 keeps CPU latency low; it stays loaded, so the hedge has no load delay."""
-    local = {"device": "cpu", "compute_type": "int8", "settings": WhisperSTTService.Settings(model=Model.BASE.value)}
+    Local Whisper (settings.whisper_model, "small" by default) with int8 on the CPU; it stays loaded, so the hedge has
+    no load delay."""
+    local = {"device": "cpu", "compute_type": "int8", "settings": WhisperSTTService.Settings(model=settings.whisper_model)}
     if settings.save_audio:
         local["save_dir"] = settings.save_audio
     if settings.stt == "groq" and settings.groq_api_key:
