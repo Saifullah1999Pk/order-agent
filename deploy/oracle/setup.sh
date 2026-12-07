@@ -32,6 +32,28 @@ install_packages() {
   fi
 }
 
+fetch_kokoro() {
+  # Pipecat would download these itself, but straight to the final name: a dropped connection leaves a cut-off
+  # model that looks complete, and the bot fails on every start (seen in the ARM test, 2026-12-08). Here a file
+  # is resumed and retried, size-checked against the server, and only then given the name Pipecat looks for.
+  local dir="$HOME/.cache/pipecat/kokoro-onnx" base="https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
+  local name want have
+  mkdir -p "$dir"
+  for name in kokoro-v1.0.onnx voices-v1.0.bin; do
+    want=$(curl -fsSIL "$base/$name" | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }')
+    have=$(stat -c %s "$dir/$name" 2>/dev/null || echo 0)
+    [ "$want" -gt 0 ] && [ "$have" = "$want" ] && continue
+    rm -f "$dir/$name"
+    curl -fL --retry 10 --retry-all-errors --retry-delay 3 -C - -o "$dir/$name.part" "$base/$name"
+    have=$(stat -c %s "$dir/$name.part")
+    if [ "$want" -gt 0 ] && [ "$have" != "$want" ]; then
+      echo "$name: got $have bytes, expected $want. Run this script again to resume." >&2
+      exit 1
+    fi
+    mv "$dir/$name.part" "$dir/$name"
+  done
+}
+
 install_app() {
   step "The app ($BRANCH)"
   if [ -d "$APP_DIR/.git" ]; then
@@ -45,6 +67,7 @@ install_app() {
   "$UV" sync --frozen --no-dev
 
   step "Speech models (downloaded once, so the first call does not wait for them)"
+  fetch_kokoro
   PYTHONIOENCODING=utf-8 "$UV" run --frozen --no-dev python - <<'PY'
 from faster_whisper import WhisperModel
 from pipecat.services.kokoro.tts import KokoroTTSService
