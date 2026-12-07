@@ -95,6 +95,8 @@ Open http://localhost:7860/client/, click **Connect** and answer like a restaura
 - `ORDER_BRIEF=path.yaml` picks the order brief. The default is `briefs/example.yaml`.
 - Each call writes a report to `reports/`.
 
+To let someone call it from their own browser, put it on a free Oracle Cloud server: see [docs/deployment.md](docs/deployment.md).
+
 ### Run the eval suite
 
 Start Ollama for the simulated restaurant, once per session. On Windows, in PowerShell:
@@ -300,7 +302,8 @@ order_agent/
 briefs/                order briefs
 evals/                 scenarios, expected outcomes, model configs, committed evidence
 specs/                 feature spec, plan, tasks and contracts (specs/001-headless-mvc/); .specify/ holds the spec tooling
-docs/                  design spec, implementation plan, results write-up
+docs/                  design spec, implementation plan, results write-up, deployment guide
+deploy/oracle/         setup.sh: installs and runs the bot on an Oracle Cloud Always Free VM
 spike/                 early go/no-go experiment (kept as evidence)
 tests/                 unit tests
 ```
