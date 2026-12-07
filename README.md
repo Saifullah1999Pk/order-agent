@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 1223 passing |
+| Unit tests | 1243 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -236,7 +236,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/voice/tools.py` | Voice head | Pipecat tool schemas built from the Controller's specs |
 | `order_agent/heads/voice/llm_factory.py` | Voice head | Builds the agent's LLM (Gemini, Groq or Ollama); with `ORDER_AGENT_BACKUP_LLM=groq`, Gemini gets a Groq backup (off by default: Groq is for testing) |
 | `order_agent/heads/voice/failover.py` | Voice head | The optional backup LLM: a Gemini request that still fails after its retries moves the call to Groq, which answers the unanswered line (off unless `ORDER_AGENT_BACKUP_LLM=groq`) |
-| `order_agent/heads/voice/fast_stt.py` | Voice head | Speech to text: local Whisper by default; with `ORDER_AGENT_STT=groq`, Groq's hosted Whisper first (about 0.2 s) with local Whisper as the fallback |
+| `order_agent/heads/voice/fast_stt.py` | Voice head | Speech to text: local Whisper by default; with `ORDER_AGENT_STT=groq`, Groq's hosted Whisper first (about 0.2 s) with local Whisper as the fallback; `ORDER_AGENT_SAVE_AUDIO=recordings` saves every segment heard (WAV + text, git-ignored) to compare recognisers on a real voice |
 | `order_agent/heads/voice/acknowledge.py` | Voice head | Queues the controller's "Okay." to the TTS while a turn's tools run (`ORDER_AGENT_ACK=off` to turn it off; off in scored runs) |
 | `order_agent/heads/voice/probe.py` | Voice head | Gemini availability probe run before the call |
 | `order_agent/heads/http_api/app.py` | HTTP head | The FastAPI app: sessions, actions, transcript, report |

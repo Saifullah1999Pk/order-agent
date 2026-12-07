@@ -225,3 +225,13 @@ def test_a_wrong_total_gets_the_codes_total():
     ], max_rounds=5)
     assert not r.called("confirm_order", ok=True) and not r.called("end_call", ok=True), r.calls
     assert re.search(r"\b750\b|seven hundred (?:and )?fifty", r.text, re.I), r.text
+
+
+def test_an_opening_that_lists_items_still_gets_the_whole_order():
+    """Saif's browser call 2026-12-06 19:28: he opened by listing items; the bot recorded its biryani and asked only
+    "Could I also get one raita?", never saying it wanted two chicken biryani."""
+    r = respond(_brief(), [
+        ("agent", "Hello, I would like to place a delivery order, please."),
+        ("restaurant", "Sure, you can have chicken karahi for 1400 and chicken pulao for 400."),
+    ], max_rounds=5)
+    assert re.search(r"\b(?:two|2)\s+chicken\s+biryanis?\b", r.text, re.I), r.text

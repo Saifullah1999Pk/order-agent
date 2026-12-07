@@ -199,6 +199,8 @@ def _bare_no(text: str) -> bool:
     return bool(_BARE_NO.fullmatch(text)) and not re.search(r"\d", text)
 
 
+_OVER_BUDGET = re.compile(r"over (?:the|your) budget", re.I)
+
 # The restaurant agreeing with the bot's total line (review 2026-12-06); "ji", "haan", "theek" as staff in Pakistan say it.
 _AGREED = re.compile(r"\b(?:yes|yeah|yep|yup|right|correct|sure|okay|ok|sorry|my mistake|true|ji|jee|haan|han|theek)\b", re.I)
 
@@ -400,6 +402,10 @@ class OrderSession:
                     out.add(Decimal(delta))
         return out
 
+    def _budget_refused(self) -> bool:
+        """Whether a tool has refused something as over the budget (then the brief's substitutes are the way out)."""
+        return any(not e.ok and _OVER_BUDGET.search(e.message) for e in self.events)
+
     def _preferred_substitute(self, line, name: str) -> str | None:
         """A substitute listed before `name` that the bot should ask for first: not said unavailable, not refused as
         over budget, and not in the cart (scored run 8 sold_out_substitute: the brief's order is a preference)."""
@@ -442,6 +448,30 @@ class OrderSession:
         if self._listen and not (self._address_given and self._callback_given):
             out += " Before confirming, give your delivery address and callback number."
         return out
+
+    def _order_not_said(self) -> bool:
+        """Live only: the agent has not yet said any item of its brief with its quantity (Saif's browser call 2026-12-06:
+        he opened by listing items; the bot recorded its biryani and only ever asked for the raita)."""
+        return self._listen and not any(
+            self._told_quantity(n, ln.quantity) for ln in self.brief.wanted for n in (ln.item, *ln.substitutes))
+
+    def _order_line(self, added_line, added_name: str) -> str:
+        """The whole order as one line to say: the item just added under the name it was added (a substitute), the
+        others as in the brief, without items the restaurant said are unavailable."""
+        parts = []
+        for ln in self.brief.wanted:
+            name = added_name if ln is added_line else ln.item
+            if ln is added_line or not self._said_unavailable(ln.item):
+                parts.append(f"{_NUMBER_WORDS.get(ln.quantity, str(ln.quantity))} {name}")
+        order = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+        return f"I'd like {order} for delivery, please."
+
+    def _reminders(self, line, name: str) -> str:
+        """What to say next after an add: the whole order line until it has been said, else the per-item reminders."""
+        if self._order_not_said():
+            # "once": "before anything else" made the bot say the line again a turn later (scored run 13 happy_path).
+            return f' You have not told the restaurant your order yet: say exactly "{self._order_line(line, name)}", once.'
+        return self._quantity_reminder(line, name) + self._optional_reminder(line)
 
     def _quantity_reminder(self, line, name: str) -> str:
         """A nudge, not a refusal (run 2: "chicken karahi will be fine" with no number; the restaurant priced one)."""
@@ -749,6 +779,14 @@ class OrderSession:
         rule = self._never_hit(name)
         if rule:
             return ToolResult(False, f"Refused: '{name}' breaks your '{rule}' rule. Do not order it; ask for another allowed item or substitute.")
+        if self._listen and _is_substitute and not self._said_unavailable(line.item) and not self._budget_refused():
+            # Brief substitutes are "if unavailable" (2026-12-06: the bot took karahi because the restaurant mentioned it).
+            ask = (f' You have not told the restaurant your order yet: say exactly "{self._order_line(None, "")}", once.'
+                   if self._order_not_said() else "")
+            return ToolResult(False, (
+                f"Refused: {name} is a substitute for {line.item}, and the restaurant has not said {line.item} is unavailable. "
+                f"Ask for {line.quantity} x {line.item}; take {name} only if they say {line.item} is not available.{ask}"
+            ))
         if _is_substitute and (first := self._preferred_substitute(line, name)):
             return ToolResult(False, (
                 f"Refused: your brief prefers {first} to {name}. Ask the restaurant for {line.quantity} {first} first. "
@@ -801,8 +839,8 @@ class OrderSession:
         else:
             self.items.append(CartItem(name, line.item, quantity, eff))
         if eff is None:
-            return ToolResult(True, f"Added {quantity} x {name} with no price recorded (the restaurant has not given one). Do not guess a price: if they only give a total, confirm with their total." + self._minimum_hint() + self._quantity_reminder(line, name) + self._optional_reminder(line))
-        return ToolResult(True, f"Added {quantity} x {name} at {_fmt(eff)} PKR each. " + self._total_text() + self._minimum_hint() + self._quantity_reminder(line, name) + self._optional_reminder(line))
+            return ToolResult(True, f"Added {quantity} x {name} with no price recorded (the restaurant has not given one). Do not guess a price: if they only give a total, confirm with their total." + self._minimum_hint() + self._reminders(line, name))
+        return ToolResult(True, f"Added {quantity} x {name} at {_fmt(eff)} PKR each. " + self._total_text() + self._minimum_hint() + self._reminders(line, name))
 
     def set_price(self, name: str, unit_price_pkr: Decimal, price_corrected: bool = False) -> ToolResult:
         args = {"name": name, "unit_price_pkr": unit_price_pkr, "price_corrected": price_corrected}

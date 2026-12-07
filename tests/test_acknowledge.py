@@ -142,3 +142,16 @@ def test_a_filler_only_sentence_after_an_acknowledgement_is_dropped(brief, tmp_p
     c.acknowledgement(["add_item"])
     assert c.after_acknowledgement("Okay.") == ""
     assert c.after_acknowledgement("Okay, and the delivery time?") == "And the delivery time?"
+
+
+def test_the_acknowledgement_is_not_written_to_the_llm_context(brief, tmp_path):
+    """Saif's browser call 2026-12-07 00:22 (bot log browser_call7): after "Okay." the model's own reply ("I'd like two
+    chicken biryani and one raita ...") was missing from its context. Offline repro: a TTSSpeakFrame written to the
+    context ends with LLMAssistantPushAggregationFrame, which closes the assistant turn the model's reply belongs to, so
+    the reply's text is dropped. Kept out of the context, the utterance sends no such frame and the reply is kept."""
+    llm, tts, c = _FakeLLM(), _FakeTTS(), _controller(brief, tmp_path)
+    attach_acknowledgement(llm, tts, c)
+    (handler,) = llm.handlers["on_function_calls_started"]
+    asyncio.run(handler(llm, [SimpleNamespace(function_name="add_item")]))
+    (frame,) = [f for f in tts.frames if isinstance(f, TTSSpeakFrame)]
+    assert frame.append_to_context is False

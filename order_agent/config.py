@@ -28,6 +28,9 @@ class Settings(BaseModel):
     reports_dir: Path = Path("reports")
     brief_path: Path = Path("briefs/example.yaml")
     call_time: datetime | None = None
+    # Local Whisper model: "small" heard Saif's real voice far better than "base" (2026-12-06), at about 2 s a line.
+    whisper_model: str = "small"
+    save_audio: Path | None = None  # a folder: save every segment the bot hears (WAV + text), to test recognisers
 
 
 def require_google_key(settings: Settings) -> str:
@@ -54,6 +57,8 @@ def load_settings() -> Settings:
         "reports_dir": os.getenv("ORDER_REPORTS_DIR"),
         "brief_path": os.getenv("ORDER_BRIEF"),
         "call_time": os.getenv("ORDER_CALL_TIME"),
+        "save_audio": os.getenv("ORDER_AGENT_SAVE_AUDIO"),
+        "whisper_model": os.getenv("ORDER_AGENT_WHISPER_MODEL"),
     }
     return Settings(**{k: v for k, v in values.items() if v})
 
