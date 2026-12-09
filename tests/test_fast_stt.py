@@ -8,6 +8,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from pipecat.frames.frames import TranscriptionFrame
 from pipecat.services.whisper.stt import WhisperSTTService
 
 from order_agent.config import Settings, load_settings
@@ -147,3 +148,50 @@ def test_echo_guard_works_with_menu_hint(brief):
 def test_build_stt_prompts_local_whisper_with_menu_names(brief, no_model_load):
     stt = build_stt(Settings(google_api_key="g"), brief, ["seekh kebab", "naan"])
     assert stt._settings.initial_prompt == "Restaurant order: seekh kebab, naan."
+
+
+def _menu_hint(brief, restaurant_id: str) -> str:
+    from pathlib import Path
+
+    from order_agent.model.restaurant import load_restaurant
+
+    path = Path(__file__).resolve().parents[1] / "restaurants" / f"{restaurant_id}.yaml"
+    return stt_hint(brief, load_restaurant(path).item_names())
+
+
+def test_menu_hint_keeps_replies_that_only_name_dishes(brief):
+    """Final review #2: a restaurant listing a few dishes is not the menu hint coming back."""
+    bundu, crumble = _menu_hint(brief, "bundu_khan"), _menu_hint(brief, "crumble")
+    assert not echoes_hint("Chicken tikka, malai boti, mutton seekh kabab.", bundu, menu=True)
+    assert not echoes_hint("Chocolate chip cookie, double chocolate cookie and peanut butter cookie.", crumble, menu=True)
+
+
+def test_menu_hint_still_drops_a_near_verbatim_echo(brief):
+    bundu, crumble = _menu_hint(brief, "bundu_khan"), _menu_hint(brief, "crumble")
+    assert echoes_hint(bundu, bundu, menu=True)
+    assert echoes_hint("Restaurant order: chicken tikka, malai boti, naan.", bundu, menu=True)  # the prefix words
+    assert echoes_hint(  # no prefix, but nearly every hint word
+        "chocolate chip cookie, double chocolate cookie, oatmeal raisin cookie, peanut butter cookie, fudge brownie, "
+        "walnut brownie, oreo shake, mango shake", crumble, menu=True)
+
+
+def test_fixed_hint_echo_rule_unchanged(brief):
+    hint = stt_hint(brief)
+    assert echoes_hint("chicken biryani chicken karahi", hint)
+    assert echoes_hint("chicken biryani chicken karahi", hint, menu=False)
+
+
+def test_menu_stt_keeps_names_only_reply(brief, no_model_load, monkeypatch):
+    stt = build_stt(Settings(google_api_key="g"), brief, ["chicken tikka", "malai boti", "mutton seekh kabab", "beef seekh kabab",
+                                                          "naan", "roghni naan", "dal makhani", "sweet lassi"])
+
+    async def fake(self, audio):
+        yield TranscriptionFrame("Chicken tikka, malai boti, mutton seekh kabab.", "u", "t")
+        yield TranscriptionFrame("Restaurant order: chicken tikka, malai boti, naan.", "u", "t")
+
+    monkeypatch.setattr(WhisperSTTService, "run_stt", fake)
+
+    async def run():
+        return [f.text async for f in stt.run_stt(b"\x00\x00" * 1600)]
+
+    assert asyncio.run(run()) == ["Chicken tikka, malai boti, mutton seekh kabab."]

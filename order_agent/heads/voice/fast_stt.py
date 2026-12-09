@@ -120,11 +120,23 @@ def stt_hint(brief: OrderBrief, menu_names: list[str] | None = None) -> str:
     return f"Restaurant order: {', '.join(unique)}." if unique else "Restaurant order."
 
 
-def echoes_hint(text: str, hint: str) -> bool:
-    """Whether a transcript is only the hint coming back (four or more words, nearly all of them hint words)."""
+_HINT_PREFIX = re.compile(r"\brestaurant\s+order\b")
+
+
+
+
+def echoes_hint(text: str, hint: str, menu: bool = False) -> bool:
+    """Whether a transcript is only the hint coming back (four or more words, nearly all of them hint words). With a
+    menu hint, a restaurant naming a few of its dishes is all hint words too (final review: "Chicken tikka, malai
+    boti, mutton seekh kabab." was dropped), so it is an echo only when it also has the hint's "restaurant order"
+    prefix or reproduces at least 70% of the hint's distinct words."""
     hint_words = set(re.findall(r"[a-z]+", hint.lower()))
     words = re.findall(r"[a-z]+", text.lower())
-    return len(words) >= 4 and sum(w in hint_words for w in words) >= 0.9 * len(words)
+    if not (len(words) >= 4 and sum(w in hint_words for w in words) >= 0.9 * len(words)):
+        return False
+    if not menu:
+        return True
+    return bool(_HINT_PREFIX.search(" ".join(words))) or len(hint_words & set(words)) >= 0.7 * len(hint_words)
 
 
 def build_stt(settings: Settings, brief: OrderBrief, menu_names: list[str] | None = None) -> WhisperSTTService:
@@ -138,19 +150,21 @@ def build_stt(settings: Settings, brief: OrderBrief, menu_names: list[str] | Non
         return cls(groq_api_key=settings.groq_api_key, settings=WhisperSTTService.Settings(model=settings.whisper_model), **local)
     hint = stt_hint(brief, menu_names)
     cls = RecordingLocalWhisperSTTService if settings.save_audio else LocalWhisperSTTService
-    return cls(hint=hint, settings=WhisperSTTService.Settings(model=settings.whisper_model, initial_prompt=hint), **local)
+    return cls(hint=hint, menu=menu_names is not None,
+               settings=WhisperSTTService.Settings(model=settings.whisper_model, initial_prompt=hint), **local)
 
 
 class DropsEchoedHint:
     """Drops a transcript that is only the prompt coming back, so the bot never hears words nobody said."""
 
-    def __init__(self, *, hint: str, **kwargs) -> None:
+    def __init__(self, *, hint: str, menu: bool = False, **kwargs) -> None:
         super().__init__(**kwargs)
         self._hint = hint
+        self._menu = menu  # a menu hint (menu mode) uses the stricter echo test
 
     async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame, None]:
         async for frame in super().run_stt(audio):
-            if isinstance(frame, TranscriptionFrame) and echoes_hint(frame.text, self._hint):
+            if isinstance(frame, TranscriptionFrame) and echoes_hint(frame.text, self._hint, self._menu):
                 logger.warning(f"Dropped a transcript that only echoes the prompt: {frame.text!r}")
                 continue
             yield frame
