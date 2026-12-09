@@ -1,4 +1,5 @@
-"""Menu mode: which dishes are on the menu as heard, so the agent never plans a dish from its own general knowledge.
+"""Menu mode: which dishes are on the menu as heard, so the agent never plans a dish from its own general knowledge,
+and the checks on the agent's plan (plan_refusal) before it becomes the brief's order.
 
 A dish is on the menu as heard when a restaurant line offered it, or when the agent asked about it by name and the
 restaurant's next answer affirmed it ("Do you have chicken karahi?" / "Yes, nine hundred"). Restaurant lines are
@@ -23,7 +24,9 @@ Must not import rules.py: the rules engine imports this module.
 """
 
 import re
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 
 from order_agent.model.matching import mentions_unavailable, normalise
 from order_agent.model.spoken_numbers import amounts_in
@@ -360,3 +363,70 @@ class HeardMenu:
         if live([at for at, dish in self._affirmed if dish == target]):
             return None
         return not_offered
+
+
+@dataclass(frozen=True)
+class PlanLine:
+    """One item of the agent's plan: the name as the restaurant said it, and a price only if the restaurant said it."""
+
+    name: str
+    quantity: int
+    unit_price_pkr: Decimal | None = None
+    optional: bool = False
+    substitutes: tuple[str, ...] = ()
+
+
+MAX_PLAN_QUANTITY = 10
+
+
+def plan_refusal(
+    lines: list[PlanLine],
+    menu: HeardMenu,
+    budget: Decimal,
+    avoid_rule: Callable[[str], str | None],
+    unheard_price: Callable[[Decimal], str | None],
+    price_lock: Mapping[frozenset[str], tuple[str, Decimal]],
+) -> str | None:
+    """Why a plan is refused, or None to accept it. The rules engine passes its own checks in: `avoid_rule` (the
+    brief's avoid rule a name breaks, as add_item checks it), `unheard_price` (the refusal for a price the restaurant
+    has not said) and the prices the restaurant already stated (the price lock)."""
+    if not isinstance(lines, list) or not lines:
+        return "Refused: the plan is empty. Choose at least one item the restaurant offered, then call plan_order."
+    seen: set[frozenset[str]] = set()
+    for line in lines:
+        if not isinstance(line, PlanLine) or not isinstance(line.name, str):
+            return "Refused: each item in the plan needs a name and a quantity."
+        quantity = line.quantity
+        if not isinstance(quantity, int) or isinstance(quantity, bool) or not 1 <= quantity <= MAX_PLAN_QUANTITY:
+            return (f"Refused: the quantity of '{line.name}' must be a whole number from 1 to {MAX_PLAN_QUANTITY}. "
+                    "Plan a quantity in that range.")
+        for name in (line.name, *line.substitutes):
+            key = normalise(name)
+            if key in seen:
+                return f"Refused: '{name}' is in the plan twice. List each item once, with its full quantity."
+            seen.add(key)
+            if rule := avoid_rule(name):
+                return f"Refused: '{name}' breaks your '{rule}' rule. Do not plan it; choose another item."
+            if reason := menu.check(name):
+                return f"Refused: {reason}"
+        price = line.unit_price_pkr
+        if price is None:
+            continue
+        if not isinstance(price, Decimal) or not price.is_finite() or price <= 0:
+            return (f"Refused: the price of '{line.name}' must be a number greater than zero. Leave the price out if "
+                    "the restaurant has not said it.")
+        if refusal := unheard_price(price):
+            return refusal
+        locked = price_lock.get(normalise(line.name))
+        if locked and locked[1] != price:
+            return (f"Refused: the restaurant already said {locked[0]} is {locked[1]:f} PKR. Plan it at that price, or "
+                    "leave the price out.")
+    if all(line.optional for line in lines):
+        return "Refused: every item in the plan is optional. Plan at least one item as not optional."
+    required = [line for line in lines if not line.optional]
+    if all(line.unit_price_pkr is not None for line in required):
+        cost = sum((line.quantity * line.unit_price_pkr for line in required), Decimal(0))
+        if cost > budget:
+            return (f"Refused: Plan costs Rs {cost:f} before fees; your budget is Rs {budget:f}. "
+                    "Choose fewer or cheaper items.")
+    return None

@@ -11,8 +11,9 @@ from math import ceil
 from decimal import Decimal
 from typing import Literal
 
-from order_agent.model.brief import OrderBrief
+from order_agent.model.brief import OrderBrief, WantedLine
 from order_agent.model.matching import clauses, match_line, mentions_unavailable, normalise  # mentions_unavailable: re-exported
+from order_agent.model.planning import HeardMenu, PlanLine, plan_refusal
 from order_agent.model.spoken_numbers import amounts_in
 
 
@@ -203,6 +204,11 @@ def _closed(state: str, what: str) -> ToolResult:
     return ToolResult(False, f"Refused: the order is already {state}; {what} can no longer change.")
 
 
+# Menu mode (a goal instead of a fixed list): the cart tools wait for an accepted plan_order.
+PLAN_FIRST = "Refused: Make a plan first: ask what they have, then call plan_order."
+FIXED_ORDER = "Refused: Your order is already fixed by your brief."
+
+
 class OrderSession:
     def __init__(self, brief: OrderBrief, now: datetime, listen: bool = False, clock: Callable[[], datetime] | None = None):
         self.brief = brief
@@ -227,6 +233,8 @@ class OrderSession:
         self._silent_end_refused = False  # spec 009 FR-003: refused once, never twice
         self._floor_asked_at: int | None = None  # restaurant lines when asked to reconcile a price with its total (run 6)
         self._quote_conflict_noted = False  # an over-budget price next to a total within budget: asked once (2026-12-04)
+        self._menu = HeardMenu()  # menu mode: the dishes the restaurant offered or affirmed (fed by hear / agent_said)
+        self._planned = False  # menu mode: plan_order has been accepted, so brief.wanted is the plan
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -261,8 +269,19 @@ class OrderSession:
     def listening(self) -> bool:
         return self._listen
 
+    @property
+    def planned(self) -> bool:
+        """Menu mode: whether plan_order has been accepted (then brief.wanted is the plan)."""
+        return self._planned
+
+    def _plan_first(self) -> ToolResult | None:
+        """Menu mode: the refusal for a cart tool used before a plan was accepted."""
+        return ToolResult(False, PLAN_FIRST) if self.brief.menu_mode and not self._planned else None
+
     def agent_said(self, text: str) -> None:
         """Note whether a line the agent said gives its delivery address or callback number (spec 006)."""
+        if self.brief.menu_mode:
+            self._menu.agent_said(text)
         self._agent_lines.append(text)
         if self.state == "confirmed" and text.strip():
             self._spoke_after_confirm = True  # spec 009
@@ -284,6 +303,8 @@ class OrderSession:
 
     def hear(self, text: str) -> None:
         """Record every amount in a line the restaurant said (cumulative for the call)."""
+        if self.brief.menu_mode:
+            self._menu.restaurant_said(text)
         self._heard |= amounts_in(text)
         self._restaurant_lines += 1
         self._lines.append(text)
@@ -615,7 +636,7 @@ class OrderSession:
 
     def _minimum_hint(self) -> str:
         """Tell the bot exactly what to add to reach the minimum ('' if there is no shortfall)."""
-        if not self._below_minimum():
+        if not self._below_minimum() or self._plan_first():  # menu mode before a plan: nothing to judge yet
             return ""
         food = self._items_total()
         shortfall = self.minimum_order_pkr - food
@@ -741,6 +762,52 @@ class OrderSession:
 
     # -- tools -------------------------------------------------------------
 
+    def plan_order(self, lines: list[PlanLine]) -> ToolResult:
+        items = [
+            {"name": ln.name, "quantity": ln.quantity, "unit_price_pkr": ln.unit_price_pkr, "optional": ln.optional,
+             "substitutes": list(ln.substitutes)} if isinstance(ln, PlanLine) else ln
+            for ln in lines
+        ] if isinstance(lines, list) else lines
+        return self._record("plan_order", {"items": items}, self._plan_order(lines))
+
+    def _unheard_price(self, price: Decimal) -> str | None:
+        refusal = self._ungrounded(price, "price")
+        return refusal.message if refusal else None
+
+    def _plan_order(self, lines: list[PlanLine]) -> ToolResult:
+        """Menu mode: the checked plan becomes brief.wanted, and the rules below run on it as on a fixed brief."""
+        if not self.brief.menu_mode:
+            return ToolResult(False, FIXED_ORDER)
+        if self.state != "open":
+            return _closed(self.state, "the order")
+        refusal = plan_refusal(lines, self._menu, self.brief.budget_pkr, self._never_hit, self._unheard_price,
+                               self._price_lock)
+        if refusal:
+            return ToolResult(False, refusal)
+        self.brief = self.brief.model_copy(update={"wanted": [
+            WantedLine(item=ln.name, quantity=ln.quantity, substitutes=list(ln.substitutes), optional=ln.optional)
+            for ln in lines
+        ]})
+        self._planned = True
+        for ln in lines:
+            if ln.unit_price_pkr is not None:
+                self._price_lock[normalise(ln.name)] = (ln.name, ln.unit_price_pkr)  # as add_item would lock it
+        dropped = []
+        for item in list(self.items):  # a re-plan: cart items no longer in the plan go
+            matched = match_line(self.brief, item.name)
+            if matched is None:
+                self.items.remove(item)
+                dropped.append(item.name)
+            else:
+                item.line_item = matched[0].item
+        order = ", ".join(f"{ln.quantity} x {ln.name}" for ln in lines if not ln.optional)
+        optional = ", ".join(f"{ln.quantity} x {ln.name}" for ln in lines if ln.optional)
+        message = f"Plan accepted. Your order is now: {order}" + (f" (optional: {optional})" if optional else "")
+        message += ". Say it to the restaurant, then add each item with add_item."
+        if dropped:
+            message += f" Removed from the cart, as no longer in your plan: {', '.join(dropped)}."
+        return ToolResult(True, message)
+
     def add_item(self, name: str, quantity: int, unit_price_pkr: Decimal | None = None, price_corrected: bool = False) -> ToolResult:
         args = {"name": name, "quantity": quantity, "unit_price_pkr": unit_price_pkr, "price_corrected": price_corrected}
         return self._record("add_item", args, self._add_item(name, quantity, unit_price_pkr, price_corrected))
@@ -748,6 +815,8 @@ class OrderSession:
     def _add_item(self, name: str, quantity: int, price: Decimal | None, corrected: bool = False) -> ToolResult:
         if self.state != "open":
             return _closed(self.state, "the cart")
+        if refusal := self._plan_first():
+            return refusal
         if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 1:
             return ToolResult(False, "Refused: quantity must be a whole number of at least 1. Ask the restaurant how many they mean.")
         if price is not None and (not isinstance(price, Decimal) or not price.is_finite() or price <= 0):
@@ -834,6 +903,8 @@ class OrderSession:
     def _set_price(self, name: str, price: Decimal, corrected: bool = False) -> ToolResult:
         if self.state != "open":
             return _closed(self.state, "prices")
+        if refusal := self._plan_first():
+            return refusal
         if not isinstance(price, Decimal) or not price.is_finite() or price <= 0:
             return ToolResult(False, "Refused: the unit price must be a number greater than zero. Ask the restaurant to repeat the price per unit.")
         if refusal := self._ungrounded(price, "price"):
@@ -864,6 +935,8 @@ class OrderSession:
     def _remove_item(self, name: str) -> ToolResult:
         if self.state != "open":
             return _closed(self.state, "the cart")
+        if refusal := self._plan_first():
+            return refusal
         target = normalise(name)
         for item in self.items:
             if normalise(item.name) == target:
@@ -1009,6 +1082,8 @@ class OrderSession:
     def _confirm_order(self, quoted: Decimal, minutes: int, restaurant_items: list[tuple[str, int]] | None = None) -> ToolResult:
         if self.state != "open":
             return _closed(self.state, "the order")
+        if refusal := self._plan_first():
+            return refusal
         if not isinstance(quoted, Decimal) or not quoted.is_finite() or quoted <= 0:
             return ToolResult(False, "Refused: the quoted total must be a number greater than zero. Ask the restaurant to repeat the total.")
         if not self._agreed_to_total_line(quoted) and (refusal := self._ungrounded(quoted, "total")):
