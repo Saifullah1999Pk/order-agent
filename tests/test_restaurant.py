@@ -77,3 +77,25 @@ def test_bad_id_refused(tmp_path):
     (tmp_path / "Bad-Name.yaml").write_text("name: X\n", encoding="utf-8")
     with pytest.raises(ValueError, match="Bad-Name"):
         load_restaurant(tmp_path / "Bad-Name.yaml")
+
+
+def test_brief_from_restaurant():
+    from datetime import datetime
+
+    from order_agent.model.restaurant import SAMPLE_CUSTOMER, brief_from_restaurant
+
+    restaurant = load_restaurant(Path("restaurants/bundu_khan.yaml"))
+    goal = restaurant.goal.model_copy(update={"avoid": ["beef", "fish"]})
+    now = datetime(2026, 12, 9, 19, 0)
+    brief = brief_from_restaurant(restaurant, goal, now)
+    assert brief.menu_mode and brief.wanted == [] and brief.notes == ""
+    assert brief.goal == goal.what
+    assert brief.restaurant == restaurant.name
+    assert brief.budget_pkr == goal.budget_pkr
+    assert brief.deliver_by == goal.deliver_by
+    assert brief.never == {"beef": ["beef"], "fish": ["fish"]}
+    assert brief.call_time == now
+    assert brief.customer_name == "Ali Raza"
+    assert brief.callback_number == "0300-0000000"
+    assert brief.delivery_address == "House 12, Street 4, F-7/2, Islamabad"
+    assert SAMPLE_CUSTOMER["customer_name"] == "Ali Raza"

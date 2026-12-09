@@ -1,14 +1,14 @@
 """A restaurant: its menu, fees, and a ready-made goal for the order page."""
 
 import re
-from datetime import time
+from datetime import datetime, time
 from decimal import Decimal
 from pathlib import Path
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
 
-from order_agent.model.brief import parse_yaml_time
+from order_agent.model.brief import OrderBrief, parse_yaml_time
 
 _ID_PATTERN = re.compile(r"^[a-z0-9_]+$")
 
@@ -101,3 +101,27 @@ def list_restaurants(folder: Path = Path("restaurants")) -> list[Restaurant]:
         except Exception as exc:
             raise ValueError(f"{path.name}: {exc}") from exc
     return sorted(found, key=lambda r: r.name)
+
+
+SAMPLE_CUSTOMER = {
+    "customer_name": "Ali Raza",
+    "callback_number": "0300-0000000",
+    "delivery_address": "House 12, Street 4, F-7/2, Islamabad",
+}
+
+
+def brief_from_restaurant(
+    restaurant: Restaurant, goal: GoalInput, now: datetime
+) -> OrderBrief:
+    """A menu-mode brief: the bot picks the dishes to meet the goal."""
+    return OrderBrief(
+        **SAMPLE_CUSTOMER,
+        goal=goal.what,
+        restaurant=restaurant.name,
+        wanted=[],
+        budget_pkr=goal.budget_pkr,
+        never={name: [name] for name in goal.avoid},
+        deliver_by=goal.deliver_by,
+        call_time=now,
+        notes="",
+    )

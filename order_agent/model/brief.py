@@ -5,7 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 def parse_yaml_time(value):
@@ -33,12 +33,26 @@ class OrderBrief(BaseModel):
     customer_name: str
     callback_number: str
     delivery_address: str
-    wanted: list[WantedLine] = Field(min_length=1)
+    wanted: list[WantedLine] = []
     budget_pkr: Decimal = Field(gt=0)
     never: dict[str, list[str]]
     deliver_by: time
     call_time: datetime | None = None
     notes: str = ""
+    goal: str = ""
+    restaurant: str = ""
+
+    @model_validator(mode="after")
+    def _wanted_or_goal(self):
+        if self.wanted and self.goal:
+            raise ValueError("give a wanted list or a goal, not both")
+        if not self.wanted and not self.goal:
+            raise ValueError("give a non-empty wanted list or a goal")
+        return self
+
+    @property
+    def menu_mode(self) -> bool:
+        return bool(self.goal)
 
     @field_validator("budget_pkr", mode="before")
     @classmethod

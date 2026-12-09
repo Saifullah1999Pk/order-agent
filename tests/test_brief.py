@@ -74,3 +74,40 @@ def test_quoted_deliver_by_still_works(tmp_path):
 def test_invalid_deliver_by_rejected(tmp_path, bad):
     with pytest.raises(ValidationError):
         load_brief(_write_with_deliver_by(tmp_path, bad))
+
+
+def _menu_mode_data() -> dict:
+    data = _data()
+    data["wanted"] = []
+    data["goal"] = "dinner for two, nothing too spicy"
+    data["restaurant"] = "Bundu Khan"
+    return data
+
+
+def test_menu_mode_brief_valid():
+    brief = OrderBrief(**_menu_mode_data())
+    assert brief.menu_mode is True
+    assert brief.wanted == []
+    assert brief.restaurant == "Bundu Khan"
+
+
+def test_brief_needs_wanted_or_goal():
+    data = _data()
+    data["wanted"] = []
+    with pytest.raises(ValidationError, match="wanted"):
+        OrderBrief(**data)
+
+
+def test_brief_refuses_both():
+    data = _data()
+    data["goal"] = "dinner for two"
+    with pytest.raises(ValidationError, match="not both"):
+        OrderBrief(**data)
+
+
+def test_existing_briefs_still_load():
+    paths = [Path("briefs/example.yaml"), *sorted(Path("evals/briefs").glob("*.yaml"))]
+    assert len(paths) > 1
+    for path in paths:
+        brief = load_brief(path)
+        assert brief.menu_mode is False and brief.wanted, path
