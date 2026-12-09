@@ -71,14 +71,15 @@ _NO_ANSWER = re.compile(
 # free", "raita fifty extra", "extra spicy"). The other dish in the piece still counts ("Chicken handi extra spicy").
 _ADD_ON_FROM = frozenset({"with", "including"})
 _ADD_ON_MARKS = frozenset({"free", "extra", "separate", "separately", "included"})
-# The restaurant asking back, not offering a dish ("how many?", "kitni chahiye?").
-_FOLLOW_UP = re.compile(r"\b(?:how\s+many|kitni|kitne|kitna)\b", re.I)
+# The restaurant asking back ("how many?", "kitni chahiye?"): the words from here on offer no dish. The words before
+# still count ("Chicken karahi nine hundred, how many?" offers chicken karahi).
+_FOLLOW_UP = frozenset({"kitni", "kitne", "kitna"})
 _NAHI = re.compile(r"\bnahin?\b", re.I)  # Roman Urdu "not": "mutton karahi nahi", "aaj nahi", "nahi milti"
 # Said unavailable, beyond matching.mentions_unavailable (kept local so rules.py's callers do not change).
 _UNAVAILABLE_TOO = re.compile(
     r"\b(?:not\s+there|(?:don['’]?t|do\s+not)\s+make|nahin?\s+(?:milegi|milega|hai)|khatam)\b", re.I
 )
-_SENTENCE = re.compile(r"([^.?!;]*)([.?!;]*)")  # a sentence and what ends it ("?": a question)
+_SENTENCE = re.compile(r"[.?!;]+")
 # Words after which the restaurant offers something (the pivot itself is dropped from the piece).
 _PIVOT = re.compile(
     r"\b(?:but|however|although|though|only|instead|sirf|we\s+have|we(?:\s+|['’])ve\s+got"
@@ -125,7 +126,6 @@ class _Piece:
     negated_from: tuple[int, ...]  # "no mutton karahi or chicken handi": the words the denied dishes start at
     denied: bool  # offers nothing: sold out, negated, or neutral after a carried denial
     items: list[tuple[int, int]]  # (start, stop) in words of each item it offers
-    question: bool = False  # a follow-up question ("how many?", "kitni chahiye?"): names no dish on offer
 
     def denies(self, target: frozenset[str]) -> bool:
         """Whether the piece says on its own text that this dish is not there; only this withdraws an offer."""
@@ -208,10 +208,9 @@ def _pieces(line: str, at: int = 0) -> list[_Piece]:
     """Every piece of a line, judged on its own text; a denial said before a piece's first dish word carries on to the
     neutral pieces after it in the same sentence. Pieces are numbered from at + 1."""
     found: list[_Piece] = []
-    for sentence in _SENTENCE.finditer(line):
+    for sentence in _SENTENCE.split(line):
         carried = False  # a denial said before the dishes is still in force
-        pieces = _sentence_pieces(sentence.group(1))
-        for n, (text, after_pivot, negated) in enumerate(pieces):
+        for text, after_pivot, negated in _sentence_pieces(sentence):
             words = _words(text)
             sold_out = _unavailable(text) or bool(_NAHI.search(text))
             itself = sold_out or negated
@@ -221,9 +220,8 @@ def _pieces(line: str, at: int = 0) -> list[_Piece]:
             carries = negated or _denial_in(text[:first_dish.start] if first_dish else text)
             carried = (carries and not offers) or (denied and not itself)
             negated_from = tuple(a for a, _ in _items(words)) if negated else ()
-            question = bool(_FOLLOW_UP.search(text)) or ("?" in sentence.group(2) and n == len(pieces) - 1)
             found.append(_Piece(at + len(found) + 1, text, words, sold_out, negated_from, denied,
-                                [] if denied else _items(words), question))
+                                [] if denied else _items(words)))
     return found
 
 
@@ -258,10 +256,12 @@ def _offers_another(piece: _Piece, dish: frozenset[str]) -> bool:
     """Whether a reply piece offers a dish other than the one asked about ("Chicken karahi nine hundred" when mutton
     karahi was asked about). Words of the asked dish ("karahi nine hundred"), non-dish words ("per plate"), a
     follow-up question ("how many?") and the add-on part ("with naan", "naan is free") do not count."""
-    if piece.denied or piece.question:
+    if piece.denied:
         return False
-    cut = next((i for i, w in enumerate(piece.words) if w.text in _ADD_ON_FROM), len(piece.words))
-    words = piece.words[:cut]
+    w = piece.words
+    cut = next((i for i in range(len(w)) if w[i].text in _ADD_ON_FROM or w[i].text in _FOLLOW_UP
+                or (w[i].text == "how" and i + 1 < len(w) and w[i + 1].text == "many")), len(w))
+    words = w[:cut]
     items = _items(words, _ADD_ON_MARKS)
     add_ons = set()
     for mark in (i for i, w in enumerate(words) if w.text in _ADD_ON_MARKS):
@@ -405,7 +405,8 @@ def plan_refusal(
         for name in (line.name, *line.substitutes):
             key = normalise(name)
             if key in seen:
-                return f"Refused: '{name}' is in the plan twice. List each item once, with its full quantity."
+                return (f"Refused: '{name}' is in the plan twice (as an item or a substitute). List each item once, "
+                        "with its full quantity.")
             seen.add(key)
             if rule := avoid_rule(name):
                 return f"Refused: '{name}' breaks your '{rule}' rule. Do not plan it; choose another item."
@@ -425,10 +426,9 @@ def plan_refusal(
                     "leave the price out.")
     if all(line.optional for line in lines):
         return "Refused: every item in the plan is optional. Plan at least one item as not optional."
-    required = [line for line in lines if not line.optional]
-    if all(line.unit_price_pkr is not None for line in required):
-        cost = sum((line.quantity * line.unit_price_pkr for line in required), Decimal(0))
-        if cost > budget:
-            return (f"Refused: Plan costs Rs {cost:f} before fees; your budget is Rs {budget:f}. "
-                    "Choose fewer or cheaper items.")
+    # The priced required lines alone; unpriced ones cost something too, so over budget here is over budget for sure.
+    cost = sum((ln.quantity * ln.unit_price_pkr for ln in lines if not ln.optional and ln.unit_price_pkr is not None),
+               Decimal(0))
+    if cost > budget:
+        return f"Refused: Plan costs Rs {cost:f} before fees; your budget is Rs {budget:f}. Choose fewer or cheaper items."
     return None

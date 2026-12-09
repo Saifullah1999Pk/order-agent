@@ -636,7 +636,7 @@ class OrderSession:
 
     def _minimum_hint(self) -> str:
         """Tell the bot exactly what to add to reach the minimum ('' if there is no shortfall)."""
-        if not self._below_minimum() or self._plan_first():  # menu mode before a plan: nothing to judge yet
+        if not self._below_minimum() or (self.brief.menu_mode and not self._planned):  # no plan: nothing to judge yet
             return ""
         food = self._items_total()
         shortfall = self.minimum_order_pkr - food
@@ -785,6 +785,8 @@ class OrderSession:
                                self._price_lock)
         if refusal:
             return ToolResult(False, refusal)
+        before = {normalise(ln.item): ln.quantity for ln in self.brief.wanted}  # the previous plan, if any
+        was_line = {id(item): normalise(item.line_item) for item in self.items}
         self.brief = self.brief.model_copy(update={"wanted": [
             WantedLine(item=ln.name, quantity=ln.quantity, substitutes=list(ln.substitutes), optional=ln.optional)
             for ln in lines
@@ -802,20 +804,22 @@ class OrderSession:
             else:
                 item.line_item = matched[0].item
         lowered = []
-        for ln in self.brief.wanted:  # a re-plan with a lower quantity: the cart comes down to it (prices kept)
-            over = self._filled(ln.item) - ln.quantity
-            for item in reversed([i for i in self.items if i.line_item == ln.item]):
+        for ln in self.brief.wanted:
+            # A re-plan with a lower quantity than the previous plan: the cart comes down to it (prices kept). Not
+            # otherwise, so a minimum-order top-up above the plan stays.
+            in_line = [i for i in self.items if i.line_item == ln.item]
+            previous = before.get(normalise(ln.item), max((before.get(was_line[id(i)], 0) for i in in_line), default=0))
+            over = self._filled(ln.item) - ln.quantity if ln.quantity < previous else 0
+            for item in reversed(in_line):
                 if over <= 0:
                     break
                 cut = min(over, item.quantity)
                 item.quantity -= cut
                 over -= cut
+                lowered.append(f"{item.quantity} x {item.name}")
                 if item.quantity == 0:
                     self.items.remove(item)
-                    dropped.append(item.name)
-                else:
-                    lowered.append(f"{item.quantity} x {item.name}")
-        order =", ".join(f"{ln.quantity} x {ln.name}" for ln in lines if not ln.optional)
+        order = ", ".join(f"{ln.quantity} x {ln.name}" for ln in lines if not ln.optional)
         optional = ", ".join(f"{ln.quantity} x {ln.name}" for ln in lines if ln.optional)
         message = f"Plan accepted. Your order is now: {order}" + (f" (optional: {optional})" if optional else "")
         message += ". Say it to the restaurant, then add each item with add_item."

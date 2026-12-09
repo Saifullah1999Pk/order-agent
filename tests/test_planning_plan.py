@@ -123,10 +123,17 @@ def test_plan_over_budget_when_all_priced(make_brief):
     assert result.ok, result.message
 
 
-def test_partly_priced_plan_skips_budget(make_brief):
+def test_partly_priced_plan_checks_its_priced_lines(make_brief):
     s = _menu_session(make_brief)
     result = s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900")), PlanLine("seekh kabab", 1)])
-    assert result.ok, result.message
+    assert result.ok, result.message  # 1800 priced, within 2500; the unpriced kabab is not guessed
+    s = _menu_session(make_brief, budget="1500")
+    result = s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900")), PlanLine("naan", 4)])
+    assert not result.ok
+    assert "Plan costs Rs 1800 before fees; your budget is Rs 1500. Choose fewer or cheaper items." in result.message
+    assert not s.planned
+    assert s.plan_order([PlanLine("chicken tikka boti", 1), PlanLine("naan", 4)]).ok
+    assert "no price recorded" in s.add_item("chicken tikka boti", 1).message  # the refused plan locked nothing
 
 
 def test_cart_tools_wait_for_plan(make_brief):
@@ -208,3 +215,65 @@ def test_non_string_substitutes_refused(make_brief):
         assert not result.ok, substitutes
         assert "substitutes" in result.message
     assert not s.planned
+
+
+def test_replan_lowering_a_substitute_to_zero_is_reported_as_lowered(make_brief):
+    s = _menu_session(make_brief, listen=False)
+    assert s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900"), substitutes=("seekh kabab",))]).ok
+    assert s.add_item("chicken tikka boti", 1).ok
+    assert s.add_item("seekh kabab", 1, Decimal("800")).ok
+    result = s.plan_order([PlanLine("chicken tikka boti", 1, substitutes=("seekh kabab",))])
+    assert result.ok, result.message
+    assert "no longer in your plan" not in result.message
+    assert "Lowered in the cart to match your plan: 0 x seekh kabab." in result.message
+    assert [(i.name, i.quantity) for i in s.items] == [("chicken tikka boti", 1)]
+
+
+def test_replan_keeps_a_minimum_order_top_up(make_brief):
+    s = _menu_session(make_brief, listen=False)
+    assert s.plan_order([PlanLine("seekh kabab", 2, Decimal("800"))]).ok
+    assert s.set_minimum_order(Decimal("2400")).ok
+    assert s.add_item("seekh kabab", 3).ok  # one more than planned, for the minimum
+    result = s.plan_order([PlanLine("seekh kabab", 2), PlanLine("raita", 1, optional=True)])
+    assert result.ok, result.message
+    assert "Lowered" not in result.message
+    assert [(i.name, i.quantity) for i in s.items] == [("seekh kabab", 3)]
+    assert s.plan_order([PlanLine("seekh kabab", 1)]).ok  # a lower plan quantity still lowers the cart
+    assert [(i.name, i.quantity) for i in s.items] == [("seekh kabab", 1)]
+
+
+def test_price_lock_conflict_refused(make_brief):
+    s = _menu_session(make_brief)
+    s.hear("Sorry, seekh kabab is seven fifty now")
+    assert s.plan_order([PlanLine("seekh kabab", 2, Decimal("800"))]).ok
+    result = s.plan_order([PlanLine("seekh kabab", 2, Decimal("750"))])
+    assert not result.ok
+    assert "the restaurant already said seekh kabab is 800 PKR" in result.message
+    assert "at 800 PKR each" in s.add_item("seekh kabab", 2).message
+
+
+def test_duplicate_check_spans_substitutes(make_brief):
+    s = _menu_session(make_brief)
+    result = s.plan_order([PlanLine("naan", 2), PlanLine("raita", 1, substitutes=("Naans",))])
+    assert not result.ok
+    assert "'Naans' is in the plan twice (as an item or a substitute)" in result.message
+
+
+def test_fixed_list_session_does_not_feed_heard_menu(brief, make_brief, monkeypatch):
+    from order_agent.model.planning import HeardMenu
+
+    def fail(self, text):
+        raise AssertionError("HeardMenu fed")
+
+    monkeypatch.setattr(HeardMenu, "restaurant_said", fail)
+    monkeypatch.setattr(HeardMenu, "agent_said", fail)
+    s = OrderSession(brief, NOW, listen=True)
+    s.agent_said("Do you have chicken biryani?")
+    s.hear("Yes, nine hundred")
+    menu = OrderSession(make_brief(wanted=[], goal="BBQ dinner"), NOW, listen=True)
+    try:
+        menu.hear("We have naan")
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("a menu-mode session must feed its HeardMenu")
