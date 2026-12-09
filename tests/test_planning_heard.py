@@ -203,3 +203,46 @@ def test_roman_urdu_lead_ins_are_not_part_of_the_name():
     menu = _menu(("restaurant", "Sir hamare paas chicken karahi hai, aur BBQ mein tikka boti hai"))
     assert menu.check("chicken karahi") is None
     assert menu.check("tikka boti") is None
+
+
+# Review fix round 2
+
+
+def test_a_bare_no_or_sorry_does_not_withdraw_an_ordered_dish():
+    for reply in ("No problem, anything else?", "Sorry, can you repeat that?"):
+        menu = _menu(("restaurant", "We have chicken karahi, nine hundred"), ("agent", "One chicken karahi please"),
+                     ("restaurant", reply))
+        assert menu.check("chicken karahi") is None, reply
+    menu = _menu(("restaurant", "Chicken karahi nine hundred"),
+                 ("agent", "One chicken karahi. Is there a delivery fee?"), ("restaurant", "No, delivery is free"))
+    assert menu.check("chicken karahi") is None
+    menu = _menu(("agent", "Do you have raita?"), ("restaurant", "Yes, fifty"), ("agent", "Then one raita please"),
+                 ("restaurant", "No problem"))
+    assert menu.check("raita") is None
+
+
+def test_an_opening_denial_covers_the_whole_sentence():
+    assert (_menu(("restaurant", "Sorry, mutton karahi is not there")).check("mutton karahi")
+            == _not_offered("mutton karahi"))
+    assert (_menu(("restaurant", "No, mutton karahi we don't make")).check("mutton karahi")
+            == _not_offered("mutton karahi"))
+    menu = _menu(("restaurant", "We don't have mutton karahi, chicken handi or pulao"))
+    for name in ("mutton karahi", "chicken handi", "pulao"):
+        assert menu.check(name) == _not_offered(name), name
+
+
+def test_nahi_milegi_is_a_denial_not_a_longer_name():
+    menu = _menu(("restaurant", "Sorry, mutton karahi nahi milegi"))
+    assert menu.check("mutton karahi") == _not_offered("mutton karahi")
+
+
+def test_sirf_starts_an_offer_after_a_denial():
+    menu = _menu(("agent", "Do you have mutton karahi?"), ("restaurant", "ji nahi, sirf chicken karahi 900"))
+    assert menu.check("chicken karahi") is None
+
+
+def test_wait_inside_a_reply_is_not_a_hold():
+    # The reply answers the question (no "yes" at the start, no price), so a later bare "Yes" answers nothing.
+    menu = _menu(("agent", "Do you have chicken karahi?"), ("restaurant", "Wait time is long but yes"),
+                 ("restaurant", "Yes"))
+    assert menu.check("chicken karahi") == _not_offered("chicken karahi")
