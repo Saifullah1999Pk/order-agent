@@ -131,4 +131,4 @@ def test_pipeline_wires_the_mismatch_goodbye():
 
     from order_agent.heads.voice import pipeline
 
-    assert "on_mismatch_goodbye=controller.mismatch_goodbye_said" in inspect.getsource(pipeline.run_bot)
+    assert "on_mismatch_goodbye=controller.mismatch_goodbye_said" in inspect.getsource(pipeline.run_call)

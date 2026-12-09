@@ -104,7 +104,7 @@ def test_transform_drops_code_and_keeps_speech():
 def test_voice_pipeline_filters_llm_text_before_tts():
     from order_agent.heads.voice import pipeline
 
-    src = inspect.getsource(pipeline.run_bot)
+    src = inspect.getsource(pipeline.run_call)
     assert "LLMTextProcessor(text_transforms=[(\"*\", SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said, on_spoken=controller.agent_spoke, on_mismatch_goodbye=controller.mismatch_goodbye_said, on_order_goodbye=controller.order_goodbye_said, rewrite=controller.after_acknowledgement))])" in src  # H2 + spec 006 wiring; no doubled "Okay,"
     order = [src.index(x) for x in ("            llm,", "            llm_text,", "            tts,")]
     assert order == sorted(order)

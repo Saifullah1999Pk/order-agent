@@ -32,4 +32,4 @@ def test_the_observer_logs_each_measured_turn():
 def test_the_pipeline_attaches_the_latency_observer():
     from order_agent.heads.voice import pipeline
 
-    assert "latency_observer()" in inspect.getsource(pipeline.run_bot)
+    assert "latency_observer()" in inspect.getsource(pipeline.run_call)
