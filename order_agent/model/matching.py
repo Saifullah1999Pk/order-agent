@@ -1,4 +1,4 @@
-"""Item-name matching: tolerant of case, word order and plurals, never of partial names."""
+"""Item-name matching (tolerant of case, word order and plurals, never of partial names) and "sold out" phrasing."""
 
 import re
 
@@ -29,3 +29,18 @@ def match_line(brief: OrderBrief, name: str) -> tuple[WantedLine, bool] | None:
         if any(normalise(sub) == target for sub in line.substitutes):
             return line, True
     return None
+
+
+# The restaurant saying an item is unavailable (live check 20261202-150619: the bot removed its required, available
+# biryani to match the restaurant's mistaken version of the order). Lives here, not in rules.py, so planning.py can
+# use it without importing the rules engine (which imports planning.py).
+_UNAVAILABLE = re.compile(
+    r"\b(?:sold\s+out|not\s+available|unavailable|(?:don'?t|do\s+not|doesn'?t|does\s+not)\s+have|out\s+of|finished|"
+    r"no\s+more|(?:is|are)n'?t\s+available|ran\s+out|run\s+out)\b",
+    re.I,
+)
+
+
+def mentions_unavailable(text: str) -> bool:
+    """Whether a line says something is sold out or not available ("biryani is finished today")."""
+    return bool(_UNAVAILABLE.search(text))

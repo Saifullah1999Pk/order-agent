@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Literal
 
 from order_agent.model.brief import OrderBrief
-from order_agent.model.matching import match_line, normalise
+from order_agent.model.matching import match_line, mentions_unavailable, normalise  # mentions_unavailable: re-exported
 from order_agent.model.spoken_numbers import amounts_in
 
 
@@ -116,13 +116,6 @@ _HOUR_PHRASES = (
     (re.compile(r"\b(?:an?|one)\s+hour\s+and\s+a\s+half\b|\b(?:one|1)\s+and\s+a\s+half\s+hours?\b|\b1\.5\s*hours?\b", re.I), Decimal(90)),
     (re.compile(r"\b(?:an?|one|1)\s+hour\b", re.I), Decimal(60)),
 )
-# The restaurant saying an item is unavailable (live check 20261202-150619: the bot removed its required, available
-# biryani to match the restaurant's mistaken version of the order).
-_UNAVAILABLE = re.compile(
-    r"\b(?:sold\s+out|not\s+available|unavailable|(?:don'?t|do\s+not|doesn'?t|does\s+not)\s+have|out\s+of|finished|"
-    r"no\s+more|(?:is|are)n'?t\s+available|ran\s+out|run\s+out)\b",
-    re.I,
-)
 # Where one statement about availability ends and the next (often an offer) begins; a comma does not split, so
 # "we don't have biryani or karahi" keeps both items unavailable.
 _CLAUSE_SPLIT = re.compile(r"[.?!;]+|\b(?:but|however|although|though|only|instead)\b|\bwe\s+(?:have|['’]?ve\s+got|can\s+(?:give|offer|do|make))\b", re.I)
@@ -180,11 +173,6 @@ def none_said_in(text: str) -> set[str]:
         if any(_none_stands(m.group(0), text[m.end():]) for m in pattern.finditer(text)):
             out.add(what)
     return out
-
-
-def mentions_unavailable(text: str) -> bool:
-    """Whether a line says something is sold out or not available ("biryani is finished today")."""
-    return bool(_UNAVAILABLE.search(text))
 
 
 _FILLERS = re.compile(r"^\s*(?:(?:um+|uh+|er+|ah+|hmm+|well|so)\b[\s,.!]*)+", re.I)  # "Um, no." (noise replay)
@@ -428,7 +416,7 @@ class OrderSession:
         """Whether a restaurant sentence or clause says this item (its dish word) is sold out or not available.
         Judged per clause: in "biryani is finished today. We have karahi" karahi is offered, not sold out (2026-12-05)."""
         dish = normalise(name.split()[-1])
-        return any(_UNAVAILABLE.search(part) and dish <= normalise(part)
+        return any(mentions_unavailable(part) and dish <= normalise(part)
                    for line in self._lines for part in _CLAUSE_SPLIT.split(line))
 
     def _call_status(self) -> str:
