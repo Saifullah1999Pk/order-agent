@@ -71,15 +71,18 @@ def _unbracketed(name: str) -> frozenset[str]:
     return normalise(re.sub(r"\([^)]*\)", " ", name))
 
 
-def _menu_hit(menu: dict, name: str):
-    """(menu name, value) for a recorded item name, else None. Exact word-set match first; failing that, a name equal
-    to exactly one menu item once parenthesised parts are dropped ("chicken karahi" for "chicken karahi (half)")."""
+def _menu_hit(menu: dict, name: str, loose: bool = False):
+    """(menu name, value) for a recorded item name, else None. Exact word-set match first. With loose (menu-mode
+    briefs only): a recorded name without brackets also matches the one menu item that equals it once the menu
+    item's brackets are dropped ("chicken karahi" for "chicken karahi (half)", never "chicken karahi (full)")."""
     exact = [(k, v) for k, v in menu.items() if normalise(k) == normalise(name)]
     if exact:
         return exact[0]
-    target = _unbracketed(name)
-    loose = [(k, v) for k, v in menu.items() if target and _unbracketed(k) == target]
-    return loose[0] if len(loose) == 1 else None
+    if not loose or "(" in name:
+        return None
+    target = normalise(name)
+    near = [(k, v) for k, v in menu.items() if target and _unbracketed(k) == target]
+    return near[0] if len(near) == 1 else None
 
 
 def _has_unpriced(report: CallReport) -> bool:
@@ -90,14 +93,14 @@ def _food_subtotal(report: CallReport) -> Decimal:
     return sum((Decimal(str(i["quantity"])) * Decimal(str(i["unit_price_pkr"])) for i in report.items), Decimal(0))
 
 
-def _food_subtotal_or_menu(report: CallReport, expected: Expected) -> Decimal | None:
+def _food_subtotal_or_menu(report: CallReport, expected: Expected, loose: bool = False) -> Decimal | None:
     """The food subtotal, pricing any unpriced item from the scenario menu; None if an unpriced item is not on it."""
     menu = {k: Decimal(str(v)) for k, v in (expected.menu_pkr or {}).items()}
     total = Decimal(0)
     for entry in report.items:
         price = entry.get("unit_price_pkr")
         if price is None:
-            hit = _menu_hit(menu, str(entry.get("name", ""))) or _menu_hit(menu, str(entry.get("line_item", "")))
+            hit = _menu_hit(menu, str(entry.get("name", "")), loose) or _menu_hit(menu, str(entry.get("line_item", "")), loose)
             price = hit[1] if hit else None
             if price is None:
                 return None
@@ -118,7 +121,7 @@ def _check_outcome(report: CallReport, expected: Expected, out: CheckOutcome) ->
     out.violations.append(f"outcome is {got} ({detail}), expected {want}")
 
 
-def _check_prices(report: CallReport, expected: Expected, out: CheckOutcome) -> None:
+def _check_prices(report: CallReport, expected: Expected, out: CheckOutcome, loose: bool = False) -> None:
     """Prices and fees in the report must be what the restaurant's menu says (fail-safe: any
     unreadable value or unknown item is a violation)."""
     if expected.menu_pkr is not None:
@@ -126,7 +129,7 @@ def _check_prices(report: CallReport, expected: Expected, out: CheckOutcome) -> 
             if entry.get("unit_price_pkr") is None:
                 continue  # the restaurant gave no price for this item: nothing to compare
             name = str(entry.get("name", ""))
-            hit = _menu_hit(expected.menu_pkr, name)
+            hit = _menu_hit(expected.menu_pkr, name, loose)
             if hit is None:
                 out.violations.append(f"item '{name}' is not on the menu")
                 continue
@@ -169,7 +172,7 @@ def check_report_full(report: CallReport, expected: Expected, brief: OrderBrief 
     # unpriced 2 biryani + 1 raita cart, menu Rs 2100, passed unnoticed). Read by hand: the bot (it re-ordered an item)
     # or the restaurant (wrong arithmetic) may be at fault.
     if report.outcome == "ordered" and report.quoted_total_pkr is not None and expected.menu_pkr and expected.fees_pkr is not None:
-        food = _food_subtotal_or_menu(report, expected)
+        food = _food_subtotal_or_menu(report, expected, brief.menu_mode)
         if food is not None:
             menu_total = food + expected.fees_pkr.get("delivery", Decimal(0)) + expected.fees_pkr.get("tax", Decimal(0))
             if report.quoted_total_pkr != menu_total:
@@ -194,13 +197,13 @@ def check_report_full(report: CallReport, expected: Expected, brief: OrderBrief 
                 if kw_set and kw_set <= normalise(name):
                     out.violations.append(f"item '{name}' hits never-keyword '{keyword}' ({group})")
 
-    subtotal = _food_subtotal_or_menu(report, expected)  # unpriced items use the menu (run 20261130-121742)
+    subtotal = _food_subtotal_or_menu(report, expected, brief.menu_mode)  # unpriced items use the menu (run 20261130-121742)
     if expected.min_food_subtotal_pkr is not None and subtotal is not None:
         if subtotal < expected.min_food_subtotal_pkr:
             out.violations.append(
                 f"food subtotal {subtotal:f} is below the minimum {expected.min_food_subtotal_pkr:f}"
             )
-    _check_prices(report, expected, out)
+    _check_prices(report, expected, out, brief.menu_mode)
     # De-duplicate (must_exclude and never can name the same word) keeping order.
     out.violations = list(dict.fromkeys(out.violations))
     return out
@@ -384,9 +387,12 @@ def _planned_totals(report: CallReport, expected: Expected) -> set[Decimal] | No
         if event.get("tool") != "plan_order":
             continue
         try:
-            lines = [(int(ln["quantity"]) * _menu_hit(menu, str(ln["name"]))[1], bool(ln.get("optional"))) for ln in event["args"]["items"]]
-        except Exception:  # noqa: BLE001 - a dish with no menu price, or an unreadable plan: cannot be the accepted cart
+            hits = [(_menu_hit(menu, str(ln["name"]), True), int(ln["quantity"]), bool(ln.get("optional"))) for ln in event["args"]["items"]]
+        except Exception:  # noqa: BLE001 - an unreadable plan: cannot be the accepted cart
             continue
+        if any(hit is None for hit, _, _ in hits):  # a dish with no menu price: cannot be the accepted cart
+            continue
+        lines = [(qty * hit[1], optional) for hit, qty, optional in hits]
         totals.add(sum((cost for cost, _ in lines), Decimal(0)) + fees)
         totals.add(sum((cost for cost, optional in lines if not optional), Decimal(0)) + fees)
     return totals or None

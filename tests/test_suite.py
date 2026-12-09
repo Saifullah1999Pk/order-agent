@@ -1045,3 +1045,11 @@ def test_a_per_day_bot_quota_is_recognised_in_the_bot_log():
 def test_a_daily_quota_error_is_not_retried():
     daily = _attempt("quota_error", ["bot LLM hit 429/503 (see bot.log) and the call did not complete: recorded as quota_error", DAILY_QUOTA_NOTE])
     assert not retry_for_quota(daily, retries_left=1)
+
+
+def test_fixed_order_scoring_stays_exact_for_bracketed_names():
+    """The loose bracket match is for menu-mode briefs only: a fixed-order scenario still rejects
+    "chicken biryani (large)" for the menu's "chicken biryani"."""
+    items = [item("chicken biryani (large)", "2", "900")]
+    violations = check_report(make_report(items=items, total="1800", quoted="1800"), priced())
+    assert any("chicken biryani (large)" in v and "not on the menu" in v for v in violations)

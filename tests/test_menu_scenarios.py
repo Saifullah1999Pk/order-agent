@@ -279,6 +279,9 @@ def test_bracketed_names_match_the_menu(monkeypatch):
     wrong = [_item("chicken karahi", 1, 1500), _item("naan", 4, 60)]
     assert any("price for chicken karahi was 1500" in v for v in check_report_full(_report(items=wrong), exp).violations)
     assert valid_totals("menu_bundu_khan", _report(events=[_plan(("chicken karahi", 1, False))]), exp) == {Decimal(1450 + 400)}
+    # The bracket is dropped from the menu side only: "(full)" is not "(half)".
+    full = [_item("chicken karahi (full)", 1, 1450)]
+    assert any("not on the menu" in v for v in check_report_full(_report(items=full), exp).violations)
     # Two menu items equal once brackets are dropped: ambiguous, so exact matching only.
     two = exp.model_copy(update={"menu_pkr": {**exp.menu_pkr, "chicken karahi (full)": Decimal(2800)}})
     assert any("not on the menu" in v for v in check_report_full(_report(items=items), two).violations)
