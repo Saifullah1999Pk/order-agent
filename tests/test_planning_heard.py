@@ -389,3 +389,21 @@ def test_non_dishes_and_add_on_remarks_do_not_block_affirmation():
                   "Yes, chicken nine hundred"):
         menu = _menu(("agent", "Do you have chicken karahi?"), ("restaurant", reply))
         assert menu.check("chicken karahi") is None, reply
+
+
+# Task 4 first step (carried ruling): only the add-on part of a piece is exempt
+
+
+def test_other_dish_with_an_add_on_still_blocks_the_asked_dish():
+    for reply in ("Chicken karahi with naan nine hundred", "Yes, chicken karahi with naan, nine hundred",
+                  "We have chicken karahi with naan for nine hundred", "Chicken karahi nine hundred with free naan",
+                  "Chicken karahi nine hundred including naan", "Chicken handi extra spicy nine hundred"):
+        menu = _menu(("agent", "Do you have mutton karahi?"), ("restaurant", reply))
+        assert menu.check("mutton karahi") == _not_offered("mutton karahi"), reply
+
+
+def test_follow_up_question_pieces_do_not_block_affirmation():
+    for reply in ("Yes, nine hundred, how many?", "Ji haan, nine hundred, kitni chahiye?",
+                  "Yes, nine hundred, naan is free", "Yes, with naan", "Yes, nine hundred, raita fifty extra"):
+        menu = _menu(("agent", "Do you have chicken karahi?"), ("restaurant", reply))
+        assert menu.check("chicken karahi") is None, reply

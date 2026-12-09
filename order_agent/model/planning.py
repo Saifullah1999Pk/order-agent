@@ -63,14 +63,19 @@ _NO_ANSWER = re.compile(
     _FILLER + r"(?:(?:sorry|sir|bhai|actually|unfortunately|today)\b\W*)*(?:ji\s+)?(?:nahin?\b|" + _NEGATION + ")",
     re.I,
 )
-# A remark about what comes with the dish, not a different dish on offer ("naan is free", "raita fifty extra").
-_ADD_ON = re.compile(r"\b(?:free|extra|separate|separately|with|included|including)\b", re.I)
+# A remark about what comes with the dish, not a different dish on offer: everything after "with" / "including"
+# ("chicken karahi with naan"), and the one item right next to "free" / "extra" / "separate" / "included" ("naan is
+# free", "raita fifty extra", "extra spicy"). The other dish in the piece still counts ("Chicken handi extra spicy").
+_ADD_ON_FROM = frozenset({"with", "including"})
+_ADD_ON_MARKS = frozenset({"free", "extra", "separate", "separately", "included"})
+# The restaurant asking back, not offering a dish ("how many?", "kitni chahiye?").
+_FOLLOW_UP = re.compile(r"\b(?:how\s+many|kitni|kitne|kitna)\b", re.I)
 _NAHI = re.compile(r"\bnahin?\b", re.I)  # Roman Urdu "not": "mutton karahi nahi", "aaj nahi", "nahi milti"
 # Said unavailable, beyond matching.mentions_unavailable (kept local so rules.py's callers do not change).
 _UNAVAILABLE_TOO = re.compile(
     r"\b(?:not\s+there|(?:don['’]?t|do\s+not)\s+make|nahin?\s+(?:milegi|milega|hai)|khatam)\b", re.I
 )
-_SENTENCE = re.compile(r"[.?!;]+")
+_SENTENCE = re.compile(r"([^.?!;]*)([.?!;]*)")  # a sentence and what ends it ("?": a question)
 # Words after which the restaurant offers something (the pivot itself is dropped from the piece).
 _PIVOT = re.compile(
     r"\b(?:but|however|although|though|only|instead|sirf|we\s+have|we(?:\s+|['’])ve\s+got"
@@ -117,16 +122,13 @@ class _Piece:
     negated_from: tuple[int, ...]  # "no mutton karahi or chicken handi": the words the denied dishes start at
     denied: bool  # offers nothing: sold out, negated, or neutral after a carried denial
     items: list[tuple[int, int]]  # (start, stop) in words of each item it offers
+    question: bool = False  # a follow-up question ("how many?", "kitni chahiye?"): names no dish on offer
 
     def denies(self, target: frozenset[str]) -> bool:
         """Whether the piece says on its own text that this dish is not there; only this withdraws an offer."""
         if self.sold_out:
             return _has_run(self.words, target)
         return any(i in self.negated_from for i, _ in _runs(self.words, target))
-
-    def dish_items(self) -> list[tuple[int, int]]:
-        """Items that name a dish: not just "rupees", "full" or "that"."""
-        return [(a, b) for a, b in self.items if not all(_names_nothing(w) for w in self.words[a:b])]
 
 
 def _words(text: str) -> list[_Word]:
@@ -144,12 +146,13 @@ def _norm(words: list[_Word]) -> frozenset[str]:
     return normalise(" ".join(w.text for w in words))
 
 
-def _items(words: list[_Word]) -> list[tuple[int, int]]:
-    """(start, stop) of each item named in a piece: the parts between joiners and numbers, without lead-ins and with
-    nothing from a linking word on."""
+def _items(words: list[_Word], breaks: frozenset[str] = frozenset()) -> list[tuple[int, int]]:
+    """(start, stop) of each item named in a piece: the parts between joiners, numbers and any `breaks` words,
+    without lead-ins and with nothing from a linking word on."""
     found, first = [], 0
     for k in range(len(words) + 1):
-        skip = k < len(words) and (words[k].text in _JOINERS or bool(amounts_in(words[k].text)))
+        skip = k < len(words) and (words[k].text in _JOINERS or words[k].text in breaks
+                                   or bool(amounts_in(words[k].text)))
         if k < len(words) and not skip and not words[k].cut_before:
             continue
         start, stop = first, k
@@ -202,9 +205,10 @@ def _pieces(line: str, at: int = 0) -> list[_Piece]:
     """Every piece of a line, judged on its own text; a denial said before a piece's first dish word carries on to the
     neutral pieces after it in the same sentence. Pieces are numbered from at + 1."""
     found: list[_Piece] = []
-    for sentence in _SENTENCE.split(line):
+    for sentence in _SENTENCE.finditer(line):
         carried = False  # a denial said before the dishes is still in force
-        for text, after_pivot, negated in _sentence_pieces(sentence):
+        pieces = _sentence_pieces(sentence.group(1))
+        for n, (text, after_pivot, negated) in enumerate(pieces):
             words = _words(text)
             sold_out = _unavailable(text) or bool(_NAHI.search(text))
             itself = sold_out or negated
@@ -214,8 +218,9 @@ def _pieces(line: str, at: int = 0) -> list[_Piece]:
             carries = negated or _denial_in(text[:first_dish.start] if first_dish else text)
             carried = (carries and not offers) or (denied and not itself)
             negated_from = tuple(a for a, _ in _items(words)) if negated else ()
+            question = bool(_FOLLOW_UP.search(text)) or ("?" in sentence.group(2) and n == len(pieces) - 1)
             found.append(_Piece(at + len(found) + 1, text, words, sold_out, negated_from, denied,
-                                [] if denied else _items(words)))
+                                [] if denied else _items(words), question))
     return found
 
 
@@ -244,6 +249,24 @@ def _runs(words: list[_Word], target: frozenset[str]):
 
 def _has_run(words: list[_Word], target: frozenset[str]) -> bool:
     return next(_runs(words, target), None) is not None
+
+
+def _offers_another(piece: _Piece, dish: frozenset[str]) -> bool:
+    """Whether a reply piece offers a dish other than the one asked about ("Chicken karahi nine hundred" when mutton
+    karahi was asked about). Words of the asked dish ("karahi nine hundred"), non-dish words ("per plate"), a
+    follow-up question ("how many?") and the add-on part ("with naan", "naan is free") do not count."""
+    if piece.denied or piece.question:
+        return False
+    cut = next((i for i, w in enumerate(piece.words) if w.text in _ADD_ON_FROM), len(piece.words))
+    words = piece.words[:cut]
+    items = _items(words, _ADD_ON_MARKS)
+    add_ons = set()
+    for mark in (i for i, w in enumerate(words) if w.text in _ADD_ON_MARKS):
+        after = next((it for it in items if it[0] == mark + 1), None)  # "extra spicy", "free naan"
+        before = next((it for it in reversed(items) if it[1] <= mark), None)  # "naan is free", "raita fifty extra"
+        add_ons.add(after or before)
+    return any((a, b) not in add_ons and not all(_names_nothing(w) for w in words[a:b])
+               and not _norm(words[a:b]) <= dish for a, b in items)
 
 
 def _has_price(line: str) -> bool:
@@ -299,14 +322,9 @@ class HeardMenu:
         yes = bool(_YES.match(text))
         priced = any(not c.denied and _has_price(c.text) for c in reply)
 
-        def offers_another(c: _Piece, dish: frozenset[str]) -> bool:
-            # the piece offers a different dish ("Chicken karahi nine hundred" when mutton karahi was asked about);
-            # words of the asked dish ("karahi nine hundred") and add-on remarks ("naan is free") do not count
-            return not _ADD_ON.search(c.text) and any(not _norm(c.words[a:b]) <= dish for a, b in c.dish_items())
-
         def affirmed(dish: frozenset[str]) -> bool:
             # a yes or a price affirms each dish asked about, unless the reply denies it or offers a different dish
-            return not any((c.denied and _has_run(c.words, dish)) or offers_another(c, dish) for c in reply)
+            return not any((c.denied and _has_run(c.words, dish)) or _offers_another(c, dish) for c in reply)
 
         if (yes or priced) and not _NO_ANSWER.match(text) and not bare_sold_out:
             self._affirmed.extend((now, dish) for dish in _dishes(self._asked) if affirmed(dish))
