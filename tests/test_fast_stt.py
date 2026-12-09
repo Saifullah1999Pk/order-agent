@@ -11,7 +11,15 @@ import pytest
 from pipecat.services.whisper.stt import WhisperSTTService
 
 from order_agent.config import Settings, load_settings
-from order_agent.heads.voice.fast_stt import HedgedWhisperSTTService, LocalWhisperSTTService, build_stt, first_transcript, speech_text
+from order_agent.heads.voice.fast_stt import (
+    HedgedWhisperSTTService,
+    LocalWhisperSTTService,
+    build_stt,
+    echoes_hint,
+    first_transcript,
+    speech_text,
+    stt_hint,
+)
 
 HEDGE = 0.05
 
@@ -107,3 +115,35 @@ def test_the_stt_setting_is_read_from_the_environment(monkeypatch):
     monkeypatch.setenv("GOOGLE_API_KEY", "g")
     monkeypatch.setenv("ORDER_AGENT_STT", "local")
     assert load_settings().stt == "local"
+
+
+def test_hint_unchanged_without_menu(brief):
+    assert stt_hint(brief) == "Restaurant order: chicken biryani, chicken karahi, chicken pulao, raita."
+    assert stt_hint(brief, None) == stt_hint(brief)
+
+
+def test_hint_uses_menu_names(brief):
+    hint = stt_hint(brief, ["chicken karahi", "seekh kebab", "chicken karahi", "naan"])
+    assert hint == "Restaurant order: chicken karahi, seekh kebab, naan."
+
+
+def test_hint_menu_names_drop_parenthesised_sizes(brief):
+    hint = stt_hint(brief, ["chicken karahi (half)", "chicken karahi (full)", "daal (spicy) mash"])
+    assert hint == "Restaurant order: chicken karahi, daal mash."
+
+
+def test_menu_brief_without_names_gives_empty_safe_hint(make_brief):
+    menu_brief = make_brief(wanted=[], goal="dinner for two", restaurant="Bundu Khan")
+    assert stt_hint(menu_brief) == "Restaurant order."
+    assert stt_hint(menu_brief, []) == "Restaurant order."
+
+
+def test_echo_guard_works_with_menu_hint(brief):
+    hint = stt_hint(brief, ["chicken karahi (half)", "seekh kebab", "naan"])
+    assert echoes_hint("chicken karahi seekh kebab naan", hint)
+    assert not echoes_hint("the karahi is nine hundred rupees today", hint)
+
+
+def test_build_stt_prompts_local_whisper_with_menu_names(brief, no_model_load):
+    stt = build_stt(Settings(google_api_key="g"), brief, ["seekh kebab", "naan"])
+    assert stt._settings.initial_prompt == "Restaurant order: seekh kebab, naan."

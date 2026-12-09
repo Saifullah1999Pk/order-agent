@@ -107,11 +107,17 @@ class HedgedWhisperSTTService(WhisperSTTService):
             yield TranscriptionFrame(text, self._user_id, time_now_iso8601(), self._settings.language)
 
 
-def stt_hint(brief: OrderBrief) -> str:
-    """The local Whisper prompt: only the brief's item names (Saif's recordings, 2026-12-06: "cry" and "pull out" for
-    karahi and pulao without it, right with it; no fee or "Rs" words, which the Groq hint had and got echoed back)."""
-    names = [n for line in brief.wanted for n in (line.item, *line.substitutes)]
-    return f"Restaurant order: {', '.join(dict.fromkeys(names))}."
+def stt_hint(brief: OrderBrief, menu_names: list[str] | None = None) -> str:
+    """The local Whisper prompt: only item names (Saif's recordings, 2026-12-06: "cry" and "pull out" for karahi and
+    pulao without it, right with it; no fee or "Rs" words, which the Groq hint had and got echoed back). The names are
+    the restaurant menu's when given (menu mode has no wanted lines before a plan), else the brief's items and
+    substitutes. Parenthesised sizes like "(half)" are dropped to keep plain words."""
+    if menu_names is not None:
+        names = [re.sub(r"\s+", " ", re.sub(r"\([^)]*\)", " ", n)).strip() for n in menu_names]
+    else:
+        names = [n for line in brief.wanted for n in (line.item, *line.substitutes)]
+    unique = list(dict.fromkeys(n for n in names if n))
+    return f"Restaurant order: {', '.join(unique)}." if unique else "Restaurant order."
 
 
 def echoes_hint(text: str, hint: str) -> bool:
@@ -121,16 +127,16 @@ def echoes_hint(text: str, hint: str) -> bool:
     return len(words) >= 4 and sum(w in hint_words for w in words) >= 0.9 * len(words)
 
 
-def build_stt(settings: Settings, brief: OrderBrief) -> WhisperSTTService:
-    """Local Whisper (settings.whisper_model, "small" by default, int8 on the CPU) with the brief's item names as its
-    prompt; or, with ORDER_AGENT_STT=groq and a Groq key, Groq first with local Whisper (no prompt) as the hedge."""
+def build_stt(settings: Settings, brief: OrderBrief, menu_names: list[str] | None = None) -> WhisperSTTService:
+    """Local Whisper (settings.whisper_model, "small" by default, int8 on the CPU) with item names (the menu's when
+    given, else the brief's) as its prompt; or, with ORDER_AGENT_STT=groq and a Groq key, Groq first with local Whisper (no prompt) as the hedge."""
     local = {"device": "cpu", "compute_type": "int8"}
     if settings.save_audio:
         local["save_dir"] = settings.save_audio
     if settings.stt == "groq" and settings.groq_api_key:
         cls = RecordingHedgedWhisperSTTService if settings.save_audio else HedgedWhisperSTTService
         return cls(groq_api_key=settings.groq_api_key, settings=WhisperSTTService.Settings(model=settings.whisper_model), **local)
-    hint = stt_hint(brief)
+    hint = stt_hint(brief, menu_names)
     cls = RecordingLocalWhisperSTTService if settings.save_audio else LocalWhisperSTTService
     return cls(hint=hint, settings=WhisperSTTService.Settings(model=settings.whisper_model, initial_prompt=hint), **local)
 
