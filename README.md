@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 1416 passing |
+| Unit tests | 1434 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -89,9 +89,11 @@ GROQ_API_KEY=...     # the judge (Groq), eval suite only
 PYTHONIOENCODING=utf-8 uv run python bot.py
 ```
 
-Open http://localhost:7860/client/, click **Connect** and answer like a restaurant. The agent waits 3 seconds for a greeting, then speaks first.
+Open http://localhost:7860/ (the call page): pick a restaurant, check the agent's goal, press **Call** and answer like the restaurant, reading from the sample menu shown on the page. The conversation appears as chat bubbles and a result card shows what was ordered. The agent waits 3 seconds for a greeting, then speaks first.
 
-- Menu for manual calls: chicken biryani 900, chicken karahi 1400, raita 150, delivery 150 (PKR).
+The developer client is still at http://localhost:7860/client/ (click **Connect**; it uses the brief file below).
+
+- Menu for `/client/` calls: chicken biryani 900, chicken karahi 1400, raita 150, delivery 150 (PKR).
 - `ORDER_BRIEF=path.yaml` picks the order brief. The default is `briefs/example.yaml`.
 - Each call writes a report to `reports/`.
 
@@ -237,6 +239,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/voice/hooks.py` | Voice head | The two things only the pipeline can do (`inject`: speak a developer message and run the LLM, used for the opening and nudges; `hangup`), and the `call_result` message sent to the page before the hang-up (an RTVI server message built from the call report) |
 | `order_agent/heads/voice/call_request.py` | Voice head | Each call's brief: from the page's `/start` body (restaurant id and goal, a menu-mode brief timed in Karachi), or the brief file when there is no body (`/client/`) |
 | `order_agent/heads/voice/call_slot.py` | Voice head | Guards `POST /start`: one call at a time (409 and "Someone is on a call right now, try again in a minute" while a call runs; the slot is freed however the call ends), and 400 for a call request with an unknown restaurant or an invalid goal, before any bot starts |
+| `order_agent/heads/voice/page_routes.py` | Voice head | The call page at `/` (registered before the runner's own `/` redirect, so it wins), its files under `/page/` (`page/index.html`, `app.js`, `style.css`: plain HTML/CSS/JS with Pipecat's JS client from a CDN), and `GET /api/restaurants` for the page; plain ASGI endpoints, nothing under `/client` |
 | `order_agent/heads/voice/tools.py` | Voice head | Pipecat tool schemas built from the Controller's specs |
 | `order_agent/heads/voice/llm_factory.py` | Voice head | Builds the agent's LLM (Gemini, Groq or Ollama); with `ORDER_AGENT_BACKUP_LLM=groq`, Gemini gets a Groq backup (off by default: Groq is for testing) |
 | `order_agent/heads/voice/failover.py` | Voice head | The optional backup LLM: a Gemini request that still fails after its retries moves the call to Groq, which answers the unanswered line (off unless `ORDER_AGENT_BACKUP_LLM=groq`) |
