@@ -1,0 +1,34 @@
+name: Bundu Khan (sample)
+cuisine: Pakistani BBQ and karahi
+sample: true
+menu:
+  - name: BBQ
+    items:
+      - {name: chicken tikka, price_pkr: 650}
+      - {name: chicken tikka boti, price_pkr: 720}
+      - {name: mutton seekh kabab, price_pkr: 850}
+      - {name: beef seekh kabab, price_pkr: 780}
+      - {name: malai boti, price_pkr: 790}
+  - name: Karahi
+    items:
+      - {name: chicken karahi (half), price_pkr: 1450}
+      - {name: mutton karahi (half), price_pkr: 2400}
+      - {name: dal makhani, price_pkr: 550}
+  - name: Breads
+    items:
+      - {name: naan, price_pkr: 60}
+      - {name: roghni naan, price_pkr: 90}
+      - {name: tandoori roti, price_pkr: 40}
+  - name: Drinks
+    items:
+      - {name: mint lemonade, price_pkr: 250}
+      - {name: sweet lassi, price_pkr: 280}
+delivery_fee_pkr: 150
+tax_pkr: 250
+minimum_order_pkr: 1000
+delivery_minutes: 45
+goal:
+  what: Dinner for 2, something spicy
+  budget_pkr: 3000
+  avoid: [beef]
+  deliver_by: "22:00"

@@ -1,0 +1,29 @@
+name: Crumble (sample)
+cuisine: Cookies, brownies and shakes
+sample: true
+menu:
+  - name: Cookies
+    items:
+      - {name: chocolate chip cookie, price_pkr: 280}
+      - {name: double chocolate cookie, price_pkr: 320}
+      - {name: oatmeal raisin cookie, price_pkr: 260}
+      - {name: peanut butter cookie, price_pkr: 300}
+  - name: Brownies
+    items:
+      - {name: fudge brownie, price_pkr: 350}
+      - {name: walnut brownie, price_pkr: 400}
+  - name: Shakes
+    items:
+      - {name: oreo shake, price_pkr: 550}
+      - {name: oreo shake large, price_pkr: 680}
+      - {name: mango shake, price_pkr: 500}
+      - {name: nutella shake, price_pkr: 650}
+delivery_fee_pkr: 120
+tax_pkr: 150
+minimum_order_pkr: 800
+delivery_minutes: 40
+goal:
+  what: A box of 4 cookies and 2 shakes
+  budget_pkr: 2500
+  avoid: []
+  deliver_by: "22:00"
