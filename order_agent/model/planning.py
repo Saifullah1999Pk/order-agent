@@ -5,10 +5,13 @@ restaurant's next answer affirmed it ("Do you have chicken karahi?" / "Yes, nine
 speech-to-text, so punctuation may be missing and prices are often in words.
 
 Each line is cut into sentences, and each sentence into pieces at commas and offering pivots ("only", "but",
-"we have", "there is"). Every piece is judged on its own text: denied (starts with no / sorry / we don't have /
-nahi, or says something is sold out or not there), offering (a price, a yes, or right after a pivot), or neutral.
-A neutral piece right after a denied one in the same sentence is denied too ("We don't have mutton karahi, chicken
-handi or pulao"); otherwise it offers. Only a piece that denies a dish on its own text withdraws an earlier offer.
+"we have", "there is"). Every piece is judged on its own text. It is sold out if it says so ("is finished", "not
+available", "khatam") or has "nahi" anywhere: it denies every dish it names. It is negated if it opens with no / not
+/ no more / we don't have (after an optional "sorry"): it denies only the dish whose words come right after ("sorry
+no salad"), so politeness openers ("no problem", "sorry for the wait", "not spicy") deny no dish. Otherwise it is
+offering (a price, a yes, or right after a pivot) or neutral. An opening negation carries on to the neutral pieces
+after it in the sentence ("We don't have mutton karahi, chicken handi or pulao"); a sold-out piece does not
+("Mutton karahi nahi, chicken karahi hai"). Only a dish a piece denies on its own text loses an earlier offer.
 
 Pieces are cut into items at "and"/"or" and at prices, dropping lead-ins ("we have", "there's") and anything from a
 linking word on ("is nine hundred", "comes with naan"). A planned name that is part of a longer item the restaurant
@@ -49,11 +52,14 @@ _LINKS = frozenset({
 # kabab naan raita"), so it is not evidence that a name inside it was shortened.
 _LONGEST_DISH = 5
 _FILLER = r"^\W*(?:(?:um+|uh+|er+|ah+|hmm+|okay|ok|well|so|acha|achha)\b\W*)*"
-# A piece that starts with a denial offers nothing; "No problem" and "Sorry, can you repeat that?" deny too, but
-# withdraw nothing, since they name no dish.
-_DENIAL_START = re.compile(
-    _FILLER + r"(?:no|not|nope|sorry|nahin?|ji\s+nahin?|(?:we\s+)?(?:don['’]?t|do\s+not)\s+have)\b", re.I
+# A piece that opens with a negation denies the dish right after it ("sorry no salad", "we don't have mutton
+# karahi"). "Sorry" alone is not one ("Sorry for the wait", "Sorry, can you repeat that?"), nor is "no problem".
+_NEGATION = re.compile(
+    _FILLER + r"(?:sorry\W*)?(?:ji\s+)?(?:no\s+more|nope|no|not|nahin?|(?:we\s+)?(?:don['’]?t|do\s+not)\s+have)\b"
+    r"(?!\W*(?:problem|problems|worries|worry|issue|issues|thanks|thank)\b)",
+    re.I,
 )
+_NAHI = re.compile(r"\bnahin?\b", re.I)  # Roman Urdu "not": "mutton karahi nahi", "aaj nahi", "nahi milti"
 # Said unavailable, beyond matching.mentions_unavailable (kept local so rules.py's callers do not change).
 _UNAVAILABLE_TOO = re.compile(
     r"\b(?:not\s+there|(?:don['’]?t|do\s+not)\s+make|nahin?\s+(?:milegi|milega|hai)|khatam)\b", re.I
@@ -67,7 +73,7 @@ _PIVOT = re.compile(
 )
 _YES = re.compile(_FILLER + r"(?:yes|yeah|ji|haan|han|sure|we\s+do|available)\b", re.I)
 _HOLD = re.compile(  # only at the start of the reply: "Wait time is long but yes" is an answer
-    _FILLER + r"(?:(?:yes|yeah|ji|haan|han|sure|sir)\b\W*)*"
+    _FILLER + r"(?:(?:yes|yeah|ji|haan|han|sure|sir|sorry)\b\W*)*"
     r"(?:(?:one|1|a|ek)\s+(?:second|sec|minute|min|moment)|let\s+me\s+(?:check|see)|hold\s+on|wait\b(?!\s+time)|ruko)\b",
     re.I,
 )
@@ -99,9 +105,20 @@ class _Piece:
     at: int  # when it was said: pieces are counted through the call
     text: str
     words: list[_Word]
-    denied: bool  # offers nothing: denied on its own text, or neutral right after a denied piece
-    denied_itself: bool  # denied on its own text: only this withdraws an earlier offer
-    items: list[tuple[int, int]]  # (start, stop) in words of each item it names
+    sold_out: bool  # "mutton karahi is finished", "mutton karahi nahi": denies every dish it names
+    negated_at: int | None  # "no salad": the word the denied dish starts at
+    denied: bool  # offers nothing: sold out, negated, or neutral after an opening negation
+    items: list[tuple[int, int]]  # (start, stop) in words of each item it offers
+
+    def denies(self, target: frozenset[str]) -> bool:
+        """Whether the piece says on its own text that this dish is not there; only this withdraws an offer."""
+        if self.sold_out:
+            return _has_run(self.words, target)
+        return self.negated_at is not None and any(i == self.negated_at for i, _ in _runs(self.words, target))
+
+    def dish_items(self) -> list[tuple[int, int]]:
+        """Items that name a dish: not just "rupees", "full" or "that"."""
+        return [(a, b) for a, b in self.items if not all(_names_nothing(w) for w in self.words[a:b])]
 
 
 def _words(text: str) -> list[_Word]:
@@ -153,27 +170,39 @@ def _sentence_pieces(sentence: str) -> list[tuple[str, bool]]:
     return found
 
 
-def _pieces(line: str) -> list[tuple[str, bool, bool]]:
-    """(piece, denied, denied_itself) for every piece of a line, judged on its own text; a neutral piece right after
-    a denied one in the same sentence is denied too."""
-    found = []
+def _pieces(line: str, at: int = 0) -> list[_Piece]:
+    """Every piece of a line, judged on its own text; an opening negation carries on to the neutral pieces after it
+    in the same sentence. Pieces are numbered from at + 1."""
+    found: list[_Piece] = []
     for sentence in _SENTENCE.split(line):
-        previous_denied = False
-        for piece, after_pivot in _sentence_pieces(sentence):
-            itself = bool(_DENIAL_START.match(piece)) or _unavailable(piece)
-            offers = not itself and (after_pivot or _has_price(piece) or bool(_YES.match(piece)))
-            denied = itself or (previous_denied and not offers)
-            found.append((piece, denied, itself))
-            previous_denied = denied
+        carried = False  # an opening negation is still in force
+        for text, after_pivot in _sentence_pieces(sentence):
+            words = _words(text)
+            negation = _NEGATION.match(text)
+            negated_at = None
+            if negation:
+                after = [k for k, w in enumerate(words) if w.start >= negation.end() and w.text not in _LEAD_INS]
+                negated_at = after[0] if after else None
+            sold_out = _unavailable(text) or bool(_NAHI.search(text))
+            itself = sold_out or negated_at is not None
+            offers = not itself and (after_pivot or _has_price(text) or bool(_YES.match(text)))
+            denied = itself or (carried and not offers)
+            carried = bool(negation) or (denied and not itself)
+            found.append(_Piece(at + len(found) + 1, text, words, sold_out, negated_at, denied,
+                                [] if denied else _items(words)))
     return found
 
 
 def _parts(line: str) -> list[str]:
-    return [piece for piece, _, _ in _pieces(line)]
+    return [piece.text for piece in _pieces(line)]
+
+
+def _names_nothing(word: _Word) -> bool:
+    return word.text in _NO_DISH or word.text in _LEAD_INS or word.text in _LINKS
 
 
 def _names_no_dish(piece: _Piece) -> bool:
-    return all(w.text in _NO_DISH or w.text in _LEAD_INS or w.text in _LINKS for w in piece.words)
+    return all(_names_nothing(w) for w in piece.words)
 
 
 def _runs(words: list[_Word], target: frozenset[str]):
@@ -222,10 +251,7 @@ class HeardMenu:
     def restaurant_said(self, text: str) -> None:
         if not text.strip():
             return
-        reply = []
-        for piece, denied, itself in _pieces(text):
-            words = _words(piece)
-            reply.append(_Piece(len(self._said) + len(reply) + 1, piece, words, denied, itself, _items(words)))
+        reply = _pieces(text, len(self._said))
         if not reply:
             return
         self._said.extend(reply)
@@ -234,12 +260,18 @@ class HeardMenu:
         now = len(self._said)
         if _HOLD.match(text) and not _has_price(text) and not any(c.denied for c in reply):
             return  # "one second, let me check": the answer comes in the next line
-        bare_sold_out = [c for c in reply if c.denied_itself and _unavailable(c.text) and _names_no_dish(c)]
-        affirms = bool(_YES.match(text)) or any(not c.denied and _has_price(c.text) for c in reply)
-        if affirms and not reply[0].denied and not bare_sold_out:
-            # a yes or a price affirms each dish asked about, unless a denied piece names it
-            self._affirmed.extend((now, dish) for dish in _dishes(self._asked)
-                                  if not any(c.denied and _has_run(c.words, dish) for c in reply))
+        bare_sold_out = [c for c in reply if _unavailable(c.text) and _names_no_dish(c)]
+        yes = bool(_YES.match(text))
+        priced = [c for c in reply if not c.denied and _has_price(c.text)]
+
+        def affirmed(dish: frozenset[str]) -> bool:
+            # a yes affirms each dish asked about; a price only if its piece names no other dish ("Nine hundred")
+            if any(c.denied and _has_run(c.words, dish) for c in reply):
+                return False
+            return yes or any(not c.dish_items() or _has_run(c.words, dish) for c in priced)
+
+        if (yes or priced) and not _NEGATION.match(text) and not bare_sold_out:
+            self._affirmed.extend((now, dish) for dish in _dishes(self._asked) if affirmed(dish))
         elif bare_sold_out and all(_names_no_dish(c) for c in reply):
             # a bare "Sorry, it's finished" answers the dishes the agent just asked about or asked for
             self._withdrawn.extend((now, dish) for dish in _dishes([a for a in self._asked if _ASKING.search(a)]))
@@ -254,7 +286,7 @@ class HeardMenu:
         target = _norm(_words(name))
         if not target:
             return not_offered
-        denied_at = max([c.at for c in self._said if c.denied_itself and _has_run(c.words, target)]
+        denied_at = max([c.at for c in self._said if c.denies(target)]
                         + [at for at, dish in self._withdrawn if dish == target], default=0)
 
         def live(times: list[int]) -> bool:  # offered, and not said to be finished since

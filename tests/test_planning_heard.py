@@ -299,3 +299,38 @@ def test_inherited_denial_never_withdraws_an_earlier_offer():
                  ("restaurant", "Mutton karahi nahi hai, chicken karahi hai"))
     assert menu.check("chicken karahi") is None
     assert menu.check("mutton karahi") == _not_offered("mutton karahi")
+
+
+# Review fix round 4: a denial must deny a dish
+
+
+def test_nahi_anywhere_in_a_piece_denies_it():
+    for line in ("Mutton karahi nahi, chicken karahi hai", "Mutton karahi nahi milti", "Mutton karahi nahi banti",
+                 "Mutton karahi aaj nahi"):
+        assert _menu(("restaurant", line)).check("mutton karahi") == _not_offered("mutton karahi"), line
+    assert _menu(("restaurant", "Mutton karahi nahi, chicken karahi hai")).check("chicken karahi") is None
+
+
+def test_politeness_openers_never_withdraw_an_ordered_dish():
+    for reply in ("No problem one chicken karahi anything else", "Sorry for the wait chicken karahi is nine hundred",
+                  "Sorry chicken karahi nine hundred"):
+        menu = _menu(("restaurant", "We have chicken karahi nine hundred"), ("agent", "One chicken karahi please"),
+                     ("restaurant", reply))
+        assert menu.check("chicken karahi") is None, reply
+    menu = _menu(("restaurant", "We have chicken karahi nine hundred"), ("agent", "Is the chicken karahi spicy?"),
+                 ("restaurant", "Not spicy chicken karahi is mild"))
+    assert menu.check("chicken karahi") is None
+
+
+def test_a_price_for_another_dish_does_not_affirm_the_asked_dish():
+    for question in ("Do you have mutton karahi?", "Do you have chicken and mutton karahi?"):
+        menu = _menu(("agent", question), ("restaurant", "Chicken karahi nine hundred"))
+        assert menu.check("mutton karahi") == _not_offered("mutton karahi"), question
+        assert menu.check("chicken karahi") is None, question
+    assert _menu(("agent", "Do you have chicken karahi?"), ("restaurant", "Nine hundred")).check("chicken karahi") is None
+
+
+def test_sorry_before_a_hold_is_a_hold():
+    menu = _menu(("agent", "Do you have mutton karahi?"), ("restaurant", "Sorry one second"),
+                 ("restaurant", "Yes, twelve hundred"))
+    assert menu.check("mutton karahi") is None
