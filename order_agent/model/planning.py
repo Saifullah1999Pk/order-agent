@@ -133,16 +133,26 @@ def _unavailable(text: str) -> bool:
     return mentions_unavailable(text) or bool(_UNAVAILABLE_TOO.search(text))
 
 
+def _denies(text: str) -> bool:
+    return _unavailable(text) or bool(_DENIAL_START.match(text) or _NAHI.search(text))
+
+
 def _scopes(line: str) -> list[tuple[str, bool, bool]]:
     """(piece, denied, unavailable) for each comma piece of a line. A denial covers its sentence up to an offering
-    pivot (matching.clauses and _PIVOT), so "We don't have mutton karahi, chicken handi or pulao" denies all three
-    and "We don't have mutton karahi, only chicken karahi" offers chicken karahi."""
+    pivot (matching.clauses and _PIVOT) or a piece with a price and no denial of its own, so "We don't have mutton
+    karahi, chicken handi or pulao" denies all three, while "We don't have mutton karahi, only chicken karahi" and
+    "Mutton karahi is finished, chicken karahi nine hundred" offer chicken karahi."""
     found = []
     for clause in clauses(line):
         for scope in _PIVOT.split(clause):
-            unavailable = _unavailable(scope)
-            denied = unavailable or bool(_DENIAL_START.match(scope) or _NAHI.search(scope))
-            found += [(piece, denied, unavailable) for piece in scope.split(",") if piece.strip()]
+            groups: list[list[str]] = []
+            for piece in (p for p in scope.split(",") if p.strip()):
+                if not groups or (_has_price(piece) and not _denies(piece)):
+                    groups.append([])
+                groups[-1].append(piece)
+            for group in groups:
+                text = ",".join(group)
+                found += [(piece, _denies(text), _unavailable(text)) for piece in group]
     return found
 
 

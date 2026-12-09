@@ -246,3 +246,12 @@ def test_wait_inside_a_reply_is_not_a_hold():
     menu = _menu(("agent", "Do you have chicken karahi?"), ("restaurant", "Wait time is long but yes"),
                  ("restaurant", "Yes"))
     assert menu.check("chicken karahi") == _not_offered("chicken karahi")
+
+
+def test_priced_piece_ends_denial_scope():
+    menu = _menu(("restaurant", "Mutton karahi is finished, chicken karahi nine hundred"))
+    assert menu.check("mutton karahi") == _not_offered("mutton karahi")
+    assert menu.check("chicken karahi") is None
+    menu = _menu(("restaurant", "We don't have mutton karahi, chicken handi or pulao"))
+    for name in ("mutton karahi", "chicken handi", "pulao"):
+        assert menu.check(name) == _not_offered(name), name
