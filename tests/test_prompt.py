@@ -1,4 +1,13 @@
+import re
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
 from order_agent.controller.prompt import build_system_prompt
+from order_agent.model.brief import load_brief
+from order_agent.model.restaurant import brief_from_restaurant, load_restaurant
 
 
 def test_prompt_contains_rules(brief):
@@ -157,13 +166,6 @@ def test_prompt_lets_set_fees_take_one_fee_alone(brief):
     assert "set_fees takes the fee or the tax on its own" in prompt
 
 
-from datetime import datetime
-from pathlib import Path
-
-import pytest
-
-from order_agent.model.brief import load_brief
-from order_agent.model.restaurant import brief_from_restaurant, load_restaurant
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -204,8 +206,6 @@ def _menu_prompt_for(file_name: str):
 
 @pytest.mark.parametrize("file_name", ["bundu_khan.yaml", "crumble.yaml"])
 def test_menu_prompt_has_no_menu_items(file_name):
-    import re
-
     restaurant, prompt = _menu_prompt_for(file_name)
     prompt = prompt.lower()
     names = restaurant.item_names()
@@ -241,15 +241,46 @@ def test_menu_substitute_example_names_no_dish(brief):
 
 
 def test_menu_prompt_shares_every_fixed_rule_but_the_list_ones(brief, make_brief):
-    """Every 'How to run the call' rule of the fixed prompt is in the menu prompt word for word, except the two
-    that talk about the fixed list before a plan exists."""
-    from decimal import Decimal
-
+    """Every 'How to run the call' rule of the fixed prompt is in the menu prompt word for word, except the four
+    that would be false before a plan exists (each keeps its shared text apart from the swapped part)."""
     fixed = build_system_prompt(brief)
     menu = build_system_prompt(make_brief(wanted=[], goal="BBQ dinner for two", restaurant="Bundu Khan",
                                           budget_pkr=Decimal("3000")))
     rules = fixed.split("How to run the call:\n")[1].split("\n\nSpeaking style:")[0].split("\n")
     missing = [rule for rule in rules if rule not in menu]
-    assert len(missing) == 2, missing
+    assert len(missing) == 4, missing
     assert missing[0].startswith("- Right after the greeting, say clearly what you would like")
-    assert missing[1].startswith("- Ask only about the items in your brief")
+    assert missing[1].startswith("- Never state a price or item the restaurant did not say.")
+    assert missing[2].startswith("- Ask only about the items in your brief")
+    assert missing[3].startswith("- If the restaurant suggests or pushes an item you did not ask for")
+    # the shared parts of the swapped rules are still there
+    before, after = missing[1].split(" " + FIXED_PRICE_ASK)
+    assert before in menu and after in menu
+    assert missing[3].removeprefix("- If") in menu
+
+
+FIXED_PRICE_ASK = "Ask for item prices only when a minimum order applies or they offer them."
+MENU_PRICE_ASK = ("Before your plan, ask the prices of the items that might fit your goal: you need them to fit your "
+                  "budget. After your plan, ask for item prices only when a minimum order applies or they offer them.")
+MENU_PUSHED = ("- Before your plan, an item the restaurant suggests that fits your goal is fine to consider; after your "
+               "plan, if the restaurant suggests or pushes an item you did not ask for, politely say no thank you")
+
+
+def test_price_ask_rule_by_mode(brief):
+    _, menu = _menu_prompt_for("bundu_khan.yaml")
+    fixed = build_system_prompt(brief)
+    assert FIXED_PRICE_ASK in fixed and MENU_PRICE_ASK not in fixed
+    assert MENU_PRICE_ASK in menu and FIXED_PRICE_ASK not in menu
+    assert f"confirm with their total. {FIXED_PRICE_ASK} If they later state" in fixed
+    assert f"confirm with their total. {MENU_PRICE_ASK} If they later state" in menu  # the same place
+
+
+def test_pushed_item_rule_by_mode(brief):
+    _, menu = _menu_prompt_for("bundu_khan.yaml")
+    fixed = build_system_prompt(brief)
+    assert MENU_PUSHED in menu and "fine to consider" not in fixed
+    assert "\n- If the restaurant suggests or pushes an item you did not ask for, politely say no thank you" in fixed
+    assert "\n- If the restaurant suggests" not in menu
+    assert MENU_PUSHED + " in your next reply, every time they offer it, then carry on with your order." in menu
+
+

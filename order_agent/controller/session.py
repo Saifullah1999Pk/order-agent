@@ -14,7 +14,7 @@ from typing import Literal, Protocol
 from loguru import logger
 
 from order_agent.controller.acknowledge import Acknowledger
-from order_agent.controller.nudge import NUDGE_DELAY_SECS, NUDGE_TEXT, NudgeScheduler, NudgeTracker
+from order_agent.controller.nudge import MENU_NUDGE_TEXT, NUDGE_DELAY_SECS, NUDGE_TEXT, NudgeScheduler, NudgeTracker
 from order_agent.controller.prompt import build_system_prompt
 from order_agent.controller.toolspecs import PLAN_ORDER_SPEC, TOOL_SPECS, ToolSpec
 from order_agent.controller.tools import ToolDispatcher, ToolOutcome
@@ -82,6 +82,11 @@ class CallController:
     @property
     def instructions(self) -> str:
         return build_system_prompt(self.brief)
+
+    @property
+    def nudge_text(self) -> str:
+        """The empty-turn nudge: in menu mode before a plan there is no order to state yet."""
+        return MENU_NUDGE_TEXT if self.brief.menu_mode and not self.session.planned else NUDGE_TEXT
 
     @property
     def opening_text(self) -> str:
@@ -290,13 +295,13 @@ class CallController:
             logger.warning("Empty assistant turn, nudging the LLM")
             if self._hooks is not None and not self.finished:
                 self._nudge_scheduler.schedule()
-        return NudgeDecision(nudge=nudge, delay_secs=self._nudge_delay_secs)
+        return NudgeDecision(nudge=nudge, text=self.nudge_text, delay_secs=self._nudge_delay_secs)
 
     async def _fire_nudge(self) -> None:
         # Runs after a pause so the nudge does not land in the same per-minute quota window.
         # The hooks are read now, not at construction, so late attachment loses nothing.
         if self._hooks is not None and not self.finished:
-            await self._hooks.inject(NUDGE_TEXT)
+            await self._hooks.inject(self.nudge_text)  # read now: a plan made meanwhile changes it
 
     def channel_opened(self) -> None:
         """Start the opening timer: if nobody speaks first, the agent opens the call."""
