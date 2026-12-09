@@ -44,3 +44,13 @@ _UNAVAILABLE = re.compile(
 def mentions_unavailable(text: str) -> bool:
     """Whether a line says something is sold out or not available ("biryani is finished today")."""
     return bool(_UNAVAILABLE.search(text))
+
+
+# Where one statement about availability ends and the next (often an offer) begins; a comma does not split, so
+# "we don't have biryani or karahi" keeps both items unavailable.
+_CLAUSE_SPLIT = re.compile(r"[.?!;]+|\b(?:but|however|although|though|only|instead)\b|\bwe\s+(?:have|['’]?ve\s+got|can\s+(?:give|offer|do|make))\b", re.I)
+
+
+def clauses(text: str) -> list[str]:
+    """A line split where one statement ends and the next begins ("biryani is finished. We have karahi")."""
+    return _CLAUSE_SPLIT.split(text)

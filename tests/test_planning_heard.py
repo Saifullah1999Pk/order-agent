@@ -103,7 +103,7 @@ def test_a_small_number_is_not_a_price():
 
 
 def test_affirmation_only_counts_for_the_next_line():
-    menu = _menu(("agent", "Do you have chicken karahi?"), ("restaurant", "Let me check."),
+    menu = _menu(("agent", "Do you have chicken karahi?"), ("restaurant", "Anything else?"),
                  ("restaurant", "Yes, nine hundred"))
     assert menu.check("chicken karahi") == _not_offered("chicken karahi")
 
@@ -121,3 +121,85 @@ def test_agent_naming_a_dish_alone_is_not_enough():
 def test_plural_and_case_tolerated():
     menu = _menu(("restaurant", "We have Naans and raita"))
     assert menu.check("naan") is None
+
+
+# Review fix round 1
+
+
+def test_denial_lines_do_not_offer_the_dish():
+    assert _menu(("restaurant", "We don't have mutton karahi")).check("mutton karahi") == _not_offered("mutton karahi")
+    assert (_menu(("restaurant", "Sorry, mutton karahi is finished today")).check("mutton karahi")
+            == _not_offered("mutton karahi"))
+
+
+def test_denied_dish_refused_offered_dish_passes_in_one_line():
+    menu = _menu(("agent", "Do you have mutton karahi?"),
+                 ("restaurant", "We don't have mutton karahi, only chicken karahi"))
+    assert menu.check("mutton karahi") == _not_offered("mutton karahi")
+    assert menu.check("chicken karahi") is None
+    menu = _menu(("restaurant", "Chicken karahi, nine hundred. Mutton karahi is not available."))
+    assert menu.check("mutton karahi") == _not_offered("mutton karahi")
+    assert menu.check("chicken karahi") is None
+
+
+def test_dish_said_finished_later_is_withdrawn():
+    menu = _menu(("restaurant", "We have mutton karahi and chicken karahi"), ("agent", "Okay."),
+                 ("restaurant", "Mutton karahi is finished now"))
+    assert menu.check("mutton karahi") == _not_offered("mutton karahi")
+    assert menu.check("chicken karahi") is None
+
+
+def test_lead_ins_links_and_contractions_are_not_part_of_the_name():
+    for line in ("We make chicken karahi and biryani", "There's chicken karahi and biryani",
+                 "Chicken karahi's nine hundred", "chicken karahi which is nine hundred",
+                 "chicken karahi comes with naan", "Chicken karahi milegi, nine hundred ka"):
+        assert _menu(("restaurant", line)).check("chicken karahi") is None, line
+
+
+def test_sold_out_karahi_is_refused_as_not_offered_not_as_shortened():
+    menu = _menu(("restaurant", "No sorry karahi is finished"))
+    assert menu.check("chicken karahi") == _not_offered("chicken karahi")
+    assert menu.check("karahi") == _not_offered("karahi")
+
+
+def test_affirmed_name_must_be_the_whole_dish_asked_about():
+    menu = _menu(("agent", "Do you have chicken tikka boti?"), ("restaurant", "Yes, nine hundred"))
+    assert menu.check("chicken tikka boti") is None
+    for name in ("tikka", "chicken", "have", "do you"):
+        assert menu.check(name) == _not_offered(name), name
+
+
+def test_hold_reply_does_not_affirm():
+    menu = _menu(("agent", "Do you have mutton karahi?"), ("restaurant", "Yes, one second, let me check."),
+                 ("restaurant", "Sorry, it's finished."))
+    assert menu.check("mutton karahi") == _not_offered("mutton karahi")
+    menu = _menu(("agent", "Do you have mutton karahi?"), ("restaurant", "Ji, ek minute"))
+    assert menu.check("mutton karahi") == _not_offered("mutton karahi")
+
+
+def test_answer_after_a_hold_affirms():
+    menu = _menu(("agent", "Do you have mutton karahi?"), ("restaurant", "Let me check."),
+                 ("restaurant", "Yes, twelve hundred"))
+    assert menu.check("mutton karahi") is None
+
+
+def test_affirmation_withdrawn_by_a_later_sold_out():
+    menu = _menu(("agent", "Do you have mutton karahi?"), ("restaurant", "Yes, twelve hundred"),
+                 ("agent", "Then one mutton karahi please"), ("restaurant", "Sorry, it's finished"))
+    assert menu.check("mutton karahi") == _not_offered("mutton karahi")
+    menu = _menu(("agent", "Do you have mutton karahi?"), ("restaurant", "Yes, twelve hundred"),
+                 ("agent", "And raita?"), ("restaurant", "Raita yes. Actually mutton karahi is finished"))
+    assert menu.check("mutton karahi") == _not_offered("mutton karahi")
+    assert menu.check("raita") is None
+
+
+def test_a_time_is_not_a_price():
+    menu = _menu(("agent", "Do you have chicken karahi? And how long is delivery?"),
+                 ("restaurant", "Forty five minutes"))
+    assert menu.check("chicken karahi") == _not_offered("chicken karahi")
+
+
+def test_roman_urdu_lead_ins_are_not_part_of_the_name():
+    menu = _menu(("restaurant", "Sir hamare paas chicken karahi hai, aur BBQ mein tikka boti hai"))
+    assert menu.check("chicken karahi") is None
+    assert menu.check("tikka boti") is None

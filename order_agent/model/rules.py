@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Literal
 
 from order_agent.model.brief import OrderBrief
-from order_agent.model.matching import match_line, mentions_unavailable, normalise  # mentions_unavailable: re-exported
+from order_agent.model.matching import clauses, match_line, mentions_unavailable, normalise  # mentions_unavailable: re-exported
 from order_agent.model.spoken_numbers import amounts_in
 
 
@@ -116,9 +116,6 @@ _HOUR_PHRASES = (
     (re.compile(r"\b(?:an?|one)\s+hour\s+and\s+a\s+half\b|\b(?:one|1)\s+and\s+a\s+half\s+hours?\b|\b1\.5\s*hours?\b", re.I), Decimal(90)),
     (re.compile(r"\b(?:an?|one|1)\s+hour\b", re.I), Decimal(60)),
 )
-# Where one statement about availability ends and the next (often an offer) begins; a comma does not split, so
-# "we don't have biryani or karahi" keeps both items unavailable.
-_CLAUSE_SPLIT = re.compile(r"[.?!;]+|\b(?:but|however|although|though|only|instead)\b|\bwe\s+(?:have|['’]?ve\s+got|can\s+(?:give|offer|do|make))\b", re.I)
 _HOURS = re.compile(
     r"\b(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(and\s+a\s+half\s+)?hours?\b", re.I
 )
@@ -417,7 +414,7 @@ class OrderSession:
         Judged per clause: in "biryani is finished today. We have karahi" karahi is offered, not sold out (2026-12-05)."""
         dish = normalise(name.split()[-1])
         return any(mentions_unavailable(part) and dish <= normalise(part)
-                   for line in self._lines for part in _CLAUSE_SPLIT.split(line))
+                   for line in self._lines for part in clauses(line))
 
     def _call_status(self) -> str:
         """What is known and what is still needed before confirming (scored run 2, 20261202-151314: the bot asked about
