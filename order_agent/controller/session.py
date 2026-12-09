@@ -16,7 +16,7 @@ from loguru import logger
 from order_agent.controller.acknowledge import Acknowledger
 from order_agent.controller.nudge import NUDGE_DELAY_SECS, NUDGE_TEXT, NudgeScheduler, NudgeTracker
 from order_agent.controller.prompt import build_system_prompt
-from order_agent.controller.toolspecs import TOOL_SPECS, ToolSpec
+from order_agent.controller.toolspecs import PLAN_ORDER_SPEC, TOOL_SPECS, ToolSpec
 from order_agent.controller.tools import ToolDispatcher, ToolOutcome
 from order_agent.model.brief import OrderBrief
 from order_agent.model.matching import normalise
@@ -54,7 +54,6 @@ class CallController:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         now = now if now is not None else datetime.now()
-        self.brief = brief
         self.reports_dir = reports_dir
         self.session = OrderSession(brief, now, listen=True, clock=datetime.now)  # spec 004: numbers must be ones the restaurant said
         self.transcript: list[TranscriptLine] = []
@@ -76,6 +75,11 @@ class CallController:
         self._nudge_scheduler = NudgeScheduler(self._fire_nudge, delay=nudge_delay_secs, sleep=sleep)
 
     @property
+    def brief(self) -> OrderBrief:
+        """The session's brief: in menu mode an accepted plan replaces it, so read it here, never keep a copy."""
+        return self.session.brief
+
+    @property
     def instructions(self) -> str:
         return build_system_prompt(self.brief)
 
@@ -84,7 +88,8 @@ class CallController:
         return OPENING_TEXT
 
     def tool_specs(self) -> tuple[ToolSpec, ...]:
-        return TOOL_SPECS
+        """plan_order reaches the LLM only in menu mode; a fixed-list call keeps exactly the old tools."""
+        return TOOL_SPECS + (PLAN_ORDER_SPEC,) if self.brief.menu_mode else TOOL_SPECS
 
     def add_line(self, role: Literal["agent", "restaurant"], text: str) -> None:
         self.transcript.append(TranscriptLine(role=role, text=text, at=datetime.now()))

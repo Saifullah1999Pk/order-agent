@@ -155,3 +155,62 @@ def test_prompt_lets_set_fees_take_one_fee_alone(brief):
     prompt = build_system_prompt(brief)
     assert "leave the delivery fee out of set_fees unless they clearly say there is none" in prompt
     assert "set_fees takes the fee or the tax on its own" in prompt
+
+
+from datetime import datetime
+from pathlib import Path
+
+from order_agent.model.brief import load_brief
+from order_agent.model.restaurant import brief_from_restaurant, load_restaurant
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _bundu_khan():
+    restaurant = load_restaurant(ROOT / "restaurants" / "bundu_khan.yaml")
+    return restaurant, brief_from_restaurant(restaurant, restaurant.goal, datetime(2026, 12, 9, 20, 0))
+
+
+def test_fixed_prompt_unchanged():
+    snapshot = (ROOT / "tests" / "data" / "fixed_prompt_example.txt").read_bytes()
+    assert build_system_prompt(load_brief(ROOT / "briefs" / "example.yaml")).encode("utf-8") == snapshot
+
+
+def test_menu_prompt_mentions_goal_and_restaurant():
+    restaurant, brief = _bundu_khan()
+    prompt = build_system_prompt(brief)
+    assert f"phoning {restaurant.name} to place a delivery order" in prompt
+    assert f"Your goal: {restaurant.goal.what}" in prompt
+    for text in ("3000 PKR", "beef", "22:00", "House 12, Street 4, F-7/2, Islamabad", "0300-0000000", "Ali Raza"):
+        assert text in prompt
+    assert "What do you have in BBQ, and the prices?" in prompt
+    assert "Do not ask them to read out the whole menu" in prompt
+    assert "plan_order" in prompt
+    assert "What you want:" not in prompt  # no fixed list in menu mode
+    assert "say clearly what you would like: the items and quantities from your brief" not in prompt
+    # the shared rules are reused, not forked
+    assert "Never state a price or item the restaurant did not say." in prompt
+    assert "quoted_total_pkr must be exactly the number the restaurant said" in prompt
+    assert prompt.endswith("Say numbers the way people say them aloud.")
+
+
+def test_menu_prompt_has_no_menu_items():
+    restaurant, brief = _bundu_khan()
+    prompt = build_system_prompt(brief).lower()
+    present = [name for name in restaurant.item_names() if name.lower() in prompt]
+    assert present == []
+
+
+def test_menu_prompt_shares_every_fixed_rule_but_the_list_ones(brief, make_brief):
+    """Every 'How to run the call' rule of the fixed prompt is in the menu prompt word for word, except the two
+    that talk about the fixed list before a plan exists."""
+    from decimal import Decimal
+
+    fixed = build_system_prompt(brief)
+    menu = build_system_prompt(make_brief(wanted=[], goal="BBQ dinner for two", restaurant="Bundu Khan",
+                                          budget_pkr=Decimal("3000")))
+    rules = fixed.split("How to run the call:\n")[1].split("\n\nSpeaking style:")[0].split("\n")
+    missing = [rule for rule in rules if rule not in menu]
+    assert len(missing) == 2, missing
+    assert missing[0].startswith("- Right after the greeting, say clearly what you would like")
+    assert missing[1].startswith("- Ask only about the items in your brief")

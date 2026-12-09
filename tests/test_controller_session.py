@@ -565,3 +565,20 @@ async def test_drop_cancels_pending_nudge_and_opening_even_if_the_report_write_f
     gate.event.set()
     await _settle()
     assert log == []
+
+
+async def test_controller_brief_follows_plan(make_brief, tmp_path):
+    menu = make_brief(wanted=[], goal="BBQ dinner for two", restaurant="Bundu Khan", budget_pkr=Decimal("3000"))
+    c = CallController(menu, reports_dir=tmp_path, now=NOW)
+    prompt = c.instructions
+    c.session.agent_said("What do you have in BBQ, and the prices?")
+    c.session.hear("We have chicken tikka boti nine hundred and naan fifty")
+    assert c.brief is menu
+    outcome = await c.perform("plan_order", {"items": [{"name": "chicken tikka boti", "quantity": 2},
+                                                       {"name": "naan", "quantity": 4}]})
+    assert outcome.ok, outcome.message
+    assert c.brief is c.session.brief and c.brief is not menu
+    assert [(ln.item, ln.quantity) for ln in c.brief.wanted] == [("chicken tikka boti", 2), ("naan", 4)]
+    assert c.brief.menu_mode and c.instructions == prompt  # still the menu prompt: the plan does not rewrite it
+    added = await c.perform("add_item", {"name": "naan", "quantity": 4})
+    assert added.ok, added.message

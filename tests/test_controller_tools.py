@@ -242,3 +242,63 @@ async def test_malformed_restaurant_items_one_refusal_session_untouched(dispatch
     assert not out.ok
     assert out.message == "Refused: restaurant_items must be a list of {name, quantity} with whole-number quantities of at least 1."
     assert len(session.events) == before and session.state == "open"
+
+
+MENU = ("We have chicken tikka boti nine hundred, seekh kabab eight hundred, naan fifty and raita one hundred")
+
+
+@pytest.fixture
+def menu_session(make_brief):
+    s = OrderSession(make_brief(wanted=[], goal="BBQ dinner for two", budget_pkr=Decimal("3000")), make_brief().call_time,
+                     listen=True)
+    s.agent_said("What do you have in BBQ, and the prices?")
+    s.hear(MENU)
+    return s
+
+
+async def test_dispatch_plan_order(menu_session, monkeypatch):
+    from order_agent.model.planning import PlanLine
+
+    seen = []
+    real = menu_session.plan_order
+    monkeypatch.setattr(menu_session, "plan_order", lambda lines: seen.append(lines) or real(lines))
+    dispatcher = ToolDispatcher(menu_session)
+    outcome = await dispatcher.dispatch("plan_order", {"items": [
+        {"name": "chicken tikka boti", "quantity": 2.0, "unit_price_pkr": "900", "substitutes": ["seekh kabab"]},
+        {"name": "naan", "quantity": 4, "unit_price_pkr": None},
+        {"name": "raita", "quantity": 1, "optional": "true"},
+    ]})
+    assert outcome.ok, outcome.message
+    assert seen == [[PlanLine("chicken tikka boti", 2, Decimal("900"), substitutes=("seekh kabab",)),
+                     PlanLine("naan", 4), PlanLine("raita", 1, optional=True)]]
+    assert type(seen[0][0].quantity) is int and type(seen[0][0].substitutes) is tuple
+    assert menu_session.planned
+    assert [(ln.item, ln.quantity) for ln in menu_session.brief.wanted] == [
+        ("chicken tikka boti", 2), ("naan", 4), ("raita", 1)]
+
+
+@pytest.mark.parametrize("args,message", [
+    (None, "Refused: 'items' must be a list of items, each with a name and a quantity."),
+    ({}, "Refused: 'items' must be a list of items, each with a name and a quantity."),
+    ({"items": "naan"}, "Refused: 'items' must be a list of items, each with a name and a quantity."),
+    ({"items": {"name": "naan", "quantity": 2}}, "Refused: 'items' must be a list of items, each with a name and a quantity."),
+    ({"items": ["naan"]}, "Refused: 'items' must be a list of items, each with a name and a quantity."),
+    ({"items": [{"name": "naan", "quantity": 2.5}]}, "Refused: 'quantity' must be a whole number, not 2.5."),
+    ({"items": [{"name": "naan", "quantity": "2"}]}, "Refused: Missing or invalid 'quantity': it must be a whole number."),
+    ({"items": [{"quantity": 2}]}, "Refused: Missing or invalid 'name': it must be non-empty text."),
+    ({"items": [{"name": "naan", "quantity": 2, "unit_price_pkr": "fifty"}]},
+     "Refused: 'unit_price_pkr' must be a plain number such as 1200, not 'fifty'."),
+    ({"items": [{"name": "naan", "quantity": 2, "optional": "maybe"}]}, "Refused: 'optional' must be true or false."),
+    ({"items": [{"name": "naan", "quantity": 2, "substitutes": "raita"}]},
+     "Refused: the substitutes of 'naan' must be a list of item names, or left out."),
+    ({"items": [{"name": "naan", "quantity": 2, "substitutes": ["raita", 5]}]},
+     "Refused: the substitutes of 'naan' must be a list of item names, or left out."),
+    ({"items": [{"name": "naan", "quantity": 2, "substitutes": ["  "]}]},
+     "Refused: the substitutes of 'naan' must be a list of item names, or left out."),
+])
+async def test_dispatch_plan_bad_items(menu_session, args, message):
+    brief, events = menu_session.brief, list(menu_session.events)
+    outcome = await ToolDispatcher(menu_session).dispatch("plan_order", args)
+    assert outcome.ok is False
+    assert outcome.message == message
+    assert menu_session.brief is brief and menu_session.events == events and not menu_session.planned
