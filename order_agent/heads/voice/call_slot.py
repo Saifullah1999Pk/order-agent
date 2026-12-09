@@ -1,14 +1,19 @@
 """One call at a time: Whisper and Kokoro share the server's CPUs and every call shares the Gemini free tier.
 
-A plain ASGI middleware (no FastAPI/Starlette import, per the voice head's import rules) answers POST /start
-with 409 while a call runs; run_bot also takes the slot itself (two /start requests can race past the
-middleware before either bot starts) and releases it in every ending through run_in_slot.
+A plain ASGI middleware (no FastAPI/Starlette import, per the voice head's import rules) guards POST /start:
+409 while a call runs, and 400 when the page's call request (the body's restaurant_id and goal) is not valid,
+so no bot starts for it. run_bot also takes the slot itself (two /start requests can race past the middleware
+before either bot starts) and releases it in every ending through run_in_slot; brief_for_call re-checks the
+request on the bot side.
 """
 
 import json
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 from loguru import logger
+
+from order_agent.heads.voice.call_request import menu_request
 
 BUSY_TEXT = "Someone is on a call right now, try again in a minute"
 
@@ -51,38 +56,88 @@ async def run_in_slot(slot: CallSlot, call: Callable[[], Awaitable[object]]) -> 
     return True
 
 
-class BusyStartMiddleware:
-    """ASGI middleware: POST /start gets 409 {"error": "busy", "message": BUSY_TEXT} while the slot is busy."""
+async def _send_json(send, status: int, data: dict) -> None:
+    body = json.dumps(data).encode("utf-8")
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode("ascii")),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
 
-    def __init__(self, app, slot: CallSlot = CALL_SLOT) -> None:
+
+async def _read_body(receive) -> bytes:
+    chunks = []
+    while True:
+        message = await receive()
+        if message["type"] != "http.request":  # the client went away
+            break
+        chunks.append(message.get("body", b""))
+        if not message.get("more_body", False):
+            break
+    return b"".join(chunks)
+
+
+def _call_request(raw: bytes):
+    """The /start request's "body" field (the page's call request); None when absent or not JSON (the runner
+    then treats the request as empty, as before)."""
+    try:
+        data = json.loads(raw) if raw else {}
+    except ValueError:
+        return None
+    return data.get("body") if isinstance(data, dict) else None
+
+
+class BusyStartMiddleware:
+    """ASGI middleware on POST /start: 409 {"error": "busy", "message": BUSY_TEXT} while the slot is busy;
+    400 {"error": "bad_request", "message": <plain text>} when the call request is not valid (menu_request's
+    rules); anything else passes through with its body intact. A request without a call request (the
+    developer client at /client/) always passes."""
+
+    def __init__(self, app, slot: CallSlot = CALL_SLOT, restaurants_dir: Path = Path("restaurants")) -> None:
         self.app = app
         self.slot = slot
+        self.restaurants_dir = restaurants_dir
 
     async def __call__(self, scope, receive, send) -> None:
-        if (
+        if not (
             scope["type"] == "http"
             and scope.get("method") == "POST"
             and scope.get("path", "").rstrip("/") == "/start"
-            and self.slot.busy
         ):
-            body = json.dumps({"error": "busy", "message": BUSY_TEXT}).encode("utf-8")
-            await send(
-                {
-                    "type": "http.response.start",
-                    "status": 409,
-                    "headers": [
-                        (b"content-type", b"application/json"),
-                        (b"content-length", str(len(body)).encode("ascii")),
-                    ],
-                }
-            )
-            await send({"type": "http.response.body", "body": body})
+            await self.app(scope, receive, send)
             return
-        await self.app(scope, receive, send)
+        if self.slot.busy:
+            await _send_json(send, 409, {"error": "busy", "message": BUSY_TEXT})
+            return
+        raw = await _read_body(receive)
+        try:
+            menu_request(_call_request(raw), self.restaurants_dir)
+        except ValueError as exc:
+            logger.warning(f"Call request refused: {exc}")
+            await _send_json(send, 400, {"error": "bad_request", "message": str(exc)})
+            return
+
+        replayed = False
+
+        async def replay():
+            # The body was read here; hand it on once, then let the app see later messages (a disconnect).
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": raw, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)
 
 
-def register_call_slot(app, slot: CallSlot = CALL_SLOT) -> None:
-    """Add the busy answer to a FastAPI app (the Pipecat runner's), once; call before the server starts."""
+def register_call_slot(app, slot: CallSlot = CALL_SLOT, restaurants_dir: Path = Path("restaurants")) -> None:
+    """Add the /start guard to a FastAPI app (the Pipecat runner's), once; call before the server starts."""
     if any(getattr(m, "cls", None) is BusyStartMiddleware for m in app.user_middleware):
         return
-    app.add_middleware(BusyStartMiddleware, slot=slot)
+    app.add_middleware(BusyStartMiddleware, slot=slot, restaurants_dir=restaurants_dir)

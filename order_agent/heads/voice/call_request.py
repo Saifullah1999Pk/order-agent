@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from order_agent.config import Settings
 from order_agent.model.brief import OrderBrief, load_brief
-from order_agent.model.restaurant import GoalInput, brief_from_restaurant, list_restaurants
+from order_agent.model.restaurant import GoalInput, Restaurant, brief_from_restaurant, list_restaurants
 
 # The server runs on UTC; the restaurants and the deliver-by times are in Pakistan (UTC+5, no DST).
 # zoneinfo needs tzdata on Windows; it is in this venv (a pipecat dependency).
@@ -40,19 +40,16 @@ def _goal_problem(exc: ValueError) -> str:
     return "; ".join(f"{'.'.join(str(p) for p in e['loc']) or 'goal'}: {e['msg']}" for e in errors())
 
 
-def brief_for_call(
-    body: dict | None,
-    settings: Settings,
-    now: datetime,
-    restaurants_dir: Path = Path("restaurants"),
-) -> tuple[OrderBrief, list[str] | None]:
-    """The brief for one call, and the restaurant's menu names (Whisper hints) in menu mode.
+def menu_request(
+    body: dict | None, restaurants_dir: Path = Path("restaurants")
+) -> tuple[Restaurant, GoalInput] | None:
+    """The restaurant and goal a call request asks for; None when there is no request (the developer client).
 
-    No body (the developer client at /client/): today's brief file, and no menu names.
-    {"restaurant_id": ..., "goal": {GoalInput fields}}: a menu-mode brief for that restaurant; without "goal",
-    the restaurant's ready-made goal. An unknown restaurant or an invalid goal raises ValueError."""
+    {"restaurant_id": ..., "goal": {GoalInput fields}}; without "goal", the restaurant's ready-made goal.
+    A malformed request, an unknown restaurant or an invalid goal raises ValueError with a plain message.
+    The one place these rules live: POST /start (call_slot.py) and brief_for_call both use it."""
     if not body:
-        return settings_brief(settings), None
+        return None
     if not isinstance(body, dict):
         raise ValueError("the call request must be an object with restaurant_id and goal")
     restaurant_id = body.get("restaurant_id")
@@ -63,12 +60,27 @@ def brief_for_call(
         raise ValueError(f"unknown restaurant: {restaurant_id!r}")
     goal = body.get("goal")
     if goal is None:
-        goal_input = restaurant.goal
-    elif not isinstance(goal, dict):
+        return restaurant, restaurant.goal
+    if not isinstance(goal, dict):
         raise ValueError("the goal must be an object with what, budget_pkr, avoid and deliver_by")
-    else:
-        try:
-            goal_input = GoalInput.model_validate(goal)
-        except ValueError as exc:  # pydantic's ValidationError (no pydantic import in the voice head)
-            raise ValueError(f"invalid goal: {_goal_problem(exc)}") from None
-    return brief_from_restaurant(restaurant, goal_input, now), restaurant.item_names()
+    try:
+        return restaurant, GoalInput.model_validate(goal)
+    except ValueError as exc:  # pydantic's ValidationError (no pydantic import in the voice head)
+        raise ValueError(f"invalid goal: {_goal_problem(exc)}") from None
+
+
+def brief_for_call(
+    body: dict | None,
+    settings: Settings,
+    now: datetime,
+    restaurants_dir: Path = Path("restaurants"),
+) -> tuple[OrderBrief, list[str] | None]:
+    """The brief for one call, and the restaurant's menu names (Whisper hints) in menu mode.
+
+    No body (the developer client at /client/): today's brief file, and no menu names. Otherwise a menu-mode
+    brief from menu_request (ValueError when the request is not valid)."""
+    request = menu_request(body, restaurants_dir)
+    if request is None:
+        return settings_brief(settings), None
+    restaurant, goal = request
+    return brief_from_restaurant(restaurant, goal, now), restaurant.item_names()

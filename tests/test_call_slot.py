@@ -274,3 +274,106 @@ def test_run_bot_holds_the_slot_and_builds_each_call_from_the_request():
     assert "build_stt(settings, brief, menu_names)" in src
     assert "before_hangup=result.send" in src
     assert src.count("await result.send()") == 2  # after an idle timeout, and after any other ending
+
+
+# --- /start validates the page's call request before any bot starts (same rules as brief_for_call)
+
+def _echo_app(slot: CallSlot | None = None) -> FastAPI:
+    from pathlib import Path
+
+    from fastapi import Request
+
+    app = FastAPI()
+
+    @app.post("/start")
+    async def start(request: Request):
+        return {"received": await request.json()}  # proves the middleware hands the body on intact
+
+    register_call_slot(app, slot=slot or CallSlot(), restaurants_dir=Path(__file__).resolve().parent.parent / "restaurants")
+    return app
+
+
+_GOOD_GOAL = {"what": "Dinner for 2", "budget_pkr": 2000, "avoid": ["beef"], "deliver_by": "22:00"}
+
+
+def test_start_with_a_valid_request_passes_through_with_its_body():
+    request = {"transport": "webrtc", "body": {"restaurant_id": "bundu_khan", "goal": _GOOD_GOAL}}
+    response = TestClient(_echo_app()).post("/start", json=request)
+    assert response.status_code == 200
+    assert response.json() == {"received": request}
+
+
+@pytest.mark.parametrize(
+    "request_json",
+    [{}, {"body": {}}, {"transport": "webrtc"}, {"body": None}],
+)
+def test_start_without_a_call_request_passes_through(request_json):
+    """The developer client at /client/ sends no body: it keeps today's brief file."""
+    response = TestClient(_echo_app()).post("/start", json=request_json)
+    assert response.status_code == 200 and response.json() == {"received": request_json}
+
+
+def test_start_with_no_json_passes_through():
+    response = TestClient(_echo_app(), raise_server_exceptions=False).post("/start", content=b"")
+    assert response.status_code != 400
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ({"restaurant_id": "kfc", "goal": _GOOD_GOAL}, "unknown restaurant: 'kfc'"),
+        ({"restaurant_id": "bundu_khan", "goal": {**_GOOD_GOAL, "budget_pkr": -5}}, "invalid goal: budget_pkr"),
+        ({"goal": _GOOD_GOAL}, "the call request has no restaurant_id"),
+        ({"restaurant_id": "bundu_khan", "goal": "cheap"}, "the goal must be an object"),
+    ],
+)
+def test_start_with_a_bad_call_request_is_refused(body, message):
+    response = TestClient(_echo_app()).post("/start", json={"body": body})
+    assert response.status_code == 400
+    data = response.json()
+    assert data["error"] == "bad_request" and data["message"].startswith(message)
+
+
+def test_bad_request_message_is_the_brief_for_call_text():
+    from datetime import datetime
+    from pathlib import Path
+
+    from order_agent.config import Settings
+    from order_agent.heads.voice.call_request import brief_for_call
+
+    body = {"restaurant_id": "bundu_khan", "goal": {**_GOOD_GOAL, "budget_pkr": -5}}
+    root = Path(__file__).resolve().parent.parent
+    with pytest.raises(ValueError) as bot_side:
+        brief_for_call(body, Settings(), datetime(2026, 12, 9, 20, 0), restaurants_dir=root / "restaurants")
+    response = TestClient(_echo_app()).post("/start", json={"body": body})
+    assert response.json()["message"] == str(bot_side.value)
+
+
+def test_busy_answer_comes_before_validation():
+    slot = CallSlot()
+    slot.try_acquire()
+    response = TestClient(_echo_app(slot)).post("/start", json={"body": {"restaurant_id": "kfc"}})
+    assert response.status_code == 409
+
+
+def test_bot_main_path_calls_serve_then_the_runner_with_its_arguments():
+    """How the server's systemd unit runs it: `python bot.py -t webrtc ...` registers the slot, then runs main()."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    code = (
+        "import runpy, sys\n"
+        "import pipecat.runner.run as run\n"
+        "from order_agent.heads.voice.call_slot import BusyStartMiddleware\n"
+        "def fake_main():\n"
+        "    print('MAIN', sys.argv[1:], [m.cls is BusyStartMiddleware for m in run.app.user_middleware])\n"
+        "run.main = fake_main\n"
+        "sys.argv = ['bot.py', '-t', 'webrtc', '--host', '0.0.0.0']\n"
+        "runpy.run_path('bot.py', run_name='__main__')\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], cwd=Path(__file__).resolve().parent.parent,
+        capture_output=True, text=True, check=True,
+    ).stdout
+    assert "MAIN ['-t', 'webrtc', '--host', '0.0.0.0'] [True]" in out
