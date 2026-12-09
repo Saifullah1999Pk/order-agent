@@ -255,3 +255,47 @@ def test_priced_piece_ends_denial_scope():
     menu = _menu(("restaurant", "We don't have mutton karahi, chicken handi or pulao"))
     for name in ("mutton karahi", "chicken handi", "pulao"):
         assert menu.check(name) == _not_offered(name), name
+
+
+# Review fix round 3: every comma piece is judged on its own text
+
+
+def test_denied_piece_after_an_offer():
+    menu = _menu(("restaurant", "We have raita, sorry no salad"))
+    assert menu.check("salad") == _not_offered("salad")
+    assert menu.check("raita") is None
+
+
+def test_no_prefix_is_never_part_of_a_suggested_name():
+    for line in ("Raita yes, no salad", "Raita fifty, sorry, no salad"):
+        menu = _menu(("restaurant", line))
+        assert menu.check("salad") == _not_offered("salad"), line
+        assert menu.check("raita") is None, line
+    menu = _menu(("restaurant", "Chicken karahi nine hundred, no mutton karahi today"))
+    assert menu.check("mutton karahi") == _not_offered("mutton karahi")
+    assert menu.check("chicken karahi") is None
+
+
+def test_offer_then_sold_out_in_one_sentence():
+    for tail in ("mutton karahi is finished", "mutton karahi we don't have", "mutton karahi not available"):
+        menu = _menu(("restaurant", f"Chicken karahi nine hundred, {tail}"))
+        assert menu.check("chicken karahi") is None, tail
+        assert menu.check("mutton karahi") == _not_offered("mutton karahi"), tail
+    menu = _menu(("restaurant", "We have chicken karahi nine hundred"), ("agent", "Do you have chicken and mutton karahi?"),
+                 ("restaurant", "Chicken karahi nine hundred, mutton karahi is finished"))
+    assert menu.check("chicken karahi") is None
+
+
+def test_yes_affirms_despite_another_dish_denied():
+    menu = _menu(("agent", "Do you have chicken karahi?"),
+                 ("restaurant", "Yes we have it, nine hundred, but no raita today"))
+    assert menu.check("chicken karahi") is None
+    menu = _menu(("agent", "Do you have chicken karahi?"), ("restaurant", "Yes, nine hundred, mutton karahi is finished"))
+    assert menu.check("chicken karahi") is None
+
+
+def test_inherited_denial_never_withdraws_an_earlier_offer():
+    menu = _menu(("restaurant", "We have chicken karahi, nine hundred"), ("agent", "And mutton karahi?"),
+                 ("restaurant", "Mutton karahi nahi hai, chicken karahi hai"))
+    assert menu.check("chicken karahi") is None
+    assert menu.check("mutton karahi") == _not_offered("mutton karahi")
