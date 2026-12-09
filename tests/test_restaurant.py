@@ -31,6 +31,13 @@ def test_both_sample_restaurants_load():
         assert all(i.price_pkr > 0 for s in r.menu for i in s.items)
 
 
+def test_no_restaurant_name_says_sample():
+    """The sample flag carries the label for the page; the name reaches the agent's prompt, so it must not say it."""
+    found = list_restaurants(RESTAURANTS)
+    assert sorted(r.name for r in found) == ["Bundu Khan", "Crumble"]
+    assert not [r.name for r in found if "sample" in r.name.lower()]
+
+
 def test_item_names_flatten_sections():
     r = Restaurant(
         id="x", name="X", cuisine="c",

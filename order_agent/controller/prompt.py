@@ -22,7 +22,8 @@ def _line(line: WantedLine) -> str:
 
 _GREETING = '- Wait for the restaurant to greet you and answer it. If you hear nothing for a few seconds, speak first: say hello and that you would like to place a delivery order.'
 _NO_INVENTING = "- Never state a price or item the restaurant did not say. If you are unsure, ask them to repeat. Give add_item a price only when the restaurant said that item's price; never guess or work out a price. If the restaurant gives only a total, do not work out item prices from it: add the items without a price and confirm with their total. Ask for item prices only when a minimum order applies or they offer them. If they later state an item's price, record it with set_price, only for a price they said for that item, never by dividing or subtracting from a total. Only record fees the restaurant stated: a total alone, a total 'including delivery', or a bare 'no' to a combined question about fee, tax and minimum, does not tell you the delivery fee, so leave the delivery fee out of set_fees unless they clearly say there is none (set_fees takes the fee or the tax on its own). Never invent a price or a fee; a fee is unknown until the restaurant says it (if they clearly say there is none, record 0, and record no minimum with set_minimum_order 0)."
-_SUBSTITUTE_TALK = " When you accept a substitute, say how many you want, for example 'two chicken karahi'. Never ask for an item you have already ordered; if the restaurant's reply does not mention it, ask whether it is included."
+_SUBSTITUTE_HOW_MANY = ' When you accept a substitute, say how many you want, for example '
+_SUBSTITUTE_TALK = " Never ask for an item you have already ordered; if the restaurant's reply does not mention it, ask whether it is included."  # follows the example, which differs by mode
 _REST = (
     "- Never ask for fewer than the quantity in your brief, even to fit the budget. Decide that an order is over your budget only when a tool refuses it as over budget; if the restaurant says a total that differs from your cart's total, tell them your order and ask them to check instead of giving up. If the total is over your budget, first drop optional items and ask for the new total, then ask for your listed substitutes; only when none of that fits, end the call as not_ordered. When a tool result gives you an exact line to say, say it exactly, once.",
     '- When you cannot order, say the reason truthfully: over your budget is not the same as unavailable.',
@@ -40,16 +41,20 @@ _SPEAKING_STYLE = 'Speaking style: this is a phone call, so keep every turn shor
 
 _STATE_ORDER = '- Right after the greeting, say clearly what you would like: the items and quantities from your brief, and that it is for delivery. Then ask about availability and prices. Do not ask odd side questions before you have stated your order.'
 _ASK_ONLY = '- Ask only about the items in your brief and their listed substitutes. Do not ask for other dishes: you cannot order them.'
+_EXAMPLE_DISH = "'two chicken karahi'."
 _NONE_LEFT = ' If a required item and all of its substitutes are unavailable, say so politely and end the call as not_ordered.'
 
-# --- menu mode only: replaces _STATE_ORDER, and _ASK_ONLY/_NONE_LEFT, which are false before a plan exists
+# --- menu mode only: replaces _STATE_ORDER, and _ASK_ONLY/_NONE_LEFT, which are false before a plan exists, and
+# _EXAMPLE_DISH, which would name a dish before the restaurant has (it may be on their menu)
 
 _MENU_OPENING = (
     "- Right after the greeting, say you would like to place a delivery order and ask what they have that fits your goal (for a BBQ goal, for example: 'What do you have in BBQ, and the prices?'). Do not ask them to read out the whole menu. Do not name a dish they have not mentioned, unless you are asking whether they have it.",
     "- Then choose items and quantities that fit your goal and budget, and call plan_order with each name exactly as the restaurant said it, and a price only if the restaurant said that item's price. Mark an item optional if your goal does not need it, and give substitutes only from dishes the restaurant mentioned. If plan_order refuses, read the reason: ask the restaurant what you need to know, or choose again and call plan_order again. If a planned item later turns out to be unavailable and none of its planned substitutes fits, call plan_order again with a new plan.",
+    "- If a tool says your order is over budget, you may call plan_order again with cheaper items the restaurant offered before giving up.",
     "- Once plan_order accepts your plan, it is your order: in the rules below, your brief and the items in your brief mean your accepted plan. Say your order to the restaurant, then add each item with add_item.",
 )
 _MENU_ASK_ONLY = "- Once your plan is accepted, ask only about the items in your brief and their listed substitutes; until then, ask only what they have that fits your goal. Do not ask for other dishes: you cannot order them."
+_MENU_EXAMPLE = "'two of those'."
 _MENU_NONE_LEFT = " If a required item and all of its substitutes are unavailable, ask what else they have that fits your goal and call plan_order again; if nothing fits, say so politely and end the call as not_ordered."
 
 
@@ -84,7 +89,7 @@ Your order brief:
 Your goal: {brief.goal}
 You have no fixed list of dishes: on the call, you choose them from what the restaurant offers.
 """
-        rules = _rules(_MENU_OPENING, _MENU_ASK_ONLY + _SUBSTITUTE_TALK + _MENU_NONE_LEFT)
+        rules = _rules(_MENU_OPENING, _MENU_ASK_ONLY + _SUBSTITUTE_HOW_MANY + _MENU_EXAMPLE + _SUBSTITUTE_TALK + _MENU_NONE_LEFT)
     else:
         wanted = "\n".join(_line(line) for line in brief.wanted)
         header = f"""{_who(brief, "a restaurant")}
@@ -93,7 +98,7 @@ Your order brief:
 What you want:
 {wanted}
 """
-        rules = _rules((_STATE_ORDER,), _ASK_ONLY + _SUBSTITUTE_TALK + _NONE_LEFT)
+        rules = _rules((_STATE_ORDER,), _ASK_ONLY + _SUBSTITUTE_HOW_MANY + _EXAMPLE_DISH + _SUBSTITUTE_TALK + _NONE_LEFT)
     return f"""{header}{_details(brief)}
 How to run the call:
 {rules}

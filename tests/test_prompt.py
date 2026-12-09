@@ -160,6 +160,8 @@ def test_prompt_lets_set_fees_take_one_fee_alone(brief):
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from order_agent.model.brief import load_brief
 from order_agent.model.restaurant import brief_from_restaurant, load_restaurant
 
@@ -194,11 +196,48 @@ def test_menu_prompt_mentions_goal_and_restaurant():
     assert prompt.endswith("Say numbers the way people say them aloud.")
 
 
-def test_menu_prompt_has_no_menu_items():
-    restaurant, brief = _bundu_khan()
-    prompt = build_system_prompt(brief).lower()
-    present = [name for name in restaurant.item_names() if name.lower() in prompt]
+def _menu_prompt_for(file_name: str):
+    restaurant = load_restaurant(ROOT / "restaurants" / file_name)
+    brief = brief_from_restaurant(restaurant, restaurant.goal, datetime(2026, 12, 9, 20, 0))
+    return restaurant, build_system_prompt(brief)
+
+
+@pytest.mark.parametrize("file_name", ["bundu_khan.yaml", "crumble.yaml"])
+def test_menu_prompt_has_no_menu_items(file_name):
+    import re
+
+    restaurant, prompt = _menu_prompt_for(file_name)
+    prompt = prompt.lower()
+    names = restaurant.item_names()
+    # also the dish without its size or variant, e.g. "chicken karahi" from "chicken karahi (half)"
+    names += [re.sub(r"\s*\([^)]*\)", "", name).strip() for name in names]
+    present = [name for name in names if name.lower() in prompt]
     assert present == []
+
+
+@pytest.mark.parametrize("file_name", ["bundu_khan.yaml", "crumble.yaml"])
+def test_no_sample_label_reaches_the_agent(file_name):
+    restaurant, prompt = _menu_prompt_for(file_name)
+    assert "sample" not in restaurant.name.lower()
+    assert "sample" not in prompt.lower()
+
+
+OVER_BUDGET_REPLAN = ("If a tool says your order is over budget, you may call plan_order again with cheaper items the "
+                      "restaurant offered before giving up.")
+
+
+def test_over_budget_replan_rule_only_in_menu_mode(brief):
+    _, menu = _menu_prompt_for("bundu_khan.yaml")
+    assert OVER_BUDGET_REPLAN in menu
+    assert OVER_BUDGET_REPLAN not in build_system_prompt(brief)
+    assert "plan_order" not in build_system_prompt(brief)
+
+
+def test_menu_substitute_example_names_no_dish(brief):
+    _, menu = _menu_prompt_for("bundu_khan.yaml")
+    assert "say how many you want, for example 'two of those'." in menu
+    assert "two chicken karahi" not in menu
+    assert "for example 'two chicken karahi'" in build_system_prompt(brief)  # the fixed prompt keeps its example
 
 
 def test_menu_prompt_shares_every_fixed_rule_but_the_list_ones(brief, make_brief):
