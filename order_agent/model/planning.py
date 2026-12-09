@@ -17,15 +17,19 @@ from order_agent.model.spoken_numbers import amounts_in
 # Letters make a word; digits and these punctuation marks end a said name. Apostrophes and hyphens do not
 # ("chef's special", "chicken-tikka").
 _TOKEN = re.compile(r"[a-z]+|\d+|[,.;:!?()/&|–—]", re.I)
-# Words that cannot continue a dish name: joiners, price and size words, small talk (English and Roman Urdu).
-# Number words ("nine hundred") are found by amounts_in instead.
-_ENDS_A_NAME = frozenset({
-    "and", "or", "aur", "ya", "is", "are", "was", "for", "at", "only", "each", "per", "rupee", "rupees", "rs",
+# Words that cannot be part of a dish name, so they end one (or come before one): joiners, price and size words,
+# fillers and small talk (English and Roman Urdu). Number words ("nine hundred") are found by amounts_in instead.
+_NOT_IN_A_NAME = frozenset({
+    "and", "or", "aur", "ya", "is", "are", "was", "for", "at", "only", "sirf", "each", "per", "rupee", "rupees", "rs",
     "rupay", "rupaye", "price", "prices", "cost", "costs", "will", "would", "also", "too", "available", "please",
-    "sir", "madam", "ji", "hai", "hain", "ka", "ki", "ke", "bhi", "wala", "wali", "the", "we", "it", "that", "this",
+    "sir", "madam", "ji", "hai", "hain", "ka", "ki", "ke", "bhi", "wala", "wali", "the", "a", "an", "we", "ve", "it",
+    "that", "this", "there", "our", "you", "can", "have", "got", "get", "give", "offer", "serve", "do", "like", "in",
     "full", "half", "quarter", "large", "medium", "small", "regular", "yes", "no", "okay", "ok", "then", "but", "so",
-    "plus", "today", "now", "right",
+    "well", "um", "uh", "er", "ah", "hmm", "acha", "achha", "plus", "today", "now", "right",
 })
+# A said name longer than this is several dishes run together without punctuation or prices ("chicken tikka boti
+# seekh kabab naan raita"), so a name inside it is not refused as shortened.
+_LONGEST_DISH = 5
 _LEAD = r"^\W*(?:(?:um+|uh+|er+|ah+|hmm+|okay|ok|well|so|acha|achha)\b\W*)*"  # filler before the answer
 _DENIAL = re.compile(_LEAD + r"(?:no|nope|nahin?|ji\s+nahin?|sorry)\b", re.I)
 _YES = re.compile(_LEAD + r"(?:yes|yeah|ji|haan|han|sure|we\s+do|available)\b", re.I)
@@ -61,19 +65,19 @@ def _runs(words: list[_Word], target: frozenset[str]):
                 yield i, j
 
 
-def _name_stops_at(words: list[_Word], k: int) -> bool:
-    if k >= len(words):
-        return True
-    word = words[k]
-    return word.cut_before or word.text in _ENDS_A_NAME or bool(amounts_in(word.text))
+def _not_in_a_name(word: _Word) -> bool:
+    return word.text in _NOT_IN_A_NAME or bool(amounts_in(word.text))
 
 
-def _said_name_end(words: list[_Word], stop: int) -> int:
-    """Where the name the restaurant said ends, given a run that ends at stop (more words of the same name follow
-    when it was said longer, as in "chicken tikka" + "boti")."""
-    while not _name_stops_at(words, stop):
+def _said_name(words: list[_Word], start: int, stop: int) -> tuple[int, int]:
+    """The whole name the restaurant said around the run words[start:stop]: more words of the same name may come
+    before ("chicken" + "tikka boti") or after ("chicken tikka" + "boti"), up to punctuation, a digit or a word
+    that cannot be part of a name."""
+    while start > 0 and not words[start].cut_before and not _not_in_a_name(words[start - 1]):
+        start -= 1
+    while stop < len(words) and not words[stop].cut_before and not _not_in_a_name(words[stop]):
         stop += 1
-    return stop
+    return start, stop
 
 
 def _affirms(line: str) -> bool:
@@ -110,10 +114,10 @@ class HeardMenu:
             shortened = None
             for line, words in self._restaurant:
                 for start, stop in _runs(words, target):
-                    end = _said_name_end(words, stop)
-                    if end == stop:
+                    first, last = _said_name(words, start, stop)
+                    if (first, last) == (start, stop) or last - first > _LONGEST_DISH:
                         return None
-                    shortened = shortened or line[words[start].start:words[end - 1].end]
+                    shortened = shortened or line[words[first].start:words[last - 1].end]
             if shortened:
                 return f"Use the name as the restaurant said it: '{shortened}'."
             if any(next(_runs(words, target), None) for words in self._affirmed):

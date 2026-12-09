@@ -41,6 +41,20 @@ def test_shortened_name_refused():
     assert menu.check("chicken tikka boti") is None
 
 
+def test_leading_shortened_name_refused():
+    menu = _menu(("restaurant", "In BBQ we have chicken tikka boti, seekh kabab and naan"))
+    assert menu.check("tikka boti") == "Use the name as the restaurant said it: 'chicken tikka boti'."
+    assert menu.check("kabab") == "Use the name as the restaurant said it: 'seekh kabab'."
+    assert menu.check("chicken tikka boti") is None
+
+
+def test_long_unpunctuated_line_does_not_refuse_full_names():
+    menu = _menu(("restaurant", "we have chicken tikka boti seekh kabab naan raita"))
+    assert menu.check("seekh kabab") is None
+    assert menu.check("chicken tikka boti") is None
+    assert menu.check("bbq platter") == _not_offered("bbq platter")
+
+
 def test_name_followed_by_its_price_or_size_is_not_shortened():
     menu = _menu(("restaurant", "chicken karahi is nine hundred, mutton karahi full two thousand"))
     assert menu.check("chicken karahi") is None
