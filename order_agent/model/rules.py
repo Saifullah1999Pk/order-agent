@@ -765,7 +765,8 @@ class OrderSession:
     def plan_order(self, lines: list[PlanLine]) -> ToolResult:
         items = [
             {"name": ln.name, "quantity": ln.quantity, "unit_price_pkr": ln.unit_price_pkr, "optional": ln.optional,
-             "substitutes": list(ln.substitutes)} if isinstance(ln, PlanLine) else ln
+             "substitutes": list(ln.substitutes) if isinstance(ln.substitutes, (tuple, list)) else ln.substitutes}
+            if isinstance(ln, PlanLine) else ln
             for ln in lines
         ] if isinstance(lines, list) else lines
         return self._record("plan_order", {"items": items}, self._plan_order(lines))
@@ -800,12 +801,28 @@ class OrderSession:
                 dropped.append(item.name)
             else:
                 item.line_item = matched[0].item
-        order = ", ".join(f"{ln.quantity} x {ln.name}" for ln in lines if not ln.optional)
+        lowered = []
+        for ln in self.brief.wanted:  # a re-plan with a lower quantity: the cart comes down to it (prices kept)
+            over = self._filled(ln.item) - ln.quantity
+            for item in reversed([i for i in self.items if i.line_item == ln.item]):
+                if over <= 0:
+                    break
+                cut = min(over, item.quantity)
+                item.quantity -= cut
+                over -= cut
+                if item.quantity == 0:
+                    self.items.remove(item)
+                    dropped.append(item.name)
+                else:
+                    lowered.append(f"{item.quantity} x {item.name}")
+        order =", ".join(f"{ln.quantity} x {ln.name}" for ln in lines if not ln.optional)
         optional = ", ".join(f"{ln.quantity} x {ln.name}" for ln in lines if ln.optional)
         message = f"Plan accepted. Your order is now: {order}" + (f" (optional: {optional})" if optional else "")
         message += ". Say it to the restaurant, then add each item with add_item."
         if dropped:
             message += f" Removed from the cart, as no longer in your plan: {', '.join(dropped)}."
+        if lowered:
+            message += f" Lowered in the cart to match your plan: {', '.join(lowered)}."
         return ToolResult(True, message)
 
     def add_item(self, name: str, quantity: int, unit_price_pkr: Decimal | None = None, price_corrected: bool = False) -> ToolResult:

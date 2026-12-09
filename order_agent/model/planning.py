@@ -396,6 +396,8 @@ def plan_refusal(
     for line in lines:
         if not isinstance(line, PlanLine) or not isinstance(line.name, str):
             return "Refused: each item in the plan needs a name and a quantity."
+        if not isinstance(line.substitutes, (tuple, list)) or not all(isinstance(s, str) for s in line.substitutes):
+            return f"Refused: the substitutes of '{line.name}' must be a list of item names, or left out."
         quantity = line.quantity
         if not isinstance(quantity, int) or isinstance(quantity, bool) or not 1 <= quantity <= MAX_PLAN_QUANTITY:
             return (f"Refused: the quantity of '{line.name}' must be a whole number from 1 to {MAX_PLAN_QUANTITY}. "

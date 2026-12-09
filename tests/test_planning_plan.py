@@ -186,3 +186,25 @@ def test_after_plan_add_item_works_as_today(make_brief):
     assert s.delivery_eta == datetime(2026, 11, 23, 20, 15)
     assert s.end("ordered", "confirmed").ok
     assert s.state == "ended"
+
+
+def test_replan_lowers_cart_quantity(make_brief):
+    s = _menu_session(make_brief, listen=False)
+    assert s.plan_order([PlanLine("seekh kabab", 3, Decimal("800"))]).ok
+    assert s.add_item("seekh kabab", 3).ok
+    result = s.plan_order([PlanLine("seekh kabab", 2)])
+    assert result.ok, result.message
+    assert "2 x seekh kabab" in result.message.split("Say it to the restaurant")[1]  # told it was lowered
+    assert [(i.name, i.quantity, i.unit_price_pkr) for i in s.items] == [("seekh kabab", 2, Decimal("800"))]
+    assert s.set_fees(Decimal("150"), Decimal("0")).ok
+    confirmed = s.confirm_order(Decimal("1750"), 45)
+    assert confirmed.ok, confirmed.message
+
+
+def test_non_string_substitutes_refused(make_brief):
+    s = _menu_session(make_brief)
+    for substitutes in ((5,), "naan", None):
+        result = s.plan_order([PlanLine("seekh kabab", 1, substitutes=substitutes)])
+        assert not result.ok, substitutes
+        assert "substitutes" in result.message
+    assert not s.planned
