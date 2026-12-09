@@ -507,7 +507,7 @@ _MENU_DEVIATION = re.compile(
 
 
 _CLAUSE = re.compile(r"[.;!?](?:\s|$)|,\s|\band\b")  # "Rs 2,100" keeps its comma
-_FEE_WORDS = {"delivery fee": {"delivery", "fee", "charge"}, "tax": {"tax"}}
+_FEE_WORDS = {"delivery fee": normalise("delivery fee charge"), "tax": normalise("tax")}  # normalised keys ("charg")
 
 
 def _stated_for(lines: list[str], value: Decimal, label: str) -> bool:

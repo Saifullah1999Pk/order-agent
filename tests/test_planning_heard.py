@@ -417,3 +417,13 @@ def test_follow_up_question_after_another_dish_still_blocks():
                   "Chicken karahi nine hundred kitni chahiye", "Chicken karahi nine hundred?"):
         menu = _menu(("agent", "Do you have mutton karahi?"), ("restaurant", reply))
         assert menu.check("mutton karahi") == _not_offered("mutton karahi"), reply
+
+
+def test_es_plural_heard_matches_singular_plan_name():
+    """Final review #1: "oreo shakes" said by the restaurant offers "oreo shake" (and cookies/cookie)."""
+    menu = _menu(("restaurant", "We have chocolate chip cookies for 280 each, and oreo shakes for 550"))
+    assert menu.check("oreo shake") is None
+    assert menu.check("chocolate chip cookie") is None
+    menu = _menu(("restaurant", "Fudge brownie 300, fresh lemonade 250"))
+    assert menu.check("fudge brownies") is None
+    assert menu.check("fresh lemonades") is None

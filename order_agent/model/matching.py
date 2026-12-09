@@ -6,10 +6,12 @@ from order_agent.model.brief import OrderBrief, WantedLine
 
 
 def _singular(word: str) -> str:
-    if len(word) > 4 and word.endswith("es"):
-        return word[:-2]
-    if len(word) > 3 and word.endswith("s"):
-        return word[:-1]
+    """One key for singular and plural: drop a trailing "s" (not "ss"), then a trailing "e", so cookie/cookies,
+    shake/shakes and dish/dishes each collapse (final review: "-es" used to give "cooki" vs "cookie")."""
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        word = word[:-1]
+    if len(word) > 3 and word.endswith("e"):
+        word = word[:-1]
     return word
 
 
