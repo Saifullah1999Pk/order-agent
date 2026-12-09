@@ -671,10 +671,17 @@ class OrderSession:
 
     def _never_hit(self, name: str) -> str | None:
         words = normalise(name)
+        raw = re.findall(r"[a-z]+", name.lower())
         for rule, keywords in self.brief.never.items():
             for keyword in keywords:
                 kw_words = normalise(keyword)
                 if kw_words and kw_words <= words:
+                    return rule
+                # Menu mode: the page's avoid words are free text, and dish names hide them ("nuts" in "walnut
+                # brownie", "peanut butter cookie"), so each stem of 3+ letters also hits inside any dish word.
+                # Over-blocking is the safe direction (final review #4). Fixed-mode briefs keep whole words.
+                if (self.brief.menu_mode and kw_words and all(len(k) >= 3 for k in kw_words)
+                        and all(any(k in w for w in raw) for k in kw_words)):
                     return rule
         return None
 

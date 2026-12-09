@@ -3,6 +3,7 @@
 from datetime import datetime
 from decimal import Decimal
 
+from order_agent.model.brief import WantedLine
 from order_agent.model.planning import PlanLine
 from order_agent.model.rules import OrderSession
 
@@ -304,3 +305,36 @@ def test_fixed_mode_deadline_is_the_call_date(make_brief):
     assert s.set_fees(Decimal("150"), Decimal("0")).ok
     result = s.confirm_order(Decimal("1950"), 45)
     assert not result.ok and "after the 00:30 deadline" in result.message
+
+
+# --- final review #4: in menu mode an avoid word also hits inside dish words ("nut" in "walnut")
+
+CRUMBLE = ("We have chocolate chip cookie 280, peanut butter cookie 300, double chocolate cookie 320, "
+           "walnut brownie 400 and fudge brownie 350")
+
+
+def _crumble_session(make_brief, never) -> OrderSession:
+    s = OrderSession(make_brief(wanted=[], goal="cookies and brownies", never=never), NOW, listen=True)
+    s.agent_said("What do you have, and the prices?")
+    s.hear(CRUMBLE)
+    return s
+
+
+def test_menu_avoid_stem_inside_dish_words(make_brief):
+    s = _crumble_session(make_brief, ["nuts"])
+    for dish in ("walnut brownie", "peanut butter cookie"):
+        result = s.plan_order([PlanLine(dish, 1)])
+        assert not result.ok and "'nuts'" in result.message, dish
+    assert s.plan_order([PlanLine("chocolate chip cookie", 2), PlanLine("fudge brownie", 1)]).ok
+
+
+def test_menu_avoid_whole_word_still_hits(make_brief):
+    s = _crumble_session(make_brief, ["chocolate"])
+    result = s.plan_order([PlanLine("double chocolate cookie", 1)])
+    assert not result.ok and "'chocolate'" in result.message
+    assert s.plan_order([PlanLine("fudge brownie", 2)]).ok
+
+
+def test_fixed_mode_avoid_is_whole_words_only(make_brief):
+    brief = make_brief(wanted=[WantedLine(item="walnut brownie", quantity=1)], never=["nuts"])
+    assert OrderSession(brief, NOW).add_item("walnut brownie", 1, Decimal("400")).ok
