@@ -71,13 +71,21 @@ async def _send_json(send, status: int, data: dict) -> None:
     await send({"type": "http.response.body", "body": body})
 
 
-async def _read_body(receive) -> bytes:
-    chunks = []
+MAX_START_BODY = 16 * 1024  # a call request is a restaurant id and a short goal; nothing near this
+
+
+async def _read_body(receive) -> bytes | None:
+    """The request body; None once it passes MAX_START_BODY (read no further)."""
+    chunks, size = [], 0
     while True:
         message = await receive()
         if message["type"] != "http.request":  # the client went away
             break
-        chunks.append(message.get("body", b""))
+        chunk = message.get("body", b"")
+        size += len(chunk)
+        if size > MAX_START_BODY:
+            return None
+        chunks.append(chunk)
         if not message.get("more_body", False):
             break
     return b"".join(chunks)
@@ -96,7 +104,8 @@ def _call_request(raw: bytes):
 class BusyStartMiddleware:
     """ASGI middleware on POST /start: 409 {"error": "busy", "message": BUSY_TEXT} while the slot is busy;
     400 {"error": "bad_request", "message": <plain text>} when the call request is not valid (menu_request's
-    rules); anything else passes through with its body intact. A request without a call request (the
+    rules); 413 {"error": "bad_request", "message": "Request too large."} past MAX_START_BODY; anything else
+    passes through with its body intact. A request without a call request (the
     developer client at /client/) always passes."""
 
     def __init__(self, app, slot: CallSlot = CALL_SLOT, restaurants_dir: Path = Path("restaurants"), clock=karachi_now) -> None:
@@ -117,6 +126,9 @@ class BusyStartMiddleware:
             await _send_json(send, 409, {"error": "busy", "message": BUSY_TEXT})
             return
         raw = await _read_body(receive)
+        if raw is None:
+            await _send_json(send, 413, {"error": "bad_request", "message": "Request too large."})
+            return
         try:
             menu_request(_call_request(raw), self.restaurants_dir, now=self.clock())
         except ValueError as exc:

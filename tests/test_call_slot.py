@@ -540,3 +540,13 @@ def test_bot_busy_without_a_webrtc_connection_is_quiet(monkeypatch):
         asyncio.run(pipeline.bot(SimpleNamespace(body=None)))  # the eval transport has no WebRTC connection
     finally:
         CALL_SLOT.release()
+
+
+def test_start_body_over_16_kb_is_refused():
+    """Final review (minor): /start reads the body itself, so it caps it."""
+    huge = {"body": {"restaurant_id": "bundu_khan", "goal": {**_GOOD_GOAL, "what": "x" * 17000}}}
+    response = TestClient(_echo_app()).post("/start", json=huge)
+    assert response.status_code == 413
+    assert response.json() == {"error": "bad_request", "message": "Request too large."}
+    near = {"body": {"restaurant_id": "kfc", "pad": "x" * 15000}}
+    assert TestClient(_echo_app()).post("/start", json=near).status_code == 400  # under the cap: read and checked
