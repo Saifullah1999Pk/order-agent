@@ -5,13 +5,15 @@ restaurant's next answer affirmed it ("Do you have chicken karahi?" / "Yes, nine
 speech-to-text, so punctuation may be missing and prices are often in words.
 
 Each line is cut into sentences, and each sentence into pieces at commas and offering pivots ("only", "but",
-"we have", "there is"). Every piece is judged on its own text. It is sold out if it says so ("is finished", "not
-available", "khatam") or has "nahi" anywhere: it denies every dish it names. It is negated if it opens with no / not
-/ no more / we don't have (after an optional "sorry"): it denies only the dish whose words come right after ("sorry
-no salad"), so politeness openers ("no problem", "sorry for the wait", "not spicy") deny no dish. Otherwise it is
-offering (a price, a yes, or right after a pivot) or neutral. An opening negation carries on to the neutral pieces
-after it in the sentence ("We don't have mutton karahi, chicken handi or pulao"); a sold-out piece does not
-("Mutton karahi nahi, chicken karahi hai"). Only a dish a piece denies on its own text loses an earlier offer.
+"we have", "there is"), and also where a negation (no / not / no more / we don't have) is followed by dish words
+("Sorry sir | no mutton karahi"). Every piece is judged on its own text. It is sold out if it says so ("is
+finished", "not available", "khatam") or has "nahi" anywhere: it denies every dish it names. It is negated if it
+starts with such a negation: it denies the dishes whose words come right after it or after an "or"/"and" ("no
+mutton karahi or chicken handi"), so "not spicy chicken karahi" denies no chicken karahi, and "no problem" is no
+negation at all. Otherwise it is offering (a price, a yes, or right after a pivot) or neutral. A piece whose denial
+comes before its first dish word carries the denial on to the neutral pieces after it in the sentence ("We don't
+have mutton karahi, chicken handi or pulao"); a piece whose denial comes after the dish does not ("Mutton karahi
+nahi, chicken karahi hai"). Only a dish a piece denies on its own text loses an earlier offer.
 
 Pieces are cut into items at "and"/"or" and at prices, dropping lead-ins ("we have", "there's") and anything from a
 linking word on ("is nine hundred", "comes with naan"). A planned name that is part of a longer item the restaurant
@@ -37,7 +39,7 @@ _LEAD_INS = frozenset({
     "uh", "er", "ah", "hmm", "okay", "ok", "so", "well", "yes", "yeah", "ji", "haan", "han", "sure", "sir", "the", "a",
     "an", "any", "some", "our", "what", "about", "how", "much", "in", "like", "want", "need", "please", "acha",
     "achha", "sirf", "just", "then", "plus", "available", "actually", "hamare", "humare", "hamaray", "paas", "pas",
-    "aap", "ap", "no", "not", "nope", "sorry",
+    "aap", "ap", "no", "not", "nope", "sorry", "unfortunately", "bhai", "madam", "don", "doesn", "more",
 })
 # Words that end a dish name: what follows is about the dish, not part of it ("is nine hundred", "comes with naan",
 # "milegi", "full"). Only after the first word, so "half chicken karahi" keeps "half".
@@ -52,13 +54,17 @@ _LINKS = frozenset({
 # kabab naan raita"), so it is not evidence that a name inside it was shortened.
 _LONGEST_DISH = 5
 _FILLER = r"^\W*(?:(?:um+|uh+|er+|ah+|hmm+|okay|ok|well|so|acha|achha)\b\W*)*"
-# A piece that opens with a negation denies the dish right after it ("sorry no salad", "we don't have mutton
-# karahi"). "Sorry" alone is not one ("Sorry for the wait", "Sorry, can you repeat that?"), nor is "no problem".
-_NEGATION = re.compile(
-    _FILLER + r"(?:sorry\W*)?(?:ji\s+)?(?:no\s+more|nope|no|not|nahin?|(?:we\s+)?(?:don['’]?t|do\s+not)\s+have)\b"
-    r"(?!\W*(?:problem|problems|worries|worry|issue|issues|thanks|thank)\b)",
+# A negation anywhere in a piece; followed by dish words it denies them ("sorry sir no salad"). "No problem" is none.
+_NEGATION = (r"\b(?:no\s+more|nope|no|not|(?:we\s+)?(?:don['’]?t|do\s+not)\s+have)\b"
+             r"(?!\W*(?:problem|problems|worries|worry|issue|issues|thanks|thank)\b)")
+_NEGATION_WORD = re.compile(_NEGATION, re.I)
+# A reply that opens with a no answers no: it affirms nothing ("No, we have chicken karahi for 900").
+_NO_ANSWER = re.compile(
+    _FILLER + r"(?:(?:sorry|sir|bhai|actually|unfortunately|today)\b\W*)*(?:ji\s+)?(?:nahin?\b|" + _NEGATION + ")",
     re.I,
 )
+# A remark about what comes with the dish, not a different dish on offer ("naan is free", "raita fifty extra").
+_ADD_ON = re.compile(r"\b(?:free|extra|separate|separately|with|included|including)\b", re.I)
 _NAHI = re.compile(r"\bnahin?\b", re.I)  # Roman Urdu "not": "mutton karahi nahi", "aaj nahi", "nahi milti"
 # Said unavailable, beyond matching.mentions_unavailable (kept local so rules.py's callers do not change).
 _UNAVAILABLE_TOO = re.compile(
@@ -87,7 +93,8 @@ _ASKING = re.compile(
 _NO_DISH = frozenset({
     "sorry", "no", "not", "nope", "nahi", "nahin", "hai", "khatam", "finished", "sold", "out", "of", "unavailable",
     "more", "ran", "run", "make", "don", "doesn", "isn", "aren", "abhi", "already", "over", "anything", "else",
-    "both", "dono", "all",
+    "both", "dono", "all", "plate", "gst", "tax", "delivery", "charges", "charge", "fee", "fees", "per", "plus",
+    "each", "rupees", "rs", "bilkul", "zaroor", "zarur",
 })
 _TIME_UNIT = re.compile(r"^(?:minutes?|mins?|seconds?|secs?|hours?|hrs?)\W*$", re.I)
 _NUMBER_GLUE = frozenset({"and", "a", "an", "half", "to", "or"})  # "an hour and a half", "thirty to forty minutes"
@@ -107,15 +114,15 @@ class _Piece:
     text: str
     words: list[_Word]
     sold_out: bool  # "mutton karahi is finished", "mutton karahi nahi": denies every dish it names
-    negated_at: int | None  # "no salad": the word the denied dish starts at
-    denied: bool  # offers nothing: sold out, negated, or neutral after an opening negation
+    negated_from: tuple[int, ...]  # "no mutton karahi or chicken handi": the words the denied dishes start at
+    denied: bool  # offers nothing: sold out, negated, or neutral after a carried denial
     items: list[tuple[int, int]]  # (start, stop) in words of each item it offers
 
     def denies(self, target: frozenset[str]) -> bool:
         """Whether the piece says on its own text that this dish is not there; only this withdraws an offer."""
         if self.sold_out:
             return _has_run(self.words, target)
-        return self.negated_at is not None and any(i == self.negated_at for i, _ in _runs(self.words, target))
+        return any(i in self.negated_from for i, _ in _runs(self.words, target))
 
     def dish_items(self) -> list[tuple[int, int]]:
         """Items that name a dish: not just "rupees", "full" or "that"."""
@@ -159,37 +166,55 @@ def _unavailable(text: str) -> bool:
     return mentions_unavailable(text) or bool(_UNAVAILABLE_TOO.search(text))
 
 
-def _sentence_pieces(sentence: str) -> list[tuple[str, bool]]:
-    """(piece, comes right after a pivot) for each comma piece of a sentence, split at pivots too."""
+def _negation_cuts(text: str) -> list[int]:
+    """Where a negation followed by dish words starts ("Sorry sir | no mutton karahi"; not "not available")."""
+    cuts = []
+    for m in _NEGATION_WORD.finditer(text):
+        rest = [w for w in _words(text[m.end():]) if w.text not in _LEAD_INS]
+        if rest and not _names_nothing(rest[0]):
+            cuts.append(m.start())
+    return cuts
+
+
+def _sentence_pieces(sentence: str) -> list[tuple[str, bool, bool]]:
+    """(piece, comes right after a pivot, starts with a negation) for each piece of a sentence: split at pivots,
+    commas and negations."""
     found, pos, after_pivot = [], 0, False
     for m in [*_PIVOT.finditer(sentence), None]:
         chunk = sentence[pos:m.start() if m else len(sentence)]
-        pieces = [piece for piece in chunk.split(",") if piece.strip()]
-        found += [(piece, after_pivot and k == 0) for k, piece in enumerate(pieces)]
+        first = True
+        for comma_piece in chunk.split(","):
+            cuts = _negation_cuts(comma_piece)
+            for a, b in zip([0, *cuts], [*cuts, len(comma_piece)]):
+                if comma_piece[a:b].strip():
+                    found.append((comma_piece[a:b], after_pivot and first, a in cuts))
+                    first = False
         if m:
             pos, after_pivot = m.end(), True
     return found
 
 
+def _denial_in(text: str) -> bool:
+    return bool(_NEGATION_WORD.search(text)) or _unavailable(text) or bool(_NAHI.search(text))
+
+
 def _pieces(line: str, at: int = 0) -> list[_Piece]:
-    """Every piece of a line, judged on its own text; an opening negation carries on to the neutral pieces after it
-    in the same sentence. Pieces are numbered from at + 1."""
+    """Every piece of a line, judged on its own text; a denial said before a piece's first dish word carries on to the
+    neutral pieces after it in the same sentence. Pieces are numbered from at + 1."""
     found: list[_Piece] = []
     for sentence in _SENTENCE.split(line):
-        carried = False  # an opening negation is still in force
-        for text, after_pivot in _sentence_pieces(sentence):
+        carried = False  # a denial said before the dishes is still in force
+        for text, after_pivot, negated in _sentence_pieces(sentence):
             words = _words(text)
-            negation = _NEGATION.match(text)
-            negated_at = None
-            if negation:
-                after = [k for k, w in enumerate(words) if w.start >= negation.end() and w.text not in _LEAD_INS]
-                negated_at = after[0] if after else None
             sold_out = _unavailable(text) or bool(_NAHI.search(text))
-            itself = sold_out or negated_at is not None
+            itself = sold_out or negated
             offers = not itself and (after_pivot or _has_price(text) or bool(_YES.match(text)))
             denied = itself or (carried and not offers)
-            carried = bool(negation) or (denied and not itself)
-            found.append(_Piece(at + len(found) + 1, text, words, sold_out, negated_at, denied,
+            first_dish = next((w for w in words if not _names_nothing(w)), None)
+            carries = negated or _denial_in(text[:first_dish.start] if first_dish else text)
+            carried = (carries and not offers) or (denied and not itself)
+            negated_from = tuple(a for a, _ in _items(words)) if negated else ()
+            found.append(_Piece(at + len(found) + 1, text, words, sold_out, negated_from, denied,
                                 [] if denied else _items(words)))
     return found
 
@@ -273,17 +298,17 @@ class HeardMenu:
         bare_sold_out = [c for c in reply if _unavailable(c.text) and _names_no_dish(c)]
         yes = bool(_YES.match(text))
         priced = any(not c.denied and _has_price(c.text) for c in reply)
-        offering = [c for c in reply if not c.denied]
-        names_a_dish = any(c.dish_items() for c in offering)
+
+        def offers_another(c: _Piece, dish: frozenset[str]) -> bool:
+            # the piece offers a different dish ("Chicken karahi nine hundred" when mutton karahi was asked about);
+            # words of the asked dish ("karahi nine hundred") and add-on remarks ("naan is free") do not count
+            return not _ADD_ON.search(c.text) and any(not _norm(c.words[a:b]) <= dish for a, b in c.dish_items())
 
         def affirmed(dish: frozenset[str]) -> bool:
-            # a yes or a price affirms every dish asked about when the reply names no dish ("Yes, nine hundred");
-            # when it names dishes, only the asked dishes it names ("Yes, chicken karahi nine hundred")
-            if any(c.denied and _has_run(c.words, dish) for c in reply):
-                return False
-            return not names_a_dish or any(_has_run(c.words, dish) for c in offering)
+            # a yes or a price affirms each dish asked about, unless the reply denies it or offers a different dish
+            return not any((c.denied and _has_run(c.words, dish)) or offers_another(c, dish) for c in reply)
 
-        if (yes or priced) and not _NEGATION.match(text) and not bare_sold_out:
+        if (yes or priced) and not _NO_ANSWER.match(text) and not bare_sold_out:
             self._affirmed.extend((now, dish) for dish in _dishes(self._asked) if affirmed(dish))
         elif bare_sold_out and all(_names_no_dish(c) for c in reply):
             # a bare "Sorry, it's finished" answers the dishes the agent just asked about or asked for

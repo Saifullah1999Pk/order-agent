@@ -346,3 +346,46 @@ def test_a_reply_naming_asked_dishes_affirms_only_those():
     menu = _menu(("agent", "Do you have chicken and mutton karahi?"), ("restaurant", "Yes both"))
     assert menu.check("chicken karahi") is None
     assert menu.check("mutton karahi") is None
+
+
+# Review fix round 5: negations after openers, carried denials, add-on remarks
+
+
+def test_negation_after_any_opener_denies_the_dish():
+    for line in ("Sorry sir no mutton karahi", "Sorry bhai no mutton karahi", "Sorry sir not mutton karahi today",
+                 "Sir no mutton karahi", "Actually no mutton karahi", "Unfortunately no mutton karahi"):
+        assert _menu(("restaurant", line)).check("mutton karahi") == _not_offered("mutton karahi"), line
+        menu = _menu(("agent", "Do you have mutton karahi?"), ("restaurant", line))
+        assert menu.check("mutton karahi") == _not_offered("mutton karahi"), line
+        menu = _menu(("restaurant", "We have mutton karahi, twelve hundred"), ("agent", "Okay."), ("restaurant", line))
+        assert menu.check("mutton karahi") == _not_offered("mutton karahi"), line
+    menu = _menu(("restaurant", "We have chicken karahi nine hundred"), ("agent", "Is the chicken karahi spicy?"),
+                 ("restaurant", "Not spicy chicken karahi is mild"))
+    assert menu.check("chicken karahi") is None
+
+
+def test_a_denial_before_the_dish_carries_across_the_list():
+    for line in ("Sorry sir we don't have mutton karahi, chicken handi or pulao",
+                 "Unfortunately we don't have mutton karahi, chicken handi or pulao",
+                 "Sir we don't have mutton karahi, chicken handi or pulao",
+                 "Today we don't have mutton karahi, chicken handi or pulao"):
+        menu = _menu(("restaurant", line))
+        for name in ("mutton karahi", "chicken handi", "pulao"):
+            assert menu.check(name) == _not_offered(name), (line, name)
+    menu = _menu(("restaurant", "No mutton karahi or chicken handi"))
+    for name in ("mutton karahi", "chicken handi"):
+        assert menu.check(name) == _not_offered(name), name
+    menu = _menu(("restaurant", "We have mutton karahi and chicken handi"), ("agent", "Okay."),
+                 ("restaurant", "No mutton karahi or chicken handi"))
+    for name in ("mutton karahi", "chicken handi"):
+        assert menu.check(name) == _not_offered(name), name
+
+
+def test_non_dishes_and_add_on_remarks_do_not_block_affirmation():
+    for reply in ("Yes, nine hundred per plate", "Yes, nine hundred, plus GST",
+                  "Yes, nine hundred, delivery charges one fifty", "Yes, nine hundred, naan is free",
+                  "Haan ji, nine hundred, roti free", "Yes, nine hundred, raita fifty extra",
+                  "Yes we have, nine hundred, naan separate", "Yes, with naan", "Yes, karahi nine hundred",
+                  "Yes, chicken nine hundred"):
+        menu = _menu(("agent", "Do you have chicken karahi?"), ("restaurant", reply))
+        assert menu.check("chicken karahi") is None, reply
