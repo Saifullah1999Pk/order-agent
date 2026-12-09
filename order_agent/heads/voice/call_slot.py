@@ -13,7 +13,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from order_agent.heads.voice.call_request import menu_request
+from order_agent.heads.voice.call_request import karachi_now, menu_request
 
 BUSY_TEXT = "Someone is on a call right now, try again in a minute"
 
@@ -99,10 +99,11 @@ class BusyStartMiddleware:
     rules); anything else passes through with its body intact. A request without a call request (the
     developer client at /client/) always passes."""
 
-    def __init__(self, app, slot: CallSlot = CALL_SLOT, restaurants_dir: Path = Path("restaurants")) -> None:
+    def __init__(self, app, slot: CallSlot = CALL_SLOT, restaurants_dir: Path = Path("restaurants"), clock=karachi_now) -> None:
         self.app = app
         self.slot = slot
         self.restaurants_dir = restaurants_dir
+        self.clock = clock  # Karachi time: a deliver_by the restaurant cannot meet is refused here
 
     async def __call__(self, scope, receive, send) -> None:
         if not (
@@ -117,7 +118,7 @@ class BusyStartMiddleware:
             return
         raw = await _read_body(receive)
         try:
-            menu_request(_call_request(raw), self.restaurants_dir)
+            menu_request(_call_request(raw), self.restaurants_dir, now=self.clock())
         except ValueError as exc:
             logger.warning(f"Call request refused: {exc}")
             await _send_json(send, 400, {"error": "bad_request", "message": str(exc)})
@@ -136,8 +137,8 @@ class BusyStartMiddleware:
         await self.app(scope, replay, send)
 
 
-def register_call_slot(app, slot: CallSlot = CALL_SLOT, restaurants_dir: Path = Path("restaurants")) -> None:
+def register_call_slot(app, slot: CallSlot = CALL_SLOT, restaurants_dir: Path = Path("restaurants"), clock=karachi_now) -> None:
     """Add the /start guard to a FastAPI app (the Pipecat runner's), once; call before the server starts."""
     if any(getattr(m, "cls", None) is BusyStartMiddleware for m in app.user_middleware):
         return
-    app.add_middleware(BusyStartMiddleware, slot=slot, restaurants_dir=restaurants_dir)
+    app.add_middleware(BusyStartMiddleware, slot=slot, restaurants_dir=restaurants_dir, clock=clock)

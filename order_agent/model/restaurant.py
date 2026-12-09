@@ -1,14 +1,14 @@
 """A restaurant: its menu, fees, and a ready-made goal for the order page."""
 
 import re
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
 
-from order_agent.model.brief import OrderBrief, parse_yaml_time
+from order_agent.model.brief import OrderBrief, menu_deadline, parse_yaml_time
 
 _ID_PATTERN = re.compile(r"^[a-z0-9_]+$")
 
@@ -80,6 +80,31 @@ class Restaurant(BaseModel):
 
     def item_names(self) -> list[str]:
         return [item.name for section in self.menu for item in section.items]
+
+
+def _round_up(moment: datetime, minutes: int) -> datetime:
+    """The moment rounded up to the next multiple of `minutes` past the hour (seconds dropped first)."""
+    moment = moment.replace(second=0, microsecond=0) + (timedelta(minutes=1) if moment.second or moment.microsecond else timedelta(0))
+    extra = -moment.minute % minutes
+    return moment + timedelta(minutes=extra)
+
+
+def too_soon(restaurant: Restaurant, deliver_by: time, now: datetime) -> str | None:
+    """A plain refusal when the restaurant cannot deliver by `deliver_by` (menu-mode reading: an earlier clock
+    time than now is tomorrow), else None. The suggested time is now + delivery minutes, rounded up to 5."""
+    earliest = now + timedelta(minutes=restaurant.delivery_minutes)
+    if menu_deadline(now, deliver_by) >= earliest:
+        return None
+    return (f"That delivery time is too soon: {restaurant.name} needs about {restaurant.delivery_minutes} minutes. "
+            f"Choose {_round_up(earliest, 5):%H:%M} or later.")
+
+
+def suggested_deliver_by(restaurant: Restaurant, now: datetime) -> time:
+    """The page's deliver-by pre-fill: the later of the file's default (today) and now + delivery minutes + 15,
+    rounded up to the next quarter hour."""
+    soonest = _round_up(now + timedelta(minutes=restaurant.delivery_minutes + 15), 15)
+    default = datetime.combine(now.date(), restaurant.goal.deliver_by)
+    return max(default, soonest).time()
 
 
 def load_restaurant(path: Path) -> Restaurant:

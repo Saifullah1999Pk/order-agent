@@ -1193,7 +1193,7 @@ class OrderSession:
 
         start = self.brief.call_time or self.now
         eta = start + timedelta(minutes=minutes)
-        deadline = datetime.combine(start.date(), self.brief.deliver_by)
+        deadline = self.brief.deadline(start)  # menu mode: an earlier clock time is the next day
         if eta > deadline:
             return ToolResult(False, f"Refused: delivery in {minutes} minutes means {eta:%H:%M}, after the {self.brief.deliver_by:%H:%M} deadline. Ask whether it can be faster; if not, end the call as not_ordered.")
 

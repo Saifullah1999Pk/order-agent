@@ -278,7 +278,13 @@ def test_run_bot_holds_the_slot_and_builds_each_call_from_the_request():
 
 # --- /start validates the page's call request before any bot starts (same rules as brief_for_call)
 
-def _echo_app(slot: CallSlot | None = None) -> FastAPI:
+def _noon():
+    from datetime import datetime
+
+    return datetime(2026, 12, 9, 12, 0)  # a fixed Karachi clock: the 22:00 goals are always far enough away
+
+
+def _echo_app(slot: CallSlot | None = None, clock=_noon) -> FastAPI:
     from pathlib import Path
 
     from fastapi import Request
@@ -289,7 +295,8 @@ def _echo_app(slot: CallSlot | None = None) -> FastAPI:
     async def start(request: Request):
         return {"received": await request.json()}  # proves the middleware hands the body on intact
 
-    register_call_slot(app, slot=slot or CallSlot(), restaurants_dir=Path(__file__).resolve().parent.parent / "restaurants")
+    register_call_slot(app, slot=slot or CallSlot(), restaurants_dir=Path(__file__).resolve().parent.parent / "restaurants",
+                       clock=clock)
     return app
 
 
@@ -347,6 +354,29 @@ def test_bad_request_message_is_the_brief_for_call_text():
         brief_for_call(body, Settings(), datetime(2026, 12, 9, 20, 0), restaurants_dir=root / "restaurants")
     response = TestClient(_echo_app()).post("/start", json={"body": body})
     assert response.json()["message"] == str(bot_side.value)
+
+
+def test_start_refuses_a_deliver_by_too_soon():
+    """Final review #3: at 21:30 Karachi time, 22:00 at Bundu Khan (45 minutes) cannot be met."""
+    from datetime import datetime
+
+    app = _echo_app(clock=lambda: datetime(2026, 12, 9, 21, 30))
+    response = TestClient(app).post("/start", json={"body": {"restaurant_id": "bundu_khan", "goal": _GOOD_GOAL}})
+    assert response.status_code == 400
+    assert response.json() == {
+        "error": "bad_request",
+        "message": "That delivery time is too soon: Bundu Khan needs about 45 minutes. Choose 22:15 or later.",
+    }
+    late = {**_GOOD_GOAL, "deliver_by": "00:30"}
+    app = _echo_app(clock=lambda: datetime(2026, 12, 9, 23, 0))
+    assert TestClient(app).post("/start", json={"body": {"restaurant_id": "bundu_khan", "goal": late}}).status_code == 200
+
+
+def test_start_checks_against_karachi_time_by_default():
+    from order_agent.heads.voice.call_request import karachi_now
+    from order_agent.heads.voice.call_slot import BusyStartMiddleware
+
+    assert BusyStartMiddleware(None).clock is karachi_now
 
 
 def test_busy_answer_comes_before_validation():

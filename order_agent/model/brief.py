@@ -1,6 +1,6 @@
 """The order brief: what the customer wants and the hard rules for the call."""
 
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -20,6 +20,13 @@ def parse_yaml_time(value):
             raise ValueError('deliver_by must be a time like "21:00" (put it in quotes)')
         return time(hours, minutes)
     return value
+
+
+def menu_deadline(start: datetime, deliver_by: time) -> datetime:
+    """The deliver-by moment for a menu-mode call started at `start`: a clock time earlier than the call's means
+    the next day (a 23:00 call with deliver_by 00:30). Fixed-mode briefs keep the call's own date."""
+    deadline = datetime.combine(start.date(), deliver_by)
+    return deadline + timedelta(days=1) if deliver_by < start.time() else deadline
 
 
 class WantedLine(BaseModel):
@@ -53,6 +60,12 @@ class OrderBrief(BaseModel):
     @property
     def menu_mode(self) -> bool:
         return bool(self.goal)
+
+    def deadline(self, start: datetime) -> datetime:
+        """When the food must arrive for a call started at `start`; past midnight only in menu mode."""
+        if self.menu_mode:
+            return menu_deadline(start, self.deliver_by)
+        return datetime.combine(start.date(), self.deliver_by)
 
     @field_validator("budget_pkr", mode="before")
     @classmethod

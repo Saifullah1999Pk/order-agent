@@ -6,7 +6,7 @@ Three routes on the Pipecat runner's FastAPI app, added by bot.serve() before th
 - GET /page/{name}      the page's files (index.html, app.js, style.css, and the vendored Pipecat JS client in
                         page/vendor/ with its notices), nothing else;
 - GET /api/restaurants  the restaurants for the page: menu (for the person playing staff), fees and the
-                        ready-made goal.
+                        ready-made goal (its deliver_by moved later when the file's default is too soon).
 The developer client stays at /client/ (nothing here is under /client).
 
 The endpoints are plain ASGI callables (no FastAPI/Starlette import, per the voice head's import rules); a
@@ -14,11 +14,13 @@ Starlette Route runs an endpoint that is not a function as an ASGI app.
 """
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 from loguru import logger
 
-from order_agent.model.restaurant import Restaurant, list_restaurants
+from order_agent.heads.voice.call_request import karachi_now
+from order_agent.model.restaurant import Restaurant, list_restaurants, suggested_deliver_by
 
 PAGE_DIR = Path(__file__).resolve().parent / "page"
 
@@ -39,9 +41,11 @@ def _money(value) -> str:
     return format(value, "f")
 
 
-def restaurant_for_page(restaurant: Restaurant) -> dict:
-    """One restaurant as the page reads it: amounts as strings, deliver_by as HH:MM."""
+def restaurant_for_page(restaurant: Restaurant, now: datetime | None = None) -> dict:
+    """One restaurant as the page reads it: amounts as strings, deliver_by as HH:MM. With `now` (Karachi time),
+    deliver_by is the page's pre-fill: the file's default, or a later time the restaurant can still meet."""
     goal = restaurant.goal
+    deliver_by = goal.deliver_by if now is None else suggested_deliver_by(restaurant, now)
     return {
         "id": restaurant.id,
         "name": restaurant.name,
@@ -62,7 +66,7 @@ def restaurant_for_page(restaurant: Restaurant) -> dict:
             "what": goal.what,
             "budget_pkr": _money(goal.budget_pkr),
             "avoid": list(goal.avoid),
-            "deliver_by": goal.deliver_by.strftime("%H:%M"),
+            "deliver_by": deliver_by.strftime("%H:%M"),
         },
     }
 
@@ -106,8 +110,9 @@ class PageFile:
 class RestaurantsApi:
     """ASGI endpoint for GET /api/restaurants: a JSON list, sorted by name (list_restaurants' order)."""
 
-    def __init__(self, restaurants_dir: Path) -> None:
+    def __init__(self, restaurants_dir: Path, clock=karachi_now) -> None:
         self.restaurants_dir = restaurants_dir
+        self.clock = clock
 
     async def __call__(self, scope, receive, send) -> None:
         try:
@@ -118,14 +123,15 @@ class RestaurantsApi:
                 scope, send, 500, {"error": "restaurants_unavailable", "message": "The restaurants could not be loaded"}
             )
             return
-        await _respond_json(scope, send, 200, [restaurant_for_page(r) for r in restaurants])
+        now = self.clock()
+        await _respond_json(scope, send, 200, [restaurant_for_page(r, now) for r in restaurants])
 
 
-def register_page(app, restaurants_dir: Path = Path("restaurants")) -> None:
+def register_page(app, restaurants_dir: Path = Path("restaurants"), clock=karachi_now) -> None:
     """Add the call page's routes to a FastAPI app (the Pipecat runner's), once; call before the runner's
     main() so GET / is ours rather than its redirect to /client/."""
     if any(isinstance(getattr(route, "endpoint", None), PageFile) for route in app.router.routes):
         return
     app.router.add_route("/", PageFile("index.html"), methods=["GET"], include_in_schema=False)
     app.router.add_route("/page/{name:path}", PageFile(), methods=["GET"], include_in_schema=False)
-    app.router.add_route("/api/restaurants", RestaurantsApi(restaurants_dir), methods=["GET"], include_in_schema=False)
+    app.router.add_route("/api/restaurants", RestaurantsApi(restaurants_dir, clock), methods=["GET"], include_in_schema=False)

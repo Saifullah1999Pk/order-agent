@@ -106,3 +106,45 @@ def test_brief_from_restaurant():
     assert brief.callback_number == "0300-0000000"
     assert brief.delivery_address == "House 12, Street 4, F-7/2, Islamabad"
     assert SAMPLE_CUSTOMER["customer_name"] == "Ali Raza"
+
+
+# --- final review #3: a deliver-by time the restaurant can meet
+
+def _bundu() -> Restaurant:
+    return load_restaurant(RESTAURANTS / "bundu_khan.yaml")
+
+
+def _crumble() -> Restaurant:
+    return load_restaurant(RESTAURANTS / "crumble.yaml")
+
+
+@pytest.mark.parametrize(
+    "now, restaurant, expected",
+    [
+        ((12, 0), _bundu, time(22, 0)),    # the file default is later
+        ((21, 30), _bundu, time(22, 30)),  # 21:30 + 45 + 15 = 22:30, already on a quarter hour
+        ((21, 20), _bundu, time(22, 30)),  # 22:20 rounds up to 22:30
+        ((21, 0), _crumble, time(22, 0)),  # 21:55 rounds up to 22:00
+        ((23, 0), _bundu, time(0, 0)),     # past midnight: tomorrow's 00:00
+    ],
+)
+def test_suggested_deliver_by(now, restaurant, expected):
+    from datetime import datetime
+
+    from order_agent.model.restaurant import suggested_deliver_by
+
+    assert suggested_deliver_by(restaurant(), datetime(2026, 12, 9, *now)) == expected
+
+
+def test_too_soon_names_the_restaurant_and_a_time():
+    from datetime import datetime
+
+    from order_agent.model.restaurant import too_soon
+
+    now = datetime(2026, 12, 9, 21, 30)
+    assert too_soon(_bundu(), time(22, 0), now) == (
+        "That delivery time is too soon: Bundu Khan needs about 45 minutes. Choose 22:15 or later.")
+    assert too_soon(_bundu(), time(22, 15), now) is None
+    assert too_soon(_bundu(), time(0, 30), datetime(2026, 12, 9, 23, 0)) is None  # 00:30 is tomorrow
+    assert too_soon(_bundu(), time(23, 30), datetime(2026, 12, 9, 23, 0)) == (
+        "That delivery time is too soon: Bundu Khan needs about 45 minutes. Choose 23:45 or later.")

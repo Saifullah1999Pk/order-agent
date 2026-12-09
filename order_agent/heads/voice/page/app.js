@@ -205,6 +205,8 @@ function renderMenu(restaurant) {
 
 // ---------- the goal ----------
 
+// goal.deliver_by is the server's pre-fill (Karachi time): the file's default, or later when that is too soon for
+// the restaurant. A time that has become too soon since is refused by /start with a 400 the page shows.
 function fillGoal(goal) {
   ui.what.value = goal.what || "";
   ui.budget.value = goal.budget_pkr || "";

@@ -277,3 +277,30 @@ def test_fixed_list_session_does_not_feed_heard_menu(brief, make_brief, monkeypa
         pass
     else:
         raise AssertionError("a menu-mode session must feed its HeardMenu")
+
+
+# --- final review #3: in menu mode a deliver-by earlier than the call's clock time is the next day
+
+def test_menu_deadline_after_midnight_is_next_day(make_brief):
+    from datetime import time
+
+    brief = make_brief(wanted=[], goal="BBQ dinner for two", call_time=datetime(2026, 12, 9, 23, 0), deliver_by=time(0, 30))
+    s = OrderSession(brief, NOW, listen=False)
+    s.agent_said("What do you have in BBQ, and the prices?")
+    s.hear(MENU)
+    assert s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900"))]).ok
+    assert s.add_item("chicken tikka boti", 2).ok
+    assert s.set_fees(Decimal("150"), Decimal("0")).ok
+    result = s.confirm_order(Decimal("1950"), 45)
+    assert result.ok, result.message
+    assert s.delivery_eta == datetime(2026, 12, 9, 23, 45)
+
+
+def test_fixed_mode_deadline_is_the_call_date(make_brief):
+    from datetime import time
+
+    s = OrderSession(make_brief(call_time=datetime(2026, 12, 9, 23, 0), deliver_by=time(0, 30)), NOW)
+    assert s.add_item("chicken biryani", 2, Decimal("900")).ok
+    assert s.set_fees(Decimal("150"), Decimal("0")).ok
+    result = s.confirm_order(Decimal("1950"), 45)
+    assert not result.ok and "after the 00:30 deadline" in result.message

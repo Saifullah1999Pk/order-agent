@@ -99,3 +99,25 @@ def test_karachi_now_defaults_to_the_clock():
     now = karachi_now()
     assert now.tzinfo is None
     assert abs((now - before.replace(tzinfo=None)).total_seconds() - 5 * 3600) < 60
+
+
+# --- final review #3: deliver_by against the real clock
+
+def test_menu_request_refuses_a_deliver_by_too_soon():
+    from order_agent.heads.voice.call_request import menu_request
+
+    body = {"restaurant_id": "bundu_khan", "goal": _goal(deliver_by="22:00")}
+    with pytest.raises(ValueError) as refused:
+        menu_request(body, RESTAURANTS, now=datetime(2026, 12, 9, 21, 30))
+    assert str(refused.value) == "That delivery time is too soon: Bundu Khan needs about 45 minutes. Choose 22:15 or later."
+    # the restaurant's own goal (no "goal" in the request) is checked too
+    with pytest.raises(ValueError):
+        menu_request({"restaurant_id": "bundu_khan"}, RESTAURANTS, now=datetime(2026, 12, 9, 21, 30))
+
+
+def test_menu_request_accepts_a_deliver_by_after_midnight():
+    from order_agent.heads.voice.call_request import menu_request
+
+    body = {"restaurant_id": "bundu_khan", "goal": _goal(deliver_by="00:30")}
+    restaurant, goal = menu_request(body, RESTAURANTS, now=datetime(2026, 12, 9, 23, 0))
+    assert restaurant.id == "bundu_khan" and goal.deliver_by.hour == 0

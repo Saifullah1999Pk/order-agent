@@ -1,6 +1,7 @@
 """The call page at / (Task 8): the page, its static files and GET /api/restaurants on the runner's app."""
 
 import re
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -21,10 +22,14 @@ RESTAURANT_KEYS = {
 }
 
 
-def _runner_like_app(restaurants_dir: Path = RESTAURANTS) -> FastAPI:
+def _noon() -> datetime:
+    return datetime(2026, 12, 9, 12, 0)  # a fixed Karachi clock: the files' 22:00 default is the pre-fill
+
+
+def _runner_like_app(restaurants_dir: Path = RESTAURANTS, clock=_noon) -> FastAPI:
     """Our parts registered first (bot.serve), then what the runner's main() adds: /client and a / redirect."""
     app = FastAPI()
-    register_page(app, restaurants_dir=restaurants_dir)
+    register_page(app, restaurants_dir=restaurants_dir, clock=clock)
 
     @app.get("/client/")
     async def dev_client():
@@ -94,6 +99,19 @@ def test_api_restaurants_lists_both():
     assert crumble["menu"][0]["items"][0] == {"name": "chocolate chip cookie", "price_pkr": "280"}
     assert crumble["delivery_fee_pkr"] == "120" and crumble["delivery_minutes"] == 40
     assert restaurants["bundu_khan"]["name"] == "Bundu Khan"
+
+
+def test_api_restaurants_prefills_a_deliver_by_the_restaurant_can_meet():
+    """Final review #3: late in the evening the pre-fill is now + delivery minutes + 15, rounded up to 15."""
+    app = _runner_like_app(clock=lambda: datetime(2026, 12, 9, 21, 30))
+    restaurants = {r["id"]: r for r in TestClient(app).get("/api/restaurants").json()}
+    assert restaurants["bundu_khan"]["goal"]["deliver_by"] == "22:30"
+    assert restaurants["crumble"]["goal"]["deliver_by"] == "22:30"  # 21:30 + 40 + 15 = 22:25
+
+
+def test_page_shows_the_server_400_text():
+    script = _app_js()
+    assert "data.message" in script and "response.status" in script
 
 
 def test_api_restaurants_has_no_extra_fields():
