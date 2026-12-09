@@ -106,7 +106,8 @@ def test_brief_refuses_both():
 
 
 def test_existing_briefs_still_load():
-    paths = [Path("briefs/example.yaml"), *sorted(Path("evals/briefs").glob("*.yaml"))]
+    # The fixed-order briefs; the menu-mode ones (menu_*.yaml) are checked in tests/test_menu_scenarios.py.
+    paths = [Path("briefs/example.yaml"), *sorted(p for p in Path("evals/briefs").glob("*.yaml") if not p.name.startswith("menu_"))]
     assert len(paths) > 1
     for path in paths:
         brief = load_brief(path)

@@ -18,8 +18,8 @@ def _personas():
             yield path.name, " ".join(sc["persona"].split())
 
 
-def test_all_eleven_scenarios_found():
-    assert len(list(_personas())) == 11
+def test_all_fifteen_scenarios_found():
+    assert len(list(_personas())) == 15  # 11 fixed-order + 4 menu-mode (task 9)
 
 
 def test_every_persona_has_generic_one_line_rule():

@@ -236,7 +236,7 @@ def test_load_expected_reads_real_file():
     exp = load_expected("evals/expected.yaml")
     assert exp["minimum_reachable"].min_food_subtotal_pkr == 2200
     assert exp["happy_path"].max_total_pkr == 2500
-    assert len(exp) == 11
+    assert len(exp) == 15  # 11 fixed-order scenarios + 4 menu-mode ones (task 9)
 
 
 LLM_429 = (

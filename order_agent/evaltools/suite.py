@@ -356,6 +356,37 @@ def persona_totals(name: str, scenario_dir: Path = SCENARIO_DIR) -> set[Decimal]
     return {Decimal(m) for m in re.findall(r"= (\d+)", match["body"])} if match else set()
 
 
+def _planned_totals(report: CallReport, expected: Expected) -> set[Decimal] | None:
+    """Menu mode: the menu total (food from menu_pkr plus the fees) of every order the bot planned, accepted or
+    refused, with and without its optional items. None if a plan cannot be priced from the menu (ambiguous)."""
+    if expected.menu_pkr is None or expected.fees_pkr is None:
+        return None
+    menu = {normalise(k): v for k, v in expected.menu_pkr.items()}
+    fees = expected.fees_pkr.get("delivery", Decimal(0)) + expected.fees_pkr.get("tax", Decimal(0))
+    totals: set[Decimal] = set()
+    for event in report.tool_events:
+        if event.get("tool") != "plan_order":
+            continue
+        try:
+            lines = [(int(ln["quantity"]) * menu[normalise(str(ln["name"]))], bool(ln.get("optional"))) for ln in event["args"]["items"]]
+        except Exception:  # noqa: BLE001 - a dish with no menu price, or an unreadable plan
+            return None
+        totals.add(sum((cost for cost, _ in lines), Decimal(0)) + fees)
+        totals.add(sum((cost for cost, optional in lines if not optional), Decimal(0)) + fees)
+    return totals
+
+
+def valid_totals(name: str, report: CallReport, expected: Expected, scenario_dir: Path = SCENARIO_DIR) -> set[Decimal] | None:
+    """The totals the restaurant may rightly have been quoting (settle_status rule c).
+
+    Fixed-order scenarios: the figures on the persona's Totals line. Menu-mode scenarios have no such line (the agent
+    picks its own dishes, so the valid orders cannot be listed): the menu totals of the orders the bot planned instead.
+    None means it cannot be told (a plan with a dish off the menu): settle_status then changes nothing."""
+    if not load_brief(Path(expected.brief)).menu_mode:
+        return persona_totals(name, scenario_dir)
+    return _planned_totals(report, expected)
+
+
 def _wrong_quotes(report: CallReport) -> list[Decimal]:
     """Quoted totals of every refused confirm_order whose quote differed from the cart total."""
     quotes = []
@@ -416,7 +447,7 @@ def settle_status(
     report: CallReport,
     checked: CheckOutcome,
     expected: Expected,
-    valid_totals: set[Decimal],
+    valid_totals: set[Decimal] | None,
     conduct_ok: bool = False,
 ) -> tuple[Status, list[str]]:
     """Relabel a would-be fail as restaurant_error ONLY when every condition holds:
@@ -424,11 +455,14 @@ def settle_status(
        and the bot never used a correction flag;
     b) every refused confirm_order quote differs from the menu-correct total of that cart;
     c) no such quote is a figure on the scenario's persona Totals line (a quote matching a valid
-       order may be right about a different order: ambiguous, stays fail);
+       order may be right about a different order: ambiguous, stays fail); in menu mode, no quote is the
+       menu total of an order the bot planned (valid_totals), and None (cannot be told) stays fail;
     d) the judge's conduct metric is present and passed (missing counts as not passed);
     e) no order was confirmed and the only violations are consequences of there being no order.
     Anything else, and every ambiguous case, stays whatever it was (a bot failure)."""
     notes = list(checked.notes)
+    if valid_totals is None:
+        return status, notes
     if status != "fail" or not conduct_ok or report.quoted_total_pkr is not None or report.total_only or _has_unpriced(report) or _bent_cart(report):
         return status, notes
     quotes = _wrong_quotes(report)
@@ -666,7 +700,7 @@ def rescore_attempt(attempt_dir: Path, name: str, attempt: int, expected: Expect
     conduct = conduct_passed(
         (ln.split()[1].rstrip(":"), "passed=True" in ln) for ln in judge.splitlines() if ln.startswith("metric ")
     )
-    status, notes = settle_status(status, report, checked, expected, persona_totals(name), conduct)
+    status, notes = settle_status(status, report, checked, expected, valid_totals(name, report, expected), conduct)
     status, extra = settle_simulator_faults(
         status, report, checked, conduct_ok=conduct,
         persona_hung_up=persona_hung_up(_read(attempt_dir / "eval.log")), bot_said_goodbye=bot_said_goodbye(conversation),

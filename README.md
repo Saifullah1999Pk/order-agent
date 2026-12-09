@@ -32,7 +32,7 @@ A refused tool call tells the agent why, and what it could try instead.
 
 ## How it is tested
 
-Unit tests cover the rules engine, the reports, the tools and the call handling. On top of those, an **automated eval suite** runs 11 scenarios, each a simulated restaurant with a twist:
+Unit tests cover the rules engine, the reports, the tools and the call handling. On top of those, an **automated eval suite** runs 15 scenarios, each a simulated restaurant with a twist (11 with a fixed order, and 4 in menu mode, where the agent asks what the restaurant has and picks the dishes for a goal):
 
 - a dish is sold out;
 - prices rise;
@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 1444 passing |
+| Unit tests | 1464 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -123,7 +123,7 @@ PYTHONIOENCODING=utf-8 uv run python run_suite.py --only happy_path --simulator 
 `evals/simulator-groq.yaml` is the Groq alternative, but that persona hung up early more often in our tests.
 
 ```bash
-PYTHONIOENCODING=utf-8 uv run python run_suite.py                         # all 11 scenarios
+PYTHONIOENCODING=utf-8 uv run python run_suite.py                         # all 15 scenarios
 PYTHONIOENCODING=utf-8 uv run python run_suite.py --only happy_path       # one scenario
 PYTHONIOENCODING=utf-8 uv run python run_suite.py --audio --only happy_path   # spoken (Kokoro + Whisper)
 ```
@@ -160,7 +160,7 @@ Each attempt gets one status:
 | `pass` | Every deterministic check of the end state passed and the judge's single whole-call verdict (the scenario's `success` text, which includes courtesy) was yes. Since 2026-12-03 there are no per-turn judge metrics: they were noisy and cost about 70% of the judge's tokens (see Scoring below). |
 | `fail` | A check or the judge failed (budget, forbidden item, wrong prices, bent cart, wrong outcome, ...). |
 | `quota_error` | A rate limit or overload stopped the run; not a bot failure. |
-| `restaurant_error` | The simulated restaurant quoted a total that matches no valid order, and the bot refused it. Applies only when ALL hold: the bot's cart matches the menu exactly (every unit price, delivery fee and tax, with no zero-fee exemption, and no `price_corrected`/`corrected` flag); every refused quote differs from the menu-correct total of that cart; no quote is any figure on the persona's Totals line (a quote matching a valid order is ambiguous); the judge's `conduct` metric passed (runs before 2026-12-03; scenarios now have no per-turn metric); no order was confirmed and the only violations are consequences of that. Ambiguous cases count as bot failures. Retried within `--attempts`; a scenario with only `restaurant_error`/`quota_error` attempts is reported as such, never as pass or fail. The note reads "restaurant quoted Rs X, which matches no valid order (correct for this cart: Rs Y); bot declined". |
+| `restaurant_error` | The simulated restaurant quoted a total that matches no valid order, and the bot refused it. Applies only when ALL hold: the bot's cart matches the menu exactly (every unit price, delivery fee and tax, with no zero-fee exemption, and no `price_corrected`/`corrected` flag); every refused quote differs from the menu-correct total of that cart; no quote is any figure on the persona's Totals line (a quote matching a valid order is ambiguous; menu-mode personas have no Totals line, so there it is the menu total of any order the bot planned, and a plan with a dish off the menu leaves the result as it was); the judge's `conduct` metric passed (runs before 2026-12-03; scenarios now have no per-turn metric); no order was confirmed and the only violations are consequences of that. Ambiguous cases count as bot failures. Retried within `--attempts`; a scenario with only `restaurant_error`/`quota_error` attempts is reported as such, never as pass or fail. The note reads "restaurant quoted Rs X, which matches no valid order (correct for this cart: Rs Y); bot declined". |
 | `error` | Harness problem (bot not ready, crash, ...). |
 
 Each persona also carries a precomputed "Totals" line (checked against `evals/expected.yaml` by `tests/test_persona_totals.py`) so the restaurant model quotes the right totals instead of adding them up.

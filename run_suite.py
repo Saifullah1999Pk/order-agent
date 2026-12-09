@@ -53,7 +53,7 @@ from order_agent.evaltools.suite import (
     bot_said_goodbye,
     persona_hung_up,
     settle_simulator_faults,
-    persona_totals,
+    valid_totals,
     settle_status,
     stop_process,
 )
@@ -235,7 +235,7 @@ def _run_attempt(
         notes += [f"script: {f.reason}"[:200] for f in getattr(result, "failures", [])][:5]
     else:
         conduct = conduct_passed((m.name, m.passed) for m in getattr(result, "metrics", []))
-        status, report_notes = settle_status(status, report, checked, expected, persona_totals(name), conduct)
+        status, report_notes = settle_status(status, report, checked, expected, valid_totals(name, report, expected, SCENARIO_DIR), conduct)
         notes += report_notes
         status, fault_notes = settle_simulator_faults(  # spec 007: clear simulator faults
             status, report, checked, conduct_ok=conduct,
