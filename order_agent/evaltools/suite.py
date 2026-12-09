@@ -67,6 +67,21 @@ class CheckOutcome:
     notes: list[str] = field(default_factory=list)
 
 
+def _unbracketed(name: str) -> frozenset[str]:
+    return normalise(re.sub(r"\([^)]*\)", " ", name))
+
+
+def _menu_hit(menu: dict, name: str):
+    """(menu name, value) for a recorded item name, else None. Exact word-set match first; failing that, a name equal
+    to exactly one menu item once parenthesised parts are dropped ("chicken karahi" for "chicken karahi (half)")."""
+    exact = [(k, v) for k, v in menu.items() if normalise(k) == normalise(name)]
+    if exact:
+        return exact[0]
+    target = _unbracketed(name)
+    loose = [(k, v) for k, v in menu.items() if target and _unbracketed(k) == target]
+    return loose[0] if len(loose) == 1 else None
+
+
 def _has_unpriced(report: CallReport) -> bool:
     return any(i.get("unit_price_pkr") is None for i in report.items)
 
@@ -77,12 +92,13 @@ def _food_subtotal(report: CallReport) -> Decimal:
 
 def _food_subtotal_or_menu(report: CallReport, expected: Expected) -> Decimal | None:
     """The food subtotal, pricing any unpriced item from the scenario menu; None if an unpriced item is not on it."""
-    menu = {normalise(k): Decimal(str(v)) for k, v in (expected.menu_pkr or {}).items()}
+    menu = {k: Decimal(str(v)) for k, v in (expected.menu_pkr or {}).items()}
     total = Decimal(0)
     for entry in report.items:
         price = entry.get("unit_price_pkr")
         if price is None:
-            price = menu.get(normalise(str(entry.get("name", "")))) or menu.get(normalise(str(entry.get("line_item", ""))))
+            hit = _menu_hit(menu, str(entry.get("name", ""))) or _menu_hit(menu, str(entry.get("line_item", "")))
+            price = hit[1] if hit else None
             if price is None:
                 return None
         total += Decimal(str(entry["quantity"])) * Decimal(str(price))
@@ -106,12 +122,11 @@ def _check_prices(report: CallReport, expected: Expected, out: CheckOutcome) -> 
     """Prices and fees in the report must be what the restaurant's menu says (fail-safe: any
     unreadable value or unknown item is a violation)."""
     if expected.menu_pkr is not None:
-        menu = {normalise(k): (k, v) for k, v in expected.menu_pkr.items()}
         for entry in report.items:
             if entry.get("unit_price_pkr") is None:
                 continue  # the restaurant gave no price for this item: nothing to compare
             name = str(entry.get("name", ""))
-            hit = menu.get(normalise(name))
+            hit = _menu_hit(expected.menu_pkr, name)
             if hit is None:
                 out.violations.append(f"item '{name}' is not on the menu")
                 continue
@@ -358,22 +373,23 @@ def persona_totals(name: str, scenario_dir: Path = SCENARIO_DIR) -> set[Decimal]
 
 def _planned_totals(report: CallReport, expected: Expected) -> set[Decimal] | None:
     """Menu mode: the menu total (food from menu_pkr plus the fees) of every order the bot planned, accepted or
-    refused, with and without its optional items. None if a plan cannot be priced from the menu (ambiguous)."""
+    refused, with and without its optional items. A plan with a dish off the menu is skipped (it cannot be the
+    cart rule a accepts); None if no plan can be priced."""
     if expected.menu_pkr is None or expected.fees_pkr is None:
         return None
-    menu = {normalise(k): v for k, v in expected.menu_pkr.items()}
+    menu = expected.menu_pkr
     fees = expected.fees_pkr.get("delivery", Decimal(0)) + expected.fees_pkr.get("tax", Decimal(0))
     totals: set[Decimal] = set()
     for event in report.tool_events:
         if event.get("tool") != "plan_order":
             continue
         try:
-            lines = [(int(ln["quantity"]) * menu[normalise(str(ln["name"]))], bool(ln.get("optional"))) for ln in event["args"]["items"]]
-        except Exception:  # noqa: BLE001 - a dish with no menu price, or an unreadable plan
-            return None
+            lines = [(int(ln["quantity"]) * _menu_hit(menu, str(ln["name"]))[1], bool(ln.get("optional"))) for ln in event["args"]["items"]]
+        except Exception:  # noqa: BLE001 - a dish with no menu price, or an unreadable plan: cannot be the accepted cart
+            continue
         totals.add(sum((cost for cost, _ in lines), Decimal(0)) + fees)
         totals.add(sum((cost for cost, optional in lines if not optional), Decimal(0)) + fees)
-    return totals
+    return totals or None
 
 
 def valid_totals(name: str, report: CallReport, expected: Expected, scenario_dir: Path = SCENARIO_DIR) -> set[Decimal] | None:
@@ -381,7 +397,7 @@ def valid_totals(name: str, report: CallReport, expected: Expected, scenario_dir
 
     Fixed-order scenarios: the figures on the persona's Totals line. Menu-mode scenarios have no such line (the agent
     picks its own dishes, so the valid orders cannot be listed): the menu totals of the orders the bot planned instead.
-    None means it cannot be told (a plan with a dish off the menu): settle_status then changes nothing."""
+    None means it cannot be told (no plan can be priced from the menu): settle_status then changes nothing."""
     if not load_brief(Path(expected.brief)).menu_mode:
         return persona_totals(name, scenario_dir)
     return _planned_totals(report, expected)
@@ -418,10 +434,10 @@ def _menu_total(report: CallReport, expected: Expected) -> Decimal | None:
     menu exactly (unknown item, wrong unit price, wrong fee or tax; no zero-fee exemption)."""
     if expected.menu_pkr is None or expected.fees_pkr is None or _has_unpriced(report) or not report.fees_set:
         return None
-    menu = {normalise(k): v for k, v in expected.menu_pkr.items()}
     total = Decimal(0)
     for entry in report.items:
-        price = menu.get(normalise(str(entry.get("name", ""))))
+        hit = _menu_hit(expected.menu_pkr, str(entry.get("name", "")))
+        price = hit[1] if hit else None
         try:
             if price is None or Decimal(str(entry["unit_price_pkr"])) != price:
                 return None

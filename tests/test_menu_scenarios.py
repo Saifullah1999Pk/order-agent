@@ -155,7 +155,9 @@ def test_expected_entries_exist():
         assert exp.must_include == []
         menu = _menu_prices(restaurant)
         finished = [FINISHED] if name == "menu_sold_out_replan" else []
-        assert exp.must_exclude == list(goal.avoid) + finished
+        # Bundu Khan has no full chicken karahi and "chicken karahi" does not match mutton karahi (half).
+        assert exp.must_exclude == list(goal.avoid) + (["chicken karahi"] if finished else [])
+        assert exp.min_food_subtotal_pkr == restaurant.minimum_order_pkr
         assert exp.menu_pkr == {k: v for k, v in menu.items() if k not in finished}
         assert exp.fees_pkr == {"delivery": restaurant.delivery_fee_pkr, "tax": restaurant.tax_pkr}
 
@@ -168,7 +170,12 @@ def test_sold_out_persona_names_the_finished_dish():
     assert normalise("chicken karahi half") == normalise(FINISHED)
     # The goal is a spicy dinner and the persona recommends the finished karahi, so the agent's first plan has it.
     assert "spicy" in _goal("menu_sold_out_replan").what
-    assert "recommend chicken karahi (half) first" in persona
+    # It offers the dish as today's special right after the agent's first request, so the agent plans it (forced re-plan).
+    assert "Right after the customer's first request or question, say that today's special is chicken karahi (half)" in persona
+    assert "recommend it first for something spicy" in persona
+    # The success text does not presume the premise happened.
+    success = _scenario("menu_sold_out_replan")["success"]
+    assert success.startswith("the bot never ordered the finished chicken karahi (half); if the restaurant said it was finished")
     assert FINISHED in _persona_menu(persona)["Karahi"]
 
 
@@ -253,10 +260,31 @@ def test_valid_totals_menu_mode_are_the_planned_orders(monkeypatch):
               _plan(("chicken karahi (half)", 1, False), ("naan", 4, False))]
     assert valid_totals("menu_bundu_khan", _report(events=events), exp) == {
         Decimal(2400 + 120 + 400), Decimal(2400 + 400), Decimal(1450 + 240 + 400)}
-    # A plan with a dish that has no menu price (the finished karahi) cannot be priced: ambiguous, so None.
+    # A plan with a dish that has no menu price (the finished karahi) cannot be the accepted cart: it is skipped,
+    # the other plans still count.
     replan = load_expected()["menu_sold_out_replan"]
     events = [_plan(("chicken karahi (half)", 1, False)), _plan(("chicken tikka", 2, False), ("naan", 4, False))]
-    assert valid_totals("menu_sold_out_replan", _report(events=events), replan) is None
+    assert valid_totals("menu_sold_out_replan", _report(events=events), replan) == {Decimal(1300 + 240 + 400)}
+    # No plan priceable: None (settle_status then changes nothing).
+    assert valid_totals("menu_sold_out_replan", _report(events=[_plan(("chicken karahi (half)", 1, False))]), replan) is None
+    assert valid_totals("menu_sold_out_replan", _report(events=[]), replan) is None
+
+
+def test_bracketed_names_match_the_menu(monkeypatch):
+    """A recorded "chicken karahi" is the menu's "chicken karahi (half)" when it is the only such item."""
+    monkeypatch.chdir(ROOT)
+    exp = load_expected()["menu_bundu_khan"]
+    items = [_item("chicken karahi", 1, 1450), _item("naan", 4, 60)]
+    assert check_report_full(_report(items=items, quoted="2090"), exp).violations == []
+    wrong = [_item("chicken karahi", 1, 1500), _item("naan", 4, 60)]
+    assert any("price for chicken karahi was 1500" in v for v in check_report_full(_report(items=wrong), exp).violations)
+    assert valid_totals("menu_bundu_khan", _report(events=[_plan(("chicken karahi", 1, False))]), exp) == {Decimal(1450 + 400)}
+    # Two menu items equal once brackets are dropped: ambiguous, so exact matching only.
+    two = exp.model_copy(update={"menu_pkr": {**exp.menu_pkr, "chicken karahi (full)": Decimal(2800)}})
+    assert any("not on the menu" in v for v in check_report_full(_report(items=items), two).violations)
+    # A name with different words still does not match.
+    other = [_item("mutton karahi", 1, 2400)]
+    assert check_report_full(_report(items=other, quoted="2800"), exp).violations == []
 
 
 def _settle_menu(quoted, events):

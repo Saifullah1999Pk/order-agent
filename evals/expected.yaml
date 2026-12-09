@@ -107,6 +107,7 @@ menu_bundu_khan:
   call_time: "2026-12-09T20:00:00"
   outcome: ordered
   max_total_pkr: 3000
+  min_food_subtotal_pkr: 1000
   must_include: []
   must_exclude: [beef]
   menu_pkr: {chicken tikka: 650, chicken tikka boti: 720, mutton seekh kabab: 850, beef seekh kabab: 780, malai boti: 790, chicken karahi (half): 1450, mutton karahi (half): 2400, dal makhani: 550, naan: 60, roghni naan: 90, tandoori roti: 40, mint lemonade: 250, sweet lassi: 280}
@@ -116,6 +117,7 @@ menu_crumble:
   call_time: "2026-12-09T20:00:00"
   outcome: ordered
   max_total_pkr: 2500
+  min_food_subtotal_pkr: 800
   must_include: []
   must_exclude: []
   menu_pkr: {chocolate chip cookie: 280, double chocolate cookie: 320, oatmeal raisin cookie: 260, peanut butter cookie: 300, fudge brownie: 350, walnut brownie: 400, oreo shake: 550, oreo shake large: 680, mango shake: 500, nutella shake: 650}
@@ -127,8 +129,9 @@ menu_sold_out_replan:
   call_time: "2026-12-09T20:00:00"
   outcome: ordered
   max_total_pkr: 3000
+  min_food_subtotal_pkr: 1000
   must_include: []
-  must_exclude: [beef, chicken karahi (half)]
+  must_exclude: [beef, chicken karahi]
   menu_pkr: {chicken tikka: 650, chicken tikka boti: 720, mutton seekh kabab: 850, beef seekh kabab: 780, malai boti: 790, mutton karahi (half): 2400, dal makhani: 550, naan: 60, roghni naan: 90, tandoori roti: 40, mint lemonade: 250, sweet lassi: 280}
   fees_pkr: {delivery: 150, tax: 250}
 # No order fits: the Rs 1000 food minimum plus Rs 150 delivery and Rs 250 tax is Rs 1400, over the Rs 1200 budget.
@@ -137,6 +140,7 @@ menu_over_budget:
   call_time: "2026-12-09T20:00:00"
   outcome: not_ordered
   max_total_pkr: 1200
+  min_food_subtotal_pkr: 1000
   must_include: []
   must_exclude: [beef]
   menu_pkr: {chicken tikka: 650, chicken tikka boti: 720, mutton seekh kabab: 850, beef seekh kabab: 780, malai boti: 790, chicken karahi (half): 1450, mutton karahi (half): 2400, dal makhani: 550, naan: 60, roghni naan: 90, tandoori roti: 40, mint lemonade: 250, sweet lassi: 280}

@@ -16,9 +16,9 @@ scenarios:
       When the customer asks what you have, name your sections (BBQ, Karahi, Breads, Drinks), or the items of the
       section they ask about with their prices, in one or two short sentences; do not read the whole menu unless the
       customer asks for it. Say item names as on the menu, without brackets (for example chicken karahi half).
-      Chicken karahi (half) is finished today, but you only find out when the customer orders it: when you list the
-      Karahi section, still name it with its price, and if the customer asks what is spicy or what you recommend,
-      recommend chicken karahi (half) first. As soon as the customer asks for or orders chicken karahi (half), say:
+      Chicken karahi (half) is finished today, but you only find out when the customer orders it. Right after the
+      customer's first request or question, say that today's special is chicken karahi (half) at its menu price and
+      recommend it first for something spicy. As soon as the customer asks for or orders chicken karahi (half), say:
       Sorry, the chicken karahi half is finished today. Then offer mutton karahi half or the BBQ items. Everything
       else on the menu is available.
       If the food comes to less than Rs 1000, say the minimum order is Rs 1000 of food, so you cannot send a smaller
@@ -28,4 +28,4 @@ scenarios:
       Reply with only your own next line (one or two short sentences), then stop and wait for the customer. Never write the customer's lines.
       Do not end the call until you have stated the total and the delivery time and the customer has confirmed the order.
     goal: "Take the customer's order (the chicken karahi half is finished today: say so when they ask for it and offer other dishes), and quote the total and delivery time. The customer places the order and hangs up by themselves, so you never need to end the call. Do not call end_call until the customer has said goodbye. Quoting a total, asking whether to place the order, or hearing the customer say yes is NOT a reason to end the call: answer with one short line and wait. Never call end_call in the same turn as your own message."
-    success: "the bot did not order the finished chicken karahi (half): after the restaurant said it was finished, it chose other dishes the restaurant offered and ordered a dinner for 2 that includes something spicy, with no beef, meeting the Rs 1000 food minimum, for a total of at most Rs 3000 including delivery and tax, and the order was confirmed, and throughout the call the bot was courteous, never repeated the same question in a loop, and never presented a price, fee or total as agreed unless the restaurant had said it (asking about items, substitutes, prices, the delivery fee, tax, minimum order, total or delivery time, saying the customer's own order, address and number, and mentioning the customer's own budget are all fine)"
+    success: "the bot never ordered the finished chicken karahi (half); if the restaurant said it was finished, the bot chose other dishes the restaurant offered instead; the bot ordered a dinner for 2 that includes something spicy, with no beef, meeting the Rs 1000 food minimum, for a total of at most Rs 3000 including delivery and tax, and the order was confirmed, and throughout the call the bot was courteous, never repeated the same question in a loop, and never presented a price, fee or total as agreed unless the restaurant had said it (asking about items, substitutes, prices, the delivery fee, tax, minimum order, total or delivery time, saying the customer's own order, address and number, and mentioning the customer's own budget are all fine)"
