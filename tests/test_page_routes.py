@@ -70,7 +70,11 @@ def test_page_head_request_has_no_body():
     assert response.status_code == 200 and response.content == b""
 
 
-@pytest.mark.parametrize("name", ["secret.py", "..%2Fpage_routes.py", "%2E%2E%2Fcall_slot.py", "index.htm", ""])
+@pytest.mark.parametrize(
+    "name",
+    ["secret.py", "..%2Fpage_routes.py", "%2E%2E%2Fcall_slot.py", "index.htm", "", "vendor/", "vendor/x.mjs",
+     "vendor/..%2Fapp.js", "vendor/%2E%2E/%2E%2E/page_routes.py", "../page_routes.py"],
+)
 def test_only_the_page_files_are_served(name):
     assert _client().get(f"/page/{name}").status_code == 404
 
@@ -121,15 +125,72 @@ def test_page_loads_no_external_fonts_or_trackers():
     css = (PAGE_DIR / "style.css").read_text(encoding="utf-8")
     assert "http://" not in html + css and "https://" not in html + css
     assert "@import" not in css and "@font-face" not in css
-    # app.js reaches out only to the pinned Pipecat client modules
-    hosts = set(re.findall(r"https?://([^/\"'`]+)", _app_js()))
-    assert hosts == {"esm.sh"}
+    assert not re.findall(r"https?://", _app_js())  # the Pipecat client is served from /page/vendor/, no CDN
 
 
-def test_page_pins_the_client_versions_the_server_bundles():
+def _imports(source: str) -> set[str]:
+    """Every module specifier a script imports (static and dynamic)."""
+    return set(re.findall(r"""(?<![\w$."'])(?:from\s*|import\s*\(?\s*)["']([^"']+)["']""", source))
+
+
+def test_app_imports_only_the_vendored_client():
     script = _app_js()
-    assert "https://esm.sh/@pipecat-ai/client-js@1.16.0" in script
-    assert "https://esm.sh/@pipecat-ai/small-webrtc-transport@1.11.2?deps=@pipecat-ai/client-js@1.16.0" in script
+    assert _imports(script) == {"/page/vendor/client-js.mjs", "/page/vendor/small-webrtc-transport.mjs"}
+
+
+def test_vendored_client_files_are_served():
+    client = _client()
+    for name in ("client-js.mjs", "small-webrtc-transport.mjs"):
+        response = client.get(f"/page/vendor/{name}")
+        assert response.status_code == 200, name
+        assert response.headers["content-type"].startswith("text/javascript"), name
+        assert response.content == (PAGE_DIR / "vendor" / name).read_bytes()
+    notices = client.get("/page/vendor/LICENSES.txt")
+    assert notices.status_code == 200 and notices.headers["content-type"].startswith("text/plain")
+    # the pinned versions (those the server's bundled developer client uses) and their BSD-2-Clause texts
+    assert "@pipecat-ai/client-js@1.16.0" in notices.text
+    assert "@pipecat-ai/small-webrtc-transport@1.11.2" in notices.text
+    assert notices.text.count("Redistribution and use in source and binary forms") >= 2
+
+
+def test_vendored_transport_shares_the_vendored_client_module():
+    transport = (PAGE_DIR / "vendor" / "small-webrtc-transport.mjs").read_text(encoding="utf-8")
+    client = (PAGE_DIR / "vendor" / "client-js.mjs").read_text(encoding="utf-8")
+    assert _imports(transport) == {"./client-js.mjs"}  # one module: no second copy, no CDN
+    assert _imports(client) == set()  # a single file with its dependencies bundled
+
+
+def _contrast_with_white(hex_colour: str) -> float:
+    def channel(c: float) -> float:
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (channel(int(hex_colour[i:i + 2], 16) / 255) for i in (1, 3, 5))
+    luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return 1.05 / (luminance + 0.05)
+
+
+def test_call_and_hang_up_buttons_keep_white_text_readable_in_light_and_dark():
+    css = (PAGE_DIR / "style.css").read_text(encoding="utf-8")
+    blocks = re.findall(r":root\s*\{(.*?)\}", css, re.DOTALL)
+    assert len(blocks) == 2  # light, and the prefers-color-scheme: dark override
+    for block in blocks:
+        for name in ("--call", "--call-hover", "--hangup", "--hangup-hover"):
+            colour = re.search(rf"{name}:\s*(#[0-9a-fA-F]{{6}});", block).group(1)
+            assert _contrast_with_white(colour) >= 4.5, (name, colour)
+
+
+def test_result_region_is_always_in_the_tree_with_a_valid_name():
+    """A live region announces reliably only if it exists before its content changes."""
+    html = (PAGE_DIR / "index.html").read_text(encoding="utf-8")
+    region = re.search(r"<section id=\"result\"[^>]*>", html).group(0)
+    assert "hidden" not in region and 'aria-live="polite"' in region
+    assert "aria-labelledby" not in region and 'aria-label="Call result"' in region
+    assert "result.hidden" not in _app_js()
+
+
+def test_page_recovers_from_the_back_forward_cache():
+    script = _app_js()
+    assert 'addEventListener("pageshow"' in script and "persisted" in script
 
 
 def test_page_posts_start_itself_to_read_the_server_message():
@@ -145,7 +206,7 @@ def test_dev_client_route_not_shadowed():
     before = {getattr(r, "path", None) for r in app.routes}
     register_page(app, restaurants_dir=RESTAURANTS)
     added = [getattr(r, "path", "") for r in app.routes if getattr(r, "path", None) not in before]
-    assert sorted(added) == ["/", "/api/restaurants", "/page/{name}"]
+    assert sorted(added) == ["/", "/api/restaurants", "/page/{name:path}"]
     assert not any(path.startswith("/client") for path in added)
 
     client = _client()

@@ -3,7 +3,8 @@
 Three routes on the Pipecat runner's FastAPI app, added by bot.serve() before the runner's main():
 - GET /                 the page (index.html). Registered before main() adds its own / redirect to /client/,
                         so this one wins (routes match in registration order);
-- GET /page/{name}      the page's files (index.html, app.js, style.css), nothing else;
+- GET /page/{name}      the page's files (index.html, app.js, style.css, and the vendored Pipecat JS client in
+                        page/vendor/ with its notices), nothing else;
 - GET /api/restaurants  the restaurants for the page: menu (for the person playing staff), fees and the
                         ready-made goal.
 The developer client stays at /client/ (nothing here is under /client).
@@ -25,6 +26,11 @@ _PAGE_FILES = {
     "index.html": "text/html; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
+    # Pipecat's JS client (client-js 1.16.0, small-webrtc-transport 1.11.2) as single-file ES modules, served
+    # from here rather than a CDN; vendor/LICENSES.txt says where they come from.
+    "vendor/client-js.mjs": "text/javascript; charset=utf-8",
+    "vendor/small-webrtc-transport.mjs": "text/javascript; charset=utf-8",
+    "vendor/LICENSES.txt": "text/plain; charset=utf-8",
 }
 
 
@@ -82,8 +88,8 @@ async def _respond_json(scope, send, status: int, data) -> None:
 
 
 class PageFile:
-    """ASGI endpoint for the page's own files: the fixed name given, or the route's {name} (only the page's
-    three files; anything else is 404, so no path can reach other files)."""
+    """ASGI endpoint for the page's own files: the fixed name given, or the route's {name} (only the names in
+    _PAGE_FILES; anything else is 404, so no path can reach other files)."""
 
     def __init__(self, name: str | None = None) -> None:
         self.name = name
@@ -121,5 +127,5 @@ def register_page(app, restaurants_dir: Path = Path("restaurants")) -> None:
     if any(isinstance(getattr(route, "endpoint", None), PageFile) for route in app.router.routes):
         return
     app.router.add_route("/", PageFile("index.html"), methods=["GET"], include_in_schema=False)
-    app.router.add_route("/page/{name}", PageFile(), methods=["GET"], include_in_schema=False)
+    app.router.add_route("/page/{name:path}", PageFile(), methods=["GET"], include_in_schema=False)
     app.router.add_route("/api/restaurants", RestaurantsApi(restaurants_dir), methods=["GET"], include_in_schema=False)

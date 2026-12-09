@@ -6,16 +6,16 @@
 // session id from the reply, the JS client connects SmallWebRTC to /sessions/<id>/api/offer, the same
 // offer endpoint the client would derive itself from a /start reply.
 
-// Pinned to the versions the server's bundled developer client uses (pipecat-ai-prebuilt 1.4.0).
-// ?deps= makes the transport share this exact client-js module.
-const CLIENT_JS_URL = "https://esm.sh/@pipecat-ai/client-js@1.16.0";
-const TRANSPORT_URL = "https://esm.sh/@pipecat-ai/small-webrtc-transport@1.11.2?deps=@pipecat-ai/client-js@1.16.0";
+// Pipecat's JS client is served by this server from /page/vendor/ (no CDN): client-js 1.16.0 and
+// small-webrtc-transport 1.11.2, the versions the server's bundled developer client uses. The transport file
+// imports ./client-js.mjs, so both share one client module. See vendor/LICENSES.txt.
 
 const SAMPLE_LABEL = "Sample menu, not the restaurant's real menu or prices";
 const BUSY_TEXT = "Someone is on a call right now, try again in a minute";
 
 const CONNECT_TIMEOUT_MS = 30000; // to get the connection up at all
 const BOT_READY_TIMEOUT_MS = 20000; // after it is up, for the agent to join (else another call won the slot)
+const CANCEL_GRACE_MS = 600; // a double click on Call must not cancel the call it just started
 
 // The same limits as the server's GoalInput.
 const LIMITS = { whatMax: 300, budgetMax: 100000, avoidCount: 10, avoidLength: 40 };
@@ -59,6 +59,7 @@ let selected = null;
 let state = "idle"; // idle | connecting | in-call | ended | error
 let current = null; // the call in progress: { client, timer, done, sawUserInput }
 let clientModules = null;
+let callPressedAt = 0;
 
 // Conversation bubbles: the last one (consecutive lines from one speaker join it) and the agent's
 // bubble for each spoken segment (a segment's later messages update it in place).
@@ -252,8 +253,7 @@ function resetConversation() {
   segmentBubbles = new Map();
   ui.transcript.replaceChildren(ui.transcriptEmpty);
   ui.transcriptEmpty.hidden = false;
-  ui.result.replaceChildren();
-  ui.result.hidden = true;
+  ui.result.replaceChildren(); // stays in the tree (empty) so the live region announces the card
   ui.result.className = "result";
 }
 
@@ -268,22 +268,29 @@ function newBubble(role) {
   return bubble;
 }
 
+// Each line is its own span in the bubble, appended once. The transcript is an aria-live log, so a screen
+// reader hears only what is new: a span changes only when its text really changes (the spoken copy of a
+// segment that matches its announcement changes nothing).
 function addLine(role, text, segmentId) {
   const line = typeof text === "string" ? text.trim() : "";
   if (!line) return;
   const nearBottom = ui.transcript.scrollHeight - ui.transcript.scrollTop - ui.transcript.clientHeight < 60;
 
   const hasSegment = segmentId !== undefined && segmentId !== null;
-  let bubble = hasSegment ? segmentBubbles.get(segmentId) : undefined;
-  if (bubble) {
-    const part = bubble.parts.find((p) => p.segmentId === segmentId);
-    part.text = line; // the segment's spoken text replaces its announcement
+  const known = hasSegment ? segmentBubbles.get(segmentId) : undefined;
+  if (known) {
+    const part = known.parts.find((p) => p.segmentId === segmentId);
+    if (part.text === line) return;
+    part.text = line; // the segment's spoken text differs from its announcement
+    part.span.textContent = (part.first ? "" : " ") + line;
   } else {
-    bubble = lastBubble && lastBubble.role === role ? lastBubble : newBubble(role);
-    bubble.parts.push({ segmentId: hasSegment ? segmentId : null, text: line });
+    const bubble = lastBubble && lastBubble.role === role ? lastBubble : newBubble(role);
+    const first = bubble.parts.length === 0;
+    const span = make("span", "bubble-part", (first ? "" : " ") + line);
+    bubble.text.append(span);
+    bubble.parts.push({ segmentId: hasSegment ? segmentId : null, text: line, span, first });
     if (hasSegment) segmentBubbles.set(segmentId, bubble);
   }
-  bubble.text.textContent = bubble.parts.map((p) => p.text).join(" ");
 
   if (nearBottom) ui.transcript.scrollTop = ui.transcript.scrollHeight;
 }
@@ -304,7 +311,6 @@ function addBotOutput(data) {
 function showResult(data) {
   const outcome = typeof data.outcome === "string" ? data.outcome : "";
   const parts = [make("h3", null, OUTCOME_TITLES[outcome] || "The call finished")];
-  parts[0].id = "result-title";
 
   if (typeof data.reason === "string" && data.reason.trim()) parts.push(make("p", "muted", data.reason));
 
@@ -333,7 +339,6 @@ function showResult(data) {
 
   ui.result.replaceChildren(...parts);
   ui.result.className = "result" + (outcome === "ordered" ? " ordered" : "");
-  ui.result.hidden = false;
 }
 
 // ---------- the call ----------
@@ -363,7 +368,10 @@ async function checkMicrophone() {
 
 async function loadClient() {
   if (!clientModules) {
-    const [clientJs, transport] = await Promise.all([import(CLIENT_JS_URL), import(TRANSPORT_URL)]);
+    const [clientJs, transport] = await Promise.all([
+      import("/page/vendor/client-js.mjs"),
+      import("/page/vendor/small-webrtc-transport.mjs"),
+    ]);
     clientModules = { clientJs, transport };
   }
   return clientModules;
@@ -432,7 +440,10 @@ function finish(call, statusText) {
 
 function hangUp() {
   const call = current;
-  if (!call) return;
+  if (!call) {
+    setState("idle", "Pick a restaurant, check the goal, then press Call.");
+    return;
+  }
   const wasInCall = state === "in-call";
   stopCall(call);
   setState(wasInCall ? "ended" : "idle", wasInCall ? "You hung up. Press Call to try again." : "Call cancelled.");
@@ -567,8 +578,13 @@ async function startCall() {
 // ---------- wiring ----------
 
 ui.button.addEventListener("click", () => {
-  if (state === "connecting" || state === "in-call") hangUp();
-  else startCall();
+  if (state === "connecting" || state === "in-call") {
+    if (Date.now() - callPressedAt < CANCEL_GRACE_MS) return; // the second click of a double click on Call
+    hangUp();
+  } else {
+    callPressedAt = Date.now();
+    startCall();
+  }
 });
 
 ui.form.addEventListener("submit", (event) => event.preventDefault());
@@ -581,6 +597,15 @@ for (const field of [ui.what, ui.budget, ui.deliver, ui.avoid]) {
 
 window.addEventListener("pagehide", () => {
   if (current) stopCall(current);
+});
+
+// Back/forward cache: a page restored after leaving mid-call would still look "in call"; its call was
+// already stopped on pagehide, so start again from idle.
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) return;
+  if (current) stopCall(current);
+  hide(ui.error);
+  setState("idle", selected ? "Pick a restaurant, check the goal, then press Call." : "");
 });
 
 loadRestaurants();

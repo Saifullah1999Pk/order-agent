@@ -8,10 +8,10 @@
   --line: #dde1e7;
   --accent: #1d4ed8;
   --accent-soft: #e8eefc;
-  --call: #157a3a;
-  --call-hover: #11652f;
-  --hangup: #b42318;
-  --hangup-hover: #962015;
+  --call: #157a3a; /* white text 5.42:1 */
+  --call-hover: #11652f; /* 7.18:1 */
+  --hangup: #b42318; /* 6.57:1 */
+  --hangup-hover: #962015; /* 8.35:1 */
   --agent-bubble: #eef0f3;
   --restaurant-bubble: #e3ecfd;
   --warn-bg: #fff6e0;
@@ -32,10 +32,10 @@
     --line: #2e3742;
     --accent: #8fb0ff;
     --accent-soft: #24304a;
-    --call: #1f9d4c;
-    --call-hover: #24b157;
-    --hangup: #d6453a;
-    --hangup-hover: #e5584d;
+    --call: #18763a; /* white text 5.69:1 */
+    --call-hover: #1a7f37; /* 5.08:1 */
+    --hangup: #b42318; /* 6.57:1 */
+    --hangup-hover: #c0392b; /* 5.44:1 */
     --agent-bubble: #262d37;
     --restaurant-bubble: #233452;
     --warn-bg: #3a3018;
@@ -510,6 +510,13 @@ body[data-state="in-call"] .status::before {
   border: 2px solid var(--line);
   border-radius: var(--radius);
   padding: 14px 16px;
+}
+
+/* Empty until the call result arrives: kept in the page (so the live region announces the card), but not drawn. */
+.result:empty {
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .result.ordered {
