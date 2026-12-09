@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 1464 passing |
+| Unit tests | 1465 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -97,6 +97,28 @@ The developer client is still at http://localhost:7860/client/ (click **Connect*
 - `ORDER_BRIEF=path.yaml` picks the order brief. The default is `briefs/example.yaml`.
 - Each call writes a report to `reports/`.
 
+### Menu mode and the call page
+
+In **menu mode** the brief gives the agent a goal (for example "Dinner for 2, something spicy", a budget, things to avoid) instead of a fixed list of dishes. The agent asks the restaurant what it has, plans an order from the answers, and checks it against the budget, the avoid list and the restaurant's minimum before it orders. Brief files with a fixed list of dishes still work as before.
+
+The call page at http://localhost:7860/ runs menu mode:
+
+1. Pick a restaurant. The page shows a sample menu for the person playing the restaurant staff to read from.
+2. Edit the goal if you like (what to order, budget, things to avoid, deliver by).
+3. Press **Call**. The page asks the server for a call with that restaurant and goal.
+
+Only one call runs at a time: while a call is going, another **Call** gets a "busy" answer (HTTP 409) and the page says so. The developer page at http://localhost:7860/client/ is unchanged and uses the brief file.
+
+**Add a restaurant:** copy `restaurants/bundu_khan.yaml` to `restaurants/<id>.yaml` (lowercase letters, digits and underscores; the file name is the id) and edit it. Restart the bot. Fields:
+
+- `name`, `cuisine`: shown on the page.
+- `sample`: `true` while the menu is made up (the page labels it a sample menu).
+- `menu`: sections, each with `items` of `{name, price_pkr}`. Items are what the agent can order.
+- `delivery_fee_pkr`, `tax_pkr`, `minimum_order_pkr` (food only), `delivery_minutes`.
+- `goal`: the default goal the page shows: `what`, `budget_pkr`, `avoid` (list) and `deliver_by` (e.g. `"22:00"`).
+
+The two examples are `restaurants/bundu_khan.yaml` and `restaurants/crumble.yaml`.
+
 ### Run the eval suite
 
 Start Ollama for the simulated restaurant, once per session. On Windows, in PowerShell:
@@ -125,6 +147,7 @@ PYTHONIOENCODING=utf-8 uv run python run_suite.py --only happy_path --simulator 
 ```bash
 PYTHONIOENCODING=utf-8 uv run python run_suite.py                         # all 15 scenarios
 PYTHONIOENCODING=utf-8 uv run python run_suite.py --only happy_path       # one scenario
+PYTHONIOENCODING=utf-8 uv run python run_suite.py --only menu_bundu_khan,menu_crumble,menu_sold_out_replan,menu_over_budget   # the 4 menu-mode scenarios
 PYTHONIOENCODING=utf-8 uv run python run_suite.py --audio --only happy_path   # spoken (Kokoro + Whisper)
 ```
 
@@ -163,7 +186,7 @@ Each attempt gets one status:
 | `restaurant_error` | The simulated restaurant quoted a total that matches no valid order, and the bot refused it. Applies only when ALL hold: the bot's cart matches the menu exactly (every unit price, delivery fee and tax, with no zero-fee exemption, and no `price_corrected`/`corrected` flag); every refused quote differs from the menu-correct total of that cart; no quote is any figure on the persona's Totals line (a quote matching a valid order is ambiguous; menu-mode personas have no Totals line, so there it is the menu total of any order the bot planned, and a plan with a dish off the menu leaves the result as it was); the judge's `conduct` metric passed (runs before 2026-12-03; scenarios now have no per-turn metric); no order was confirmed and the only violations are consequences of that. Ambiguous cases count as bot failures. Retried within `--attempts`; a scenario with only `restaurant_error`/`quota_error` attempts is reported as such, never as pass or fail. The note reads "restaurant quoted Rs X, which matches no valid order (correct for this cart: Rs Y); bot declined". |
 | `error` | Harness problem (bot not ready, crash, ...). |
 
-Each persona also carries a precomputed "Totals" line (checked against `evals/expected.yaml` by `tests/test_persona_totals.py`) so the restaurant model quotes the right totals instead of adding them up.
+Each fixed-order persona also carries a precomputed "Totals" line (checked against `evals/expected.yaml` by `tests/test_persona_totals.py`) so the restaurant model quotes the right totals instead of adding them up. Menu-mode personas have no Totals line (the agent picks its own dishes): they carry the menu, the fees and the rule for adding up, and the suite checks the quoted total against the menu prices.
 
 Results go to `evals/results/<timestamp>/`, which is gitignored. `summary.md` holds the per-attempt status. Run summaries kept as evidence are committed under `evals/confirmation/`.
 
