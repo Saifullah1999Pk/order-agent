@@ -407,3 +407,136 @@ def test_bot_main_path_calls_serve_then_the_runner_with_its_arguments():
         capture_output=True, text=True, check=True,
     ).stdout
     assert "MAIN ['-t', 'webrtc', '--host', '0.0.0.0'] [True]" in out
+
+
+# --- final review #5: a page that leaves while the bot is still building frees the slot at once
+
+class _FakeTransport:
+    """Just enough of a Pipecat transport: named events with handlers, fired by the test."""
+
+    def __init__(self) -> None:
+        self.handlers: dict[str, list] = {}
+
+    def event_handler(self, name):
+        def register(handler):
+            self.handlers.setdefault(name, []).append(handler)
+            return handler
+        return register
+
+    async def fire(self, name, *args):
+        for handler in self.handlers.get(name, []):
+            await handler(self, *args)
+
+
+class _FakeConnection:
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def disconnect(self):
+        self.closed = True
+
+
+def test_disconnect_watch_sets_its_flag():
+    import asyncio
+
+    from order_agent.heads.voice.pipeline import DisconnectWatch
+
+    transport = _FakeTransport()
+    left = DisconnectWatch(transport)
+    assert not left.gone
+    asyncio.run(transport.fire("on_client_disconnected", object()))
+    assert left.gone
+
+
+def test_run_call_skips_the_build_when_the_page_already_left(monkeypatch, brief):
+    import asyncio
+    from types import SimpleNamespace
+
+    from order_agent.config import Settings
+    from order_agent.heads.voice import pipeline
+
+    monkeypatch.setattr(pipeline, "load_settings", lambda: Settings(google_api_key="g", llm_provider="groq"))
+    monkeypatch.setattr(pipeline, "brief_for_call", lambda body, settings, now: (brief, None))
+
+    def no_build(*args, **kwargs):
+        raise AssertionError("the call was built for a page that had left")
+
+    monkeypatch.setattr(pipeline, "build_stt", no_build)
+    monkeypatch.setattr(pipeline, "CallController", no_build)
+    transport = _FakeTransport()
+    left = pipeline.DisconnectWatch(transport)
+    asyncio.run(transport.fire("on_client_disconnected", object()))
+    asyncio.run(pipeline.run_call(transport, SimpleNamespace(body=None), left))
+
+
+def test_run_call_checks_the_flag_right_before_running():
+    import inspect
+
+    from order_agent.heads.voice import pipeline
+
+    src = inspect.getsource(pipeline.run_call)
+    before_run = src[: src.index("await runner.run()")].rstrip().splitlines()
+    assert "left.gone" in "\n".join(before_run[-3:])
+    bot_src = inspect.getsource(pipeline.bot)
+    assert bot_src.index("DisconnectWatch(transport)") < bot_src.index("run_bot(")  # before the slow build
+
+
+def test_bot_frees_the_slot_when_the_page_left_during_the_build(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from order_agent.heads.voice import pipeline
+
+    transport = _FakeTransport()
+
+    async def fake_create(runner_args, params):
+        return transport
+
+    async def fake_run_call(t, runner_args, left):
+        await transport.fire("on_client_disconnected", object())  # the page leaves while the call is built
+        assert left.gone
+
+    monkeypatch.setattr(pipeline, "create_transport", fake_create)
+    monkeypatch.setattr(pipeline, "run_call", fake_run_call)
+    asyncio.run(pipeline.bot(SimpleNamespace(body=None, webrtc_connection=_FakeConnection())))
+    assert not CALL_SLOT.busy
+
+
+def test_bot_closes_the_connection_when_the_slot_is_busy(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from order_agent.heads.voice import pipeline
+
+    async def fake_create(runner_args, params):
+        return _FakeTransport()
+
+    async def must_not_run(*args):
+        raise AssertionError("a second call ran")
+
+    monkeypatch.setattr(pipeline, "create_transport", fake_create)
+    monkeypatch.setattr(pipeline, "run_call", must_not_run)
+    connection = _FakeConnection()
+    assert CALL_SLOT.try_acquire()
+    try:
+        asyncio.run(pipeline.bot(SimpleNamespace(body=None, webrtc_connection=connection)))
+    finally:
+        CALL_SLOT.release()
+    assert connection.closed  # the losing page fails at once instead of waiting for a bot that never comes
+
+
+def test_bot_busy_without_a_webrtc_connection_is_quiet(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from order_agent.heads.voice import pipeline
+
+    async def fake_create(runner_args, params):
+        return _FakeTransport()
+
+    monkeypatch.setattr(pipeline, "create_transport", fake_create)
+    assert CALL_SLOT.try_acquire()
+    try:
+        asyncio.run(pipeline.bot(SimpleNamespace(body=None)))  # the eval transport has no WebRTC connection
+    finally:
+        CALL_SLOT.release()

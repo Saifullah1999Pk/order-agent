@@ -50,14 +50,28 @@ def load_call_inputs() -> tuple[Settings, OrderBrief]:
     return settings, settings_brief(settings)
 
 
-async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
+class DisconnectWatch:
+    """Notes when the page leaves. Registered right after the transport is made, before the slow build (model
+    probe, Whisper, Kokoro), so a page that leaves during the build is not missed: the call handlers that cancel
+    the runner are only registered just before it runs (final review: the slot was held ~5 minutes)."""
+
+    def __init__(self, transport: BaseTransport) -> None:
+        self.gone = False
+
+        @transport.event_handler("on_client_disconnected")
+        async def on_client_disconnected(transport, client):
+            self.gone = True
+
+
+async def run_bot(transport: BaseTransport, runner_args: RunnerArguments, left: DisconnectWatch | None = None) -> bool:
     """One call. The slot is taken first (a second guard behind the busy /start answer) and freed however
-    the call ends."""
-    await run_in_slot(CALL_SLOT, lambda: run_call(transport, runner_args))
+    the call ends. False when another call holds the slot (this one is not run)."""
+    return await run_in_slot(CALL_SLOT, lambda: run_call(transport, runner_args, left))
 
 
-async def run_call(transport: BaseTransport, runner_args: RunnerArguments):
-    """The call itself (run_bot runs it holding the slot)."""
+async def run_call(transport: BaseTransport, runner_args: RunnerArguments, left: DisconnectWatch | None = None):
+    """The call itself (run_bot runs it holding the slot). If the page has already left (`left`), the call is
+    not built or run, and returning frees the slot."""
     logger.info("Starting bot")
     settings = load_settings()
     try:
@@ -65,6 +79,9 @@ async def run_call(transport: BaseTransport, runner_args: RunnerArguments):
         brief, menu_names = brief_for_call(runner_args.body, settings, karachi_now())
     except ValueError as exc:
         logger.error(f"Call not started: {exc}")
+        return
+    if left is not None and left.gone:
+        logger.info("The page left before the call was built; not starting it")
         return
     if settings.llm_provider == "groq":
         model = settings.groq_model  # no Gemini probe: Gemini is not used
@@ -136,6 +153,9 @@ async def run_call(transport: BaseTransport, runner_args: RunnerArguments):
         attach_acknowledgement(llm, tts, controller)  # "Okay." while a turn's tools run (second model request)
     register_events(transport, user_aggregator, assistant_aggregator, llm, controller, runner)
 
+    if left is not None and left.gone:  # the page left while the call was being built
+        logger.info("The page left while the call was being built; not starting it")
+        return
     await runner.run()
     # Idle timeout or any other end without end_call: still write a report (no-op if one exists).
     await controller.drop()
@@ -144,4 +164,9 @@ async def run_call(transport: BaseTransport, runner_args: RunnerArguments):
 
 async def bot(runner_args: RunnerArguments):
     transport = await create_transport(runner_args, transport_params)
-    await run_bot(transport, runner_args)
+    left = DisconnectWatch(transport)  # before the slow build, so an early hang-up is seen
+    if not await run_bot(transport, runner_args, left):
+        # Lost the race for the slot: close the WebRTC connection so the losing page fails at once.
+        connection = getattr(runner_args, "webrtc_connection", None)
+        if connection is not None:
+            await connection.disconnect()
