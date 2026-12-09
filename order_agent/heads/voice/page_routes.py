@@ -71,7 +71,11 @@ def restaurant_for_page(restaurant: Restaurant, now: datetime | None = None) -> 
     }
 
 
-async def _respond(scope, send, status: int, content_type: str, body: bytes) -> None:
+_NO_CACHE = b"no-cache"
+_IMMUTABLE = b"public, max-age=31536000, immutable"  # the pinned vendor files never change under one name
+
+
+async def _respond(scope, send, status: int, content_type: str, body: bytes, cache: bytes = _NO_CACHE) -> None:
     await send(
         {
             "type": "http.response.start",
@@ -79,7 +83,7 @@ async def _respond(scope, send, status: int, content_type: str, body: bytes) -> 
             "headers": [
                 (b"content-type", content_type.encode("ascii")),
                 (b"content-length", str(len(body)).encode("ascii")),
-                (b"cache-control", b"no-cache"),
+                (b"cache-control", cache),
                 (b"x-content-type-options", b"nosniff"),
             ],
         }
@@ -104,7 +108,8 @@ class PageFile:
         if content_type is None:
             await _respond(scope, send, 404, "text/plain; charset=utf-8", b"Not found")
             return
-        await _respond(scope, send, 200, content_type, (PAGE_DIR / name).read_bytes())
+        cache = _IMMUTABLE if name.startswith("vendor/") else _NO_CACHE
+        await _respond(scope, send, 200, content_type, (PAGE_DIR / name).read_bytes(), cache)
 
 
 class RestaurantsApi:

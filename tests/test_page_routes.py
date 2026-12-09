@@ -249,3 +249,12 @@ def test_bot_serve_registers_the_page_before_starting_the_runner():
 
     bot.serve(app=app, main=main)
     assert seen == [200]
+
+
+def test_vendored_files_cache_long_page_files_do_not():
+    """Final review (minor): the pinned vendor files never change; the page's own files must reload."""
+    client = _client()
+    for name in ("vendor/client-js.mjs", "vendor/small-webrtc-transport.mjs", "vendor/LICENSES.txt"):
+        assert client.get(f"/page/{name}").headers["cache-control"] == "public, max-age=31536000, immutable", name
+    for path in ("/", "/page/index.html", "/page/app.js", "/page/style.css"):
+        assert client.get(path).headers["cache-control"] == "no-cache", path
