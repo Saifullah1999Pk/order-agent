@@ -87,6 +87,7 @@ _ASKING = re.compile(
 _NO_DISH = frozenset({
     "sorry", "no", "not", "nope", "nahi", "nahin", "hai", "khatam", "finished", "sold", "out", "of", "unavailable",
     "more", "ran", "run", "make", "don", "doesn", "isn", "aren", "abhi", "already", "over", "anything", "else",
+    "both", "dono", "all",
 })
 _TIME_UNIT = re.compile(r"^(?:minutes?|mins?|seconds?|secs?|hours?|hrs?)\W*$", re.I)
 _NUMBER_GLUE = frozenset({"and", "a", "an", "half", "to", "or"})  # "an hour and a half", "thirty to forty minutes"
@@ -234,9 +235,18 @@ def _has_price(line: str) -> bool:
 
 
 def _dishes(lines: list[str]) -> set[frozenset[str]]:
-    """The dishes the agent's lines name: whole items ("Do you have chicken tikka boti?" names chicken tikka boti)."""
-    return {_norm(words[a:b]) for line in lines for piece in _parts(line)
-            for words in [_words(piece)] for a, b in _items(words)}
+    """The dishes the agent's lines name: whole items ("Do you have chicken tikka boti?" names chicken tikka boti).
+    A one-word item joined to a longer one shares its last word: "chicken and mutton karahi" names chicken karahi."""
+    found = set()
+    for line in lines:
+        for piece in _parts(line):
+            words = _words(piece)
+            items = _items(words)
+            for (a, b), (c, d) in zip(items, items[1:]):
+                if b - a == 1 and d - c > 1 and c == b + 1 and words[b].text in _JOINERS:
+                    found.add(_norm([words[a], words[d - 1]]))
+            found |= {_norm(words[a:b]) for a, b in items}
+    return found
 
 
 class HeardMenu:
@@ -262,13 +272,16 @@ class HeardMenu:
             return  # "one second, let me check": the answer comes in the next line
         bare_sold_out = [c for c in reply if _unavailable(c.text) and _names_no_dish(c)]
         yes = bool(_YES.match(text))
-        priced = [c for c in reply if not c.denied and _has_price(c.text)]
+        priced = any(not c.denied and _has_price(c.text) for c in reply)
+        offering = [c for c in reply if not c.denied]
+        names_a_dish = any(c.dish_items() for c in offering)
 
         def affirmed(dish: frozenset[str]) -> bool:
-            # a yes affirms each dish asked about; a price only if its piece names no other dish ("Nine hundred")
+            # a yes or a price affirms every dish asked about when the reply names no dish ("Yes, nine hundred");
+            # when it names dishes, only the asked dishes it names ("Yes, chicken karahi nine hundred")
             if any(c.denied and _has_run(c.words, dish) for c in reply):
                 return False
-            return yes or any(not c.dish_items() or _has_run(c.words, dish) for c in priced)
+            return not names_a_dish or any(_has_run(c.words, dish) for c in offering)
 
         if (yes or priced) and not _NEGATION.match(text) and not bare_sold_out:
             self._affirmed.extend((now, dish) for dish in _dishes(self._asked) if affirmed(dish))

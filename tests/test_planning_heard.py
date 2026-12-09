@@ -334,3 +334,15 @@ def test_sorry_before_a_hold_is_a_hold():
     menu = _menu(("agent", "Do you have mutton karahi?"), ("restaurant", "Sorry one second"),
                  ("restaurant", "Yes, twelve hundred"))
     assert menu.check("mutton karahi") is None
+
+
+def test_a_reply_naming_asked_dishes_affirms_only_those():
+    menu = _menu(("agent", "Do you have chicken and mutton karahi?"), ("restaurant", "Yes, chicken karahi nine hundred"))
+    assert menu.check("chicken karahi") is None
+    assert menu.check("mutton karahi") == _not_offered("mutton karahi")
+    menu = _menu(("agent", "Do you have mutton karahi?"), ("restaurant", "Yes, chicken karahi nine hundred"))
+    assert menu.check("mutton karahi") == _not_offered("mutton karahi")
+    assert _menu(("agent", "Do you have chicken karahi?"), ("restaurant", "Yes")).check("chicken karahi") is None
+    menu = _menu(("agent", "Do you have chicken and mutton karahi?"), ("restaurant", "Yes both"))
+    assert menu.check("chicken karahi") is None
+    assert menu.check("mutton karahi") is None
