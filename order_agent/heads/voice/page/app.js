@@ -371,8 +371,8 @@ async function checkMicrophone() {
 async function loadClient() {
   if (!clientModules) {
     const [clientJs, transport] = await Promise.all([
-      import("/page/vendor/client-js.mjs"),
-      import("/page/vendor/small-webrtc-transport.mjs"),
+      import("/page/vendor/client-js.mjs?v=1.16.0"),
+      import("/page/vendor/small-webrtc-transport.mjs?v=1.11.2"),
     ]);
     clientModules = { clientJs, transport };
   }

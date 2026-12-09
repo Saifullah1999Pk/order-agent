@@ -550,3 +550,15 @@ def test_start_body_over_16_kb_is_refused():
     assert response.json() == {"error": "bad_request", "message": "Request too large."}
     near = {"body": {"restaurant_id": "kfc", "pad": "x" * 15000}}
     assert TestClient(_echo_app()).post("/start", json=near).status_code == 400  # under the cap: read and checked
+
+
+def test_start_refuses_a_stale_deliver_by_that_wrapped_to_tomorrow():
+    from datetime import datetime
+
+    stale = {"restaurant_id": "bundu_khan", "goal": {**_GOOD_GOAL, "deliver_by": "22:00"}}
+    app = _echo_app(clock=lambda: datetime(2026, 12, 9, 22, 10))
+    response = TestClient(app).post("/start", json={"body": stale})
+    assert response.status_code == 400
+    assert response.json() == {"error": "bad_request", "message": "That time has passed. Choose 22:55 or later."}
+    app = _echo_app(clock=lambda: datetime(2026, 12, 9, 21, 0))
+    assert TestClient(app).post("/start", json={"body": stale}).status_code == 200

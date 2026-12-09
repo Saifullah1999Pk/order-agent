@@ -89,11 +89,17 @@ def _round_up(moment: datetime, minutes: int) -> datetime:
     return moment + timedelta(minutes=extra)
 
 
+MAX_DEADLINE_AHEAD = timedelta(hours=12)  # past this, a menu-mode deliver_by is a time that already passed
+
+
 def too_soon(restaurant: Restaurant, deliver_by: time, now: datetime) -> str | None:
     """A plain refusal when the restaurant cannot deliver by `deliver_by` (menu-mode reading: an earlier clock
     time than now is tomorrow), else None. The suggested time is now + delivery minutes, rounded up to 5."""
     earliest = now + timedelta(minutes=restaurant.delivery_minutes)
-    if menu_deadline(now, deliver_by) >= earliest:
+    deadline = menu_deadline(now, deliver_by)
+    if deadline - now > MAX_DEADLINE_AHEAD:  # a stale pre-fill: the time just passed, so it wrapped to tomorrow
+        return f"That time has passed. Choose {_round_up(earliest, 5):%H:%M} or later."
+    if deadline >= earliest:
         return None
     return (f"That delivery time is too soon: {restaurant.name} needs about {restaurant.delivery_minutes} minutes. "
             f"Choose {_round_up(earliest, 5):%H:%M} or later.")

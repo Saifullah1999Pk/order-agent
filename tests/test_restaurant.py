@@ -162,3 +162,15 @@ def test_restaurant_fees_and_minutes_must_be_sensible(field, value):
         Restaurant.model_validate(data)
     data[field] = 0 if field != "delivery_minutes" else 1
     Restaurant.model_validate(data)  # zero fees and a 1-minute delivery are allowed
+
+
+def test_too_soon_refuses_a_time_that_wrapped_more_than_12_hours_ahead():
+    """A stale pre-fill: 22:00 used at 22:10 would read as tomorrow 22:00 (almost 24 h away)."""
+    from datetime import datetime
+
+    from order_agent.model.restaurant import too_soon
+
+    assert too_soon(_bundu(), time(22, 0), datetime(2026, 12, 9, 22, 10)) == (
+        "That time has passed. Choose 22:55 or later.")
+    assert too_soon(_bundu(), time(0, 30), datetime(2026, 12, 9, 23, 0)) is None  # 1.5 h ahead
+    assert too_soon(_bundu(), time(22, 0), datetime(2026, 12, 9, 21, 0)) is None

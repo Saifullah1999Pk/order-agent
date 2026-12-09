@@ -153,7 +153,8 @@ def _imports(source: str) -> set[str]:
 
 def test_app_imports_only_the_vendored_client():
     script = _app_js()
-    assert _imports(script) == {"/page/vendor/client-js.mjs", "/page/vendor/small-webrtc-transport.mjs"}
+    assert _imports(script) == {
+        "/page/vendor/client-js.mjs?v=1.16.0", "/page/vendor/small-webrtc-transport.mjs?v=1.11.2"}
 
 
 def test_vendored_client_files_are_served():
@@ -171,10 +172,16 @@ def test_vendored_client_files_are_served():
     assert notices.text.count("Redistribution and use in source and binary forms") >= 2
 
 
+def test_versioned_vendor_url_is_served_immutable():
+    response = _client().get("/page/vendor/client-js.mjs?v=1.16.0")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
 def test_vendored_transport_shares_the_vendored_client_module():
     transport = (PAGE_DIR / "vendor" / "small-webrtc-transport.mjs").read_text(encoding="utf-8")
     client = (PAGE_DIR / "vendor" / "client-js.mjs").read_text(encoding="utf-8")
-    assert _imports(transport) == {"./client-js.mjs"}  # one module: no second copy, no CDN
+    assert _imports(transport) == {"./client-js.mjs?v=1.16.0"}  # one module: no second copy, no CDN
     assert _imports(client) == set()  # a single file with its dependencies bundled
 
 
