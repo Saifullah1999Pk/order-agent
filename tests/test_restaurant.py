@@ -148,3 +148,17 @@ def test_too_soon_names_the_restaurant_and_a_time():
     assert too_soon(_bundu(), time(0, 30), datetime(2026, 12, 9, 23, 0)) is None  # 00:30 is tomorrow
     assert too_soon(_bundu(), time(23, 30), datetime(2026, 12, 9, 23, 0)) == (
         "That delivery time is too soon: Bundu Khan needs about 45 minutes. Choose 23:45 or later.")
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [("delivery_fee_pkr", -1), ("tax_pkr", -1), ("minimum_order_pkr", -1), ("delivery_minutes", 0), ("delivery_minutes", -5)],
+)
+def test_restaurant_fees_and_minutes_must_be_sensible(field, value):
+    """Final review (minor): no negative fees or minimum, and a delivery time above 0."""
+    data = _bundu().model_dump()
+    data[field] = value
+    with pytest.raises(ValidationError):
+        Restaurant.model_validate(data)
+    data[field] = 0 if field != "delivery_minutes" else 1
+    Restaurant.model_validate(data)  # zero fees and a 1-minute delivery are allowed

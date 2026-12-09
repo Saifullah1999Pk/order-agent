@@ -112,3 +112,14 @@ def test_existing_briefs_still_load():
     for path in paths:
         brief = load_brief(path)
         assert brief.menu_mode is False and brief.wanted, path
+
+
+def test_whitespace_goal_is_not_menu_mode(make_brief):
+    """Final review (minor): a goal of only spaces is no goal."""
+    from order_agent.model.brief import WantedLine
+
+    brief = make_brief(goal="   ", wanted=[WantedLine(item="naan", quantity=1)])
+    assert brief.goal == "" and not brief.menu_mode
+    with pytest.raises(ValueError):
+        make_brief(goal=" \n ", wanted=[])
+    assert make_brief(goal="  dinner for two ", wanted=[]).goal == "dinner for two"

@@ -68,10 +68,10 @@ class Restaurant(BaseModel):
     cuisine: str
     sample: bool = True
     menu: list[MenuSection]
-    delivery_fee_pkr: Decimal
-    tax_pkr: Decimal
-    minimum_order_pkr: Decimal
-    delivery_minutes: int
+    delivery_fee_pkr: Decimal = Field(ge=0)
+    tax_pkr: Decimal = Field(ge=0)
+    minimum_order_pkr: Decimal = Field(ge=0)
+    delivery_minutes: int = Field(gt=0)
     goal: GoalInput
 
     _money = field_validator(

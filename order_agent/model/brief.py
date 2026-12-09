@@ -49,6 +49,12 @@ class OrderBrief(BaseModel):
     goal: str = ""
     restaurant: str = ""
 
+    @field_validator("goal", mode="before")
+    @classmethod
+    def _strip_goal(cls, value):
+        # A goal of only spaces is no goal (it must not switch the call to menu mode).
+        return value.strip() if isinstance(value, str) else value
+
     @model_validator(mode="after")
     def _wanted_or_goal(self):
         if self.wanted and self.goal:
