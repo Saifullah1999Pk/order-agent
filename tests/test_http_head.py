@@ -117,7 +117,7 @@ def test_call_time_overrides(client):
         {"brief_name": "example", "brief": {}},
         {"brief_name": "does_not_exist"},
         {"brief_name": "../example"},
-        {"brief_name": "..\example"},
+        {"brief_name": r"..\example"},
         {"brief": {"customer_name": "only a name"}},
     ],
 )
