@@ -12,7 +12,7 @@ from decimal import Decimal
 
 import pytest
 
-from order_agent.controller.prompt import build_system_prompt
+from order_agent.jobs.restaurant_order.prompt import build_system_prompt
 from order_agent.controller.speech import looks_like_code, spoken_text_transform
 from order_agent.model.rules import OVER_BUDGET_GOODBYE, OrderSession
 

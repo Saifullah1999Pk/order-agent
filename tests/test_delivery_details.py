@@ -102,6 +102,6 @@ def test_pipeline_reports_spoken_sentences_to_the_controller():
 
 
 def test_prompt_gives_details_before_confirming(brief):
-    from order_agent.controller.prompt import build_system_prompt
+    from order_agent.jobs.restaurant_order.prompt import build_system_prompt
 
     assert "give them before you confirm if they have not asked" in build_system_prompt(brief)

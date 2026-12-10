@@ -10,8 +10,8 @@ from decimal import Decimal
 
 import pytest
 
-from order_agent.controller.tools import ToolDispatcher
-from order_agent.controller.toolspecs import TOOL_SPECS
+from order_agent.jobs.restaurant_order.dispatcher import ToolDispatcher
+from order_agent.jobs.restaurant_order.toolspecs import TOOL_SPECS
 from order_agent.model.rules import OrderSession
 
 NOW = datetime(2026, 11, 23, 19, 30)

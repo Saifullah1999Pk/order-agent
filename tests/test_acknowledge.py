@@ -109,7 +109,7 @@ def test_the_acknowledgement_setting_is_read_from_the_environment(monkeypatch):
 
 # -- 2026-12-06, Saif's second browser call: "Okay." only where a person would say one ---------------------------
 
-from order_agent.controller.acknowledge import worth_acknowledging  # noqa: E402
+from order_agent.jobs.restaurant_order.acknowledge import worth_acknowledging  # noqa: E402
 
 
 def test_no_acknowledgement_after_a_plain_question(brief, tmp_path):

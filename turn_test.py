@@ -14,8 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from order_agent.config import load_settings
-from order_agent.controller.prompt import build_system_prompt
-from order_agent.controller.toolspecs import TOOL_SPECS
+from order_agent.jobs.restaurant_order.prompt import build_system_prompt
+from order_agent.jobs.restaurant_order.toolspecs import TOOL_SPECS
 from order_agent.model.brief import OrderBrief
 
 

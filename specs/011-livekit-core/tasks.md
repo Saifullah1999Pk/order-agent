@@ -106,7 +106,7 @@ head-neutral helpers to `heads/shared/`, before any LiveKit code. Blocks every l
     `Job.unavailable_line`, `Job.result_message`; `Opening` per `Opening.wait_secs`, `Opening.text`; `OnceLine` per
     `OnceLine.text`, `OnceLine.on_said`; `ToolOutcome.end` per data-model.md `ToolOutcome.end` (default `None`).
 
-- [ ] T007 Write failing tests `tests/test_jobs_restaurant_package.py`
+- [x] T007 Write failing tests `tests/test_jobs_restaurant_package.py`
   - `test_restaurant_modules_live_in_jobs`: `order_agent.jobs.restaurant_order.dispatcher.ToolDispatcher`,
     `.toolspecs.TOOL_SPECS`, `.toolspecs.PLAN_ORDER_SPEC`, `.prompt.build_system_prompt`,
     `.acknowledge.Acknowledger`, `.acknowledge.worth_acknowledging` import.
@@ -114,7 +114,7 @@ head-neutral helpers to `heads/shared/`, before any LiveKit code. Blocks every l
     `TOOL_SPECS`; `order_agent.controller.tools` has `ToolOutcome` and no `ToolDispatcher`;
     `order_agent.controller.prompt` and `order_agent.controller.acknowledge` no longer exist.
 
-- [ ] T008 Move the restaurant tool layer into `order_agent/jobs/restaurant_order/` (verbatim, `git mv` where whole files move)
+- [x] T008 Move the restaurant tool layer into `order_agent/jobs/restaurant_order/` (verbatim, `git mv` where whole files move)
   - New `order_agent/jobs/__init__.py`, `order_agent/jobs/restaurant_order/{__init__,dispatcher,toolspecs,prompt,acknowledge}.py`;
     update imports in `order_agent/controller/session.py`, `order_agent/heads/voice/{pipeline,tools,acknowledge}.py`,
     `order_agent/heads/http_api/store.py`, `tests/test_jobs_parity.py` and the existing tests (import paths only,
