@@ -222,8 +222,23 @@ def test_no_sample_label_reaches_the_agent(file_name):
     assert "sample" not in prompt.lower()
 
 
-OVER_BUDGET_REPLAN = ("If a tool says your order is over budget, you may call plan_order again with cheaper items the "
-                      "restaurant offered before giving up.")
+OVER_BUDGET_REPLAN = ("If a tool says your order is over budget, call plan_order again with fewer or cheaper items the "
+                      "restaurant offered before giving up: a new plan is not asking for fewer than your brief.")
+FEES_BEFORE_PLAN = ("- Then, before your plan, ask about the delivery fee, tax and minimum order once, together, in a single "
+                    "question, as the rule on them below says, and record what they say: your plan must fit your budget "
+                    "with the delivery fee and tax. Then choose items and quantities that fit your goal and budget,")
+
+
+def test_menu_prompt_asks_fees_before_the_plan(brief):
+    """Scored run 20261210-044437 menu_bundu_khan: the agent planned 2890 of food against a Rs 3000 budget before it
+    knew the Rs 400 delivery fee and tax. The fixed prompt is unchanged (snapshot)."""
+    _, menu = _menu_prompt_for("bundu_khan.yaml")
+    assert FEES_BEFORE_PLAN in menu
+    # in the opening, after asking what they have and before plan_order
+    assert menu.index("ask what they have that fits your goal") < menu.index(FEES_BEFORE_PLAN) < menu.index("call plan_order with each name")
+    # the shared single-question rule is still there, word for word
+    assert "- Ask about the delivery fee, tax and minimum order once, together, in a single question." in menu
+    assert "before your plan, ask about the delivery fee" not in build_system_prompt(brief)
 
 
 def test_over_budget_replan_rule_only_in_menu_mode(brief):

@@ -207,6 +207,7 @@ def _closed(state: str, what: str) -> ToolResult:
 # Menu mode (a goal instead of a fixed list): the cart tools wait for an accepted plan_order.
 PLAN_FIRST = "Refused: Make a plan first: ask what they have, then call plan_order."
 FIXED_ORDER = "Refused: Your order is already fixed by your brief."
+MENU_OVER_BUDGET = "Refused: That is over your budget"  # how a menu-mode over-budget refusal starts (_replan_text)
 
 
 class OrderSession:
@@ -423,7 +424,7 @@ class OrderSession:
             key = normalise(earlier)
             over_budget = any(
                 e.tool in ("add_item", "set_price") and not e.ok and normalise(str(e.args.get("name", ""))) == key
-                and "over the budget" in e.message
+                and ("over the budget" in e.message or e.message.startswith(MENU_OVER_BUDGET))  # fixed / menu text
                 for e in self.events
             )
             if key not in in_cart and not over_budget and not self._said_unavailable(earlier):
@@ -734,6 +735,17 @@ class OrderSession:
         ]
         return max(found, default=None)
 
+    def _replan_text(self, total: Decimal, drop: str | None = None) -> str:
+        """Menu mode's way out of an over-budget refusal: a new plan, the goodbye only if nothing offered fits. The
+        fixed-list text ("never ask the restaurant for fewer ... goodbye") made the agent give up on a plan it had
+        chosen itself before it knew the fees (scored run 20261210-044437 menu_bundu_khan)."""
+        text = (f"{MENU_OVER_BUDGET.removeprefix('Refused: ')} of Rs {_say(self.brief.budget_pkr)} with the delivery fee and tax "
+                f"(Rs {_say(total)} so far).")
+        if drop:
+            text += f" Dropping the optional item '{drop}' (remove_item) would make room."
+        return text + (" Call plan_order again with fewer or cheaper items the restaurant offered; only if nothing "
+                       f"they offered fits, {END_OVER_BUDGET}.")
+
     def _over_budget(self, what: str, new_total: Decimal, line=None, exclude: str = "", price: Decimal | None = None) -> ToolResult:
         budget = self.brief.budget_pkr
         msg = (
@@ -756,6 +768,8 @@ class OrderSession:
                 f"it does not fit {_fmt(price)} each. Do not give up yet: ask them which is right, for example 'Is it {_fmt(price)} "
                 f"for one, or Rs {_fmt(said)} for the whole order?' Do not state a total yourself."
             ))
+        if self.brief.menu_mode:
+            return ToolResult(False, "Refused: " + self._replan_text(new_total, drop))
         lines = [line] if line is not None else [
             ln for ln in self.brief.wanted if any(i.line_item == ln.item for i in self.items)
         ]
@@ -789,7 +803,7 @@ class OrderSession:
         if self.state != "open":
             return _closed(self.state, "the order")
         refusal = plan_refusal(lines, self._menu, self.brief.budget_pkr, self._never_hit, self._unheard_price,
-                               self._price_lock)
+                               self._price_lock, fees=self.delivery_fee_pkr + self.tax_pkr)
         if refusal:
             return ToolResult(False, refusal)
         before = {normalise(ln.item): ln.quantity for ln in self.brief.wanted}  # the previous plan, if any
@@ -1185,6 +1199,9 @@ class OrderSession:
             if quoted < floor:
                 return ToolResult(False, f"Refused: Rs {_fmt(quoted)} is less than the prices the restaurant already stated ({_fmt(floor)} PKR with the recorded fees). Never confirm a total the restaurant did not say. If they will not lower the price, end the call as not_ordered.")
             if quoted > self.brief.budget_pkr:
+                optional = {line.item for line in self.brief.wanted if line.optional}
+                if self.brief.menu_mode and not any(i.line_item in optional for i in self.items):
+                    return ToolResult(False, "Refused: " + self._replan_text(quoted))
                 return ToolResult(False, f"Refused: the restaurant's total of {_fmt(quoted)} PKR is over your budget of {_fmt(self.brief.budget_pkr)} PKR." + self._total_only_way_out())
         elif quoted != total:
             if self._listen and self._mismatch_at is not None and self._restaurant_lines > self._mismatch_at:

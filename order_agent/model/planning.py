@@ -386,10 +386,12 @@ def plan_refusal(
     avoid_rule: Callable[[str], str | None],
     unheard_price: Callable[[Decimal], str | None],
     price_lock: Mapping[frozenset[str], tuple[str, Decimal]],
+    fees: Decimal = Decimal(0),
 ) -> str | None:
     """Why a plan is refused, or None to accept it. The rules engine passes its own checks in: `avoid_rule` (the
     brief's avoid rule a name breaks, as add_item checks it), `unheard_price` (the refusal for a price the restaurant
-    has not said) and the prices the restaurant already stated (the price lock)."""
+    has not said) and the prices the restaurant already stated (the price lock). `fees` is the delivery fee and tax
+    recorded so far (0 until set_fees records them): the budget covers them too."""
     if not isinstance(lines, list) or not lines:
         return "Refused: the plan is empty. Choose at least one item the restaurant offered, then call plan_order."
     seen: set[frozenset[str]] = set()
@@ -429,6 +431,9 @@ def plan_refusal(
     # The priced required lines alone; unpriced ones cost something too, so over budget here is over budget for sure.
     cost = sum((ln.quantity * ln.unit_price_pkr for ln in lines if not ln.optional and ln.unit_price_pkr is not None),
                Decimal(0))
+    if fees > 0 and cost + fees > budget:  # scored run 20261210-044437 menu_bundu_khan: planned 2890 + 400 fees > 3000
+        return (f"Refused: Plan costs Rs {cost + fees:f} with the delivery fee and tax (Rs {fees:f}); your budget is "
+                f"Rs {budget:f}. Choose fewer or cheaper items.")
     if cost > budget:
         return f"Refused: Plan costs Rs {cost:f} before fees; your budget is Rs {budget:f}. Choose fewer or cheaper items."
     return None
