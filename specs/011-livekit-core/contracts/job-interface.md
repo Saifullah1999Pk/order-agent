@@ -1,0 +1,45 @@
+# Contract: Job interface and head bindings
+
+Fields and types: see data-model.md ("Job"). This file fixes the behaviour both heads rely on.
+
+## Calls a head makes on CallSession (both heads)
+
+| Head event | Pipecat source (today) | LiveKit source | CallSession call |
+|---|---|---|---|
+| channel up | `on_client_connected` | entrypoint after `session.start()` and the caller joined | `channel_opened()` |
+| caller turn starts | `on_user_turn_started` | `user_state_changed` → `speaking`; in text mode, before each user item | `restaurant_spoke()` |
+| caller line final | `on_user_turn_message_added` | `conversation_item_added` (role user) | `add_line("restaurant", text)` |
+| agent generation starts | `on_assistant_turn_started` | `agent_state_changed` → `thinking` | `llm_turn_started()` |
+| tools called | `on_function_calls_started` | first tool handler of a generation | `function_calls_started()`; `acknowledgement(names)` |
+| tool call | FunctionSchema handler | raw-schema tool handler | `perform(name, args, reply)` |
+| agent generation ends | `on_assistant_turn_stopped` | `speech_created` handle done: one call per generation step, rebuilt from `handle.chat_items` (text before each tool round, then the final text; `interrupted` from the final assistant message) | `llm_turn_ended(text, interrupted)` |
+| sentence about to be spoken | `LLMTextProcessor` transform | `Agent.llm_node` wrapper, per sentence | generic filter → `job.spoken_text()` → once-lines → `agent_spoke()` |
+| channel closed | `on_client_disconnected`, idle timeout | session `close` event / job shutdown callback | `drop()` |
+| LLM failed for good | (n/a today) | session `error` (unrecoverable) | `say(job.unavailable_line)` then `drop("llm unavailable")` |
+
+The head holds no conversation state beyond translating events (constitution I). LiveKit's per-generation rebuild is
+what keeps the empty-reply nudge identical: a tool-only step followed by an empty follow-up is nudged on both stacks.
+
+## Hooks a head provides (`CallHooks`)
+
+- `inject(text)`: add a developer message to the LLM context and run the LLM once. LiveKit: append to the agent's
+  chat context, `session.generate_reply()`.
+- `hangup()`: send `job.result_message(report)` to the page while it is connected, then end the channel after queued
+  speech. LiveKit: `send_text(..., topic="order-agent.call_result")`, `session.shutdown(drain=True)`,
+  `ctx.delete_room()`.
+
+## Tool binding
+
+`ToolSpec` → LiveKit `function_tool(handler, raw_schema={"name", "description", "parameters": {"type": "object",
+"properties", "required"}})`. `ToolOutcome` → `ToolResult(outcome.as_payload(), reply_required=outcome.run_llm)`.
+`tool_specs()` is re-read after each tool round; a change (e.g. `plan_order` appearing) is applied with
+`agent.update_tools()`.
+
+## Guarantees to test
+
+1. The restaurant job produces byte-identical prompts, tool specs and spoken-line decisions to today's
+   `CallController` (existing tests, import paths only).
+2. A job with `opening=None` never speaks before the caller.
+3. `dispatch` never raises; an unknown tool is a refusal.
+4. Once-lines are reported once; an ignored line (`on_said` → `False`) may be said again.
+5. `job.spoken_text()` returning `""` means the sentence is neither spoken nor in the transcript nor in the context.

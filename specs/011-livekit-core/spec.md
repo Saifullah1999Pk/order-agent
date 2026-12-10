@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-10
 
-**Status**: Draft
+**Status**: Approved by Saif 2026-12-10 ("check properly then proceed if it's good"; constitution check passed)
 
 **Input**: User description: "Rebuild the voice layer of order-agent on the LiveKit Agents framework as a new head over the existing headless core, so the same core can later host other jobs plug-and-play: next a PakTaxFiler tax assistant where the agent answers the user (reverse role), then SIP phone calls. Mentor Awais's AI-engineer requirements drive it. Restaurant ordering is the first job."
 

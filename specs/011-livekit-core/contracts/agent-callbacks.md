@@ -1,0 +1,40 @@
+# Contract: Agent ↔ web app call-start / call-end callbacks
+
+The LiveKit agent process tells the web app when a call starts and ends, so the one-call slot stays correct
+(spec Decision 3, research R9). Both processes run on the same machine.
+
+Base URL: `ORDER_AGENT_WEB_URL` (default `http://127.0.0.1:7860`, straight to the app, not through Caddy).
+Every request carries `X-Order-Agent-Token: <ORDER_AGENT_INTERNAL_TOKEN>`; the app compares in constant time and
+answers 403 otherwise. Requests that arrive with an `X-Forwarded-For` header (i.e. through the proxy) get 403 too.
+Timeout 3 s, no retries for call-start, 3 retries for call-end.
+
+## POST /internal/livekit/call-start
+
+Sent from the agent server's `on_request` hook, before the job is accepted.
+
+```json
+{"call_id": "<uuid>", "room": "call-<uuid>", "job_id": "restaurant_order"}
+```
+
+| Status | Meaning | Agent action |
+|---|---|---|
+| 200 `{"ok": true}` | reservation matched; state → active | `req.accept()` |
+| 409 `{"error": "not_current"}` | no reservation, other call, or expired | `req.reject()` (no call starts) |
+| unreachable / 5xx | web app down | `req.reject()`, log error |
+
+## POST /internal/livekit/call-end
+
+Sent from the job's shutdown callback on every ending (normal end, caller left, error, agent shutdown).
+
+```json
+{"call_id": "<uuid>", "room": "call-<uuid>", "outcome": "ordered", "report": "20261210-150102.json"}
+```
+
+`outcome` is the report's outcome or `"no_report"`; `report` is the file name only (no path). Response 200
+`{"ok": true}` always (idempotent; an unknown or already-ended call is ignored). The app releases `CALL_SLOT` and
+clears the reservation.
+
+## Safety nets in the web app
+
+- Reserved for 20 s without call-start → release, delete room (the page shows "The agent did not join...").
+- Active for 15 min → check `list_participants`; if the room is gone or empty, release.
