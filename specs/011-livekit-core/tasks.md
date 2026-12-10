@@ -230,14 +230,14 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 - [x] T024 [P] [US1] Vendor `livekit-client` 2.26.3 `dist/livekit-client.esm.mjs` into
   `order_agent/heads/livekit/page/vendor/livekit-client.esm.mjs` with `order_agent/heads/livekit/page/vendor/LICENSES.txt` (research R8).
 
-- [ ] T025 [P] [US1] Write failing tests in `tests/test_config.py`
+- [x] T025 [P] [US1] Write failing tests in `tests/test_config.py`
   - `test_livekit_settings_read_from_env` (monkeypatched env: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`),
     `test_livekit_unconfigured_when_vars_missing`, `test_internal_token_and_web_url_defaults`
     (`ORDER_AGENT_INTERNAL_TOKEN`; `ORDER_AGENT_WEB_URL` default `http://127.0.0.1:7860`),
     `test_turn_setting_defaults_to_v1_mini_and_accepts_vad` (`ORDER_AGENT_TURN`, open item O3's fallback, pulled
     forward from Stage 3 so O3 can be acted on in Stage 1), `test_settings_repr_hides_livekit_secret_and_token`.
 
-- [ ] T026 [P] [US1] Add the LiveKit, callback and turn settings to `order_agent/config.py` (FR-007: hosted vs local
+- [x] T026 [P] [US1] Add the LiveKit, callback and turn settings to `order_agent/config.py` (FR-007: hosted vs local
   dev server is only `LIVEKIT_URL`/key/secret).
 
 - [ ] T027 [US1] Write failing tests `tests/test_jobs_restaurant_result.py`
