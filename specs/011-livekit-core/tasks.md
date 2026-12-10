@@ -164,11 +164,11 @@ head-neutral helpers to `heads/shared/`, before any LiveKit code. Blocks every l
     sets, ignored line may repeat) over `Job.once_lines` (data-model.md `OnceLine.on_said`); `order_agent/heads/voice/pipeline.py`
     builds it from the restaurant job. Existing speech tests change import paths only.
 
-- [ ] T015 Gate A, unit suite: `uv run pytest -q` all green, count = T001 baseline + new tests
+- [x] T015 Gate A, unit suite: `uv run pytest -q` all green, count = T001 baseline + new tests
   - `git diff main --stat -- tests/` shows only new files and import-path edits; list each changed existing test file
     with "module moved" for the PR. `tests/test_jobs_parity.py` green.
 
-- [ ] T016 Gate A, offline replay: `uv run python replay_calls.py --base main` prints `0 act differently` and
+- [x] T016 Gate A, offline replay: `uv run python replay_calls.py --base main` prints `0 act differently` and
   `0 on one side only` for every saved call under `evals/results/`.
 
 - [ ] T017 [QUOTA] Gate A, scored run on the Pipecat stack: `uv run python run_suite.py --attempts 1` (15 scenarios)

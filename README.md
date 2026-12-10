@@ -313,7 +313,7 @@ The endpoints are described in [specs/001-headless-mvc/contracts/http-api.md](sp
 ### Add a new head
 
 1. Create `order_agent/heads/<name>/`.
-2. Build a `CallController(brief, reports_dir=..., hooks=<your CallHooks or None>)`.
+2. Build a `CallController(brief, reports_dir=..., hooks=<your CallHooks or None>)` (from `order_agent.jobs.restaurant_order.call`: a `CallSession` running the restaurant job).
 3. Translate your channel's events into the Controller calls listed in [specs/001-headless-mvc/contracts/controller-api.md](specs/001-headless-mvc/contracts/controller-api.md).
 4. Add the head to `LAYERS` in `tests/architecture.py`, with the third-party packages it may use. `tests/test_architecture.py` then checks it.
 5. Add its modules to the module map above (a test fails if one is missing).
