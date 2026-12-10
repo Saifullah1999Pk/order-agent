@@ -389,6 +389,8 @@ def plan_refusal(
     fees: Decimal = Decimal(0),
     minimum: Decimal | None = None,
     unknown: Sequence[str] | None = None,
+    give_up: str = "end the call as not_ordered",
+    unclear: Callable[[str], str] = lambda name: "",
 ) -> str | None:
     """Why a plan is refused, or None to accept it. The rules engine passes its own checks in: `avoid_rule` (the
     brief's avoid rule a name breaks, as add_item checks it), `unheard_price` (the refusal for a price the restaurant
@@ -400,7 +402,10 @@ def plan_refusal(
     delivery fee, tax and minimum order are not known yet: then every line needs the price the restaurant said, and
     all three must be known, before a plan is accepted, so the budget check covers the whole all-in total before the
     agent says its order (Saif's live calls 2026-12-10: the agent planned unpriced, said its order, asked prices
-    after, and the budget problems came up only then). Substitutes need no price."""
+    after, and the budget problems came up only then). Substitutes need no price. `give_up` is how a live plan
+    refusal says to end the call when nothing offered fits (the exact goodbye code ends the call on); `unclear` is
+    the way out for an item whose price the restaurant could not make clear (a total only, a bundle, a price speech
+    to text garbled), added to its price refusal once asked about in two restaurant turns."""
     if not isinstance(lines, list) or not lines:
         return "Refused: the plan is empty. Choose at least one item the restaurant offered, then call plan_order."
     seen: set[frozenset[str]] = set()
@@ -427,26 +432,31 @@ def plan_refusal(
         if price is None:
             continue
         if not isinstance(price, Decimal) or not price.is_finite() or price <= 0:
+            if unknown is not None:  # live: a plan line needs its price, so do not point at leaving it out
+                return (f"Refused: the price of '{line.name}' must be a number greater than zero. Ask the restaurant the "
+                        f"price of one {line.name}, then plan with what they say.")
             return (f"Refused: the price of '{line.name}' must be a number greater than zero. Leave the price out if "
                     "the restaurant has not said it.")
         if refusal := unheard_price(price):
-            return refusal
+            return refusal + unclear(line.name)
         locked = price_lock.get(normalise(line.name))
         if locked and locked[1] != price:
+            if unknown is not None:
+                return f"Refused: the restaurant already said {locked[0]} is {locked[1]:f} PKR. Plan it at that price."
             return (f"Refused: the restaurant already said {locked[0]} is {locked[1]:f} PKR. Plan it at that price, or "
                     "leave the price out.")
     if all(line.optional for line in lines):
         return "Refused: every item in the plan is optional. Plan at least one item as not optional."
-    if unknown is not None and (refusal := _unknown_refusal([ln.name for ln in lines if ln.unit_price_pkr is None],
-                                                            list(unknown))):
-        return refusal
+    unpriced = [ln.name for ln in lines if ln.unit_price_pkr is None]
+    if unknown is not None and (refusal := _unknown_refusal(unpriced, list(unknown))):
+        return refusal + "".join(unclear(name) for name in unpriced)
     # The priced required lines alone; unpriced ones cost something too, so over budget here is over budget for sure.
     cost = sum((ln.quantity * ln.unit_price_pkr for ln in lines if not ln.optional and ln.unit_price_pkr is not None),
                Decimal(0))
     all_in = fees > 0 or unknown is not None  # the fees are known (perhaps none): the total is all-in
     fee_text = f" and the delivery fee and tax (Rs {fees:f})" if all_in else " before fees"
     # A live plan is refused before any cart tool runs, so no cart refusal's way out is reached: the plan says it.
-    end = "." if unknown is None else "; only if nothing they offered fits your budget, end the call as not_ordered."
+    end = "." if unknown is None else f"; only if nothing they offered fits your budget, {give_up}."
     if all_in and cost + fees > budget:  # scored run 20261210-044437 menu_bundu_khan: planned 2890 + 400 fees > 3000
         return (f"Refused: Plan costs Rs {cost + fees:f} with the delivery fee and tax (Rs {fees:f}); your budget is "
                 f"Rs {budget:f}. Choose fewer or cheaper items{end}")

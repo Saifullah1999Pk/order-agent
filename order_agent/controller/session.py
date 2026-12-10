@@ -236,6 +236,11 @@ class CallController:
         after itemising (audio run 20261130-140214 looped to max duration). Code ends the call as not_ordered."""
         self._end_after_goodbye_line("the restaurant's total did not match its own prices: the agent told the restaurant it would not order")
 
+    def no_prices_goodbye_said(self) -> None:
+        """Menu mode: the agent has said the exact goodbye for prices the restaurant could not make clear (a total
+        only, a bundle, a garbled price), so no plan could be made. Code ends the call as not_ordered."""
+        self._end_after_goodbye_line("no clear prices: the agent told the restaurant it would not order")
+
     def order_goodbye_said(self) -> bool:
         """The agent has said the exact closing line after a confirmed order (spec 009): code ends the call as ordered.
 

@@ -53,6 +53,11 @@ def _say(amount: Decimal) -> str:
 # asking for fewer than its brief; an exact line to repeat is easier for a small model to follow.
 OVER_BUDGET_GOODBYE = "I'm sorry, that is over my budget, so I won't order today. Thank you, goodbye."
 END_OVER_BUDGET = f'say exactly "{OVER_BUDGET_GOODBYE}" and call end_call with outcome not_ordered'
+# Menu mode (review fix 2026-12-10): a price the restaurant cannot make clear (a total only, "two for 1700", speech to
+# text "8 50") would stall the plan forever. The exact line lets code end the call, like the over-budget goodbye.
+NO_PRICES_GOODBYE = "I'm sorry, I can't get clear prices, so I won't order today. Thank you, goodbye."
+# An agent line asking a price ("How much is one mutton seekh kabab?"), for counting how often an item's price was asked.
+_PRICE_QUESTION = re.compile(r"\b(?:how\s+much|prices?|costs?|rates?|kitne|kitna|kitni)\b", re.I)
 # A total that still does not match after the restaurant was asked to itemise (audio run 20261130-140214: the bot
 # asked again and again until max duration). The exact line lets code end the call, like the over-budget goodbye.
 MISMATCH_GOODBYE = "I'm sorry, the total does not match the prices you gave, so I won't order today. Thank you, goodbye."
@@ -240,6 +245,8 @@ class OrderSession:
         self._menu = HeardMenu()  # menu mode: the dishes the restaurant offered or affirmed (fed by hear / agent_said)
         self._planned = False  # menu mode: plan_order has been accepted, so brief.wanted is the plan
         self._replan_refused = False  # menu mode: ending over budget without a re-plan was refused (once per call)
+        self._price_asks: list[tuple[int, frozenset[str]]] = []  # menu mode: (restaurant lines heard, words) per price question
+        self._price_unclear: dict[frozenset[str], set[int]] = {}  # menu mode: item -> restaurant replies its price was unclear in
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -287,6 +294,8 @@ class OrderSession:
         """Note whether a line the agent said gives its delivery address or callback number (spec 006)."""
         if self.brief.menu_mode:
             self._menu.agent_said(text)
+            if "?" in text and _PRICE_QUESTION.search(text):
+                self._price_asks.append((self._restaurant_lines, normalise(text)))
         self._agent_lines.append(text)
         if self.state == "confirmed" and text.strip():
             self._spoke_after_confirm = True  # spec 009
@@ -818,6 +827,16 @@ class OrderSession:
         # question five times; terse_staff answered every combined fee question with a bare "no.").
         return [u for u in unknown if not (self._asks.get(u, 0) >= 2 and self._restaurant_lines > self._asked_at.get(u, 0))]
 
+    def _unclear_price(self, name: str) -> str:
+        """The way out for an item whose price was asked about, or refused as unheard, in two restaurant replies."""
+        key = normalise(name)
+        replies = set(self._price_unclear.get(key, ()))
+        replies |= {at + 1 for at, words in self._price_asks if key <= words and self._restaurant_lines > at}
+        if len(replies) < 2:
+            return ""
+        return (f" If they cannot give a clear price for one {name}, plan with other dishes they priced; if none fits, "
+                f'say exactly "{NO_PRICES_GOODBYE}" and end the call as not_ordered.')
+
     def _unheard_price(self, price: Decimal) -> str | None:
         refusal = self._ungrounded(price, "price")
         return refusal.message if refusal else None
@@ -828,10 +847,17 @@ class OrderSession:
             return ToolResult(False, FIXED_ORDER)
         if self.state != "open":
             return _closed(self.state, "the order")
+        if self._listen and isinstance(lines, list):  # a price the restaurant has not said: unclear in this reply
+            for ln in lines:
+                price = getattr(ln, "unit_price_pkr", None)
+                if (isinstance(ln, PlanLine) and isinstance(ln.name, str) and isinstance(price, Decimal)
+                        and price.is_finite() and price > 0 and self._ungrounded(price, "price")):
+                    self._price_unclear.setdefault(normalise(ln.name), set()).add(self._restaurant_lines)
         refusal = plan_refusal(lines, self._menu, self.brief.budget_pkr, self._never_hit, self._unheard_price,
                                self._price_lock, fees=self.delivery_fee_pkr + self.tax_pkr,
                                minimum=self.minimum_order_pkr,
-                               unknown=self._unknown_charges() if self._listen else None)  # live calls: prices and fees first
+                               unknown=self._unknown_charges() if self._listen else None,  # live calls: prices and fees first
+                               give_up=END_OVER_BUDGET, unclear=self._unclear_price)
         if refusal:
             return ToolResult(False, refusal)
         before = {normalise(ln.item): ln.quantity for ln in self.brief.wanted}  # the previous plan, if any

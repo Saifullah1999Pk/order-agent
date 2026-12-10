@@ -101,4 +101,4 @@ def test_pipeline_wires_the_goodbye_to_the_controller():
     from order_agent.heads.voice import pipeline
 
     src = inspect.getsource(pipeline.run_call)
-    assert "SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said, on_spoken=controller.agent_spoke, on_mismatch_goodbye=controller.mismatch_goodbye_said, on_order_goodbye=controller.order_goodbye_said, rewrite=controller.after_acknowledgement)" in src  # spec 006 on_spoken; mismatch goodbye
+    assert "SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said, on_spoken=controller.agent_spoke, on_mismatch_goodbye=controller.mismatch_goodbye_said, on_order_goodbye=controller.order_goodbye_said, rewrite=controller.after_acknowledgement, on_no_prices_goodbye=controller.no_prices_goodbye_said)" in src  # spec 006 on_spoken; mismatch goodbye

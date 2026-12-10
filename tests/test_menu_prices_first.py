@@ -23,7 +23,8 @@ NO_CHICKEN = {"chicken": ["chicken"]}  # call 4 (20261210-121424): edited goal: 
 PRICES_FIRST = ("Refused: ask the restaurant the price of {names} first, then call plan_order with the prices they "
                 "said. Do not say your order yet.")
 CHARGES_FIRST = "Refused: ask about the {what} first (one question), record {them}, then plan. Do not say your order yet."
-LIVE_EXIT = " only if nothing they offered fits your budget, end the call as not_ordered."  # a live plan's way out
+# a live plan's way out, with the exact goodbye code ends the call on (fix round 1)
+LIVE_EXIT = f' only if nothing they offered fits your budget, say exactly "{OVER_BUDGET_GOODBYE}" and call end_call with outcome not_ordered.'
 REPLAN_BEFORE_GIVING_UP = ("Refused: call plan_order again with cheaper items the restaurant offered before giving up; "
                            "if nothing fits, end the call.")
 
@@ -234,7 +235,7 @@ def test_corrected_call_four_plans_with_prices_and_fees_then_orders(make_brief):
     s.hear("Your total is 1180 rupees, delivery in 40 minutes.")
     confirmed = s.confirm_order(Decimal("1180"), 40, [(MUTTON, 1), (NAAN, 3)])
     assert confirmed.ok, confirmed.message
-    assert OVER_BUDGET_GOODBYE not in " ".join(e.message for e in s.events)  # never told to give up
+    assert all(e.ok for e in s.events if e.tool != "plan_order")  # nothing went wrong after the plan
 
 
 # --- the eval's menu_over_budget dead end: no plan can be accepted, so the plan refusals say how to end
@@ -257,3 +258,101 @@ def test_live_plan_refusals_name_the_way_out_when_nothing_fits(make_brief):
     assert below.message == ("Refused: Plan food is Rs 180, below the Rs 1000 minimum. Add items the restaurant offered "
                              "to reach it within your budget;" + LIVE_EXIT)
     assert s.end("not_ordered", "nothing they offered fits the budget").ok  # no over-budget cart refusal: not held up
+
+
+# --- fix round 1: a price that cannot be grounded must not stall the plan forever
+
+NO_PRICES = "I'm sorry, I can't get clear prices, so I won't order today. Thank you, goodbye."
+
+
+def _way_out(item: str) -> str:
+    return (f" If they cannot give a clear price for one {item}, plan with other dishes they priced; if none fits, say "
+            f'exactly "{NO_PRICES}" and end the call as not_ordered.')
+
+
+def _no_charges(s: OrderSession) -> None:
+    s.hear("No delivery fee, no tax and no minimum order.")
+    assert s.set_fees(Decimal("0"), Decimal("0")).ok and s.set_minimum_order(Decimal("0")).ok
+
+
+def test_total_only_restaurant_gets_a_way_out_after_two_asks(make_brief):
+    s = _session(make_brief)
+    _no_charges(s)
+    s.agent_said("How much is one mutton seekh kabab?")
+    s.hear("Two mutton seekh kabab will be 1700.")
+    first = s.plan_order([PlanLine(MUTTON, 2)])
+    assert first.message == PRICES_FIRST.format(names=MUTTON)  # asked once: no way out yet
+    s.agent_said("Sorry, how much is one mutton seekh kabab?")
+    s.hear("1700 for two.")
+    second = s.plan_order([PlanLine(MUTTON, 2), PlanLine(NAAN, 2)])
+    assert second.message == PRICES_FIRST.format(names=f"{MUTTON} and {NAAN}") + _way_out(MUTTON)  # naan never asked
+
+
+def test_garbled_price_twice_gets_a_way_out_then_a_clear_price_plans(make_brief):
+    s = _session(make_brief)
+    _no_charges(s)
+    s.agent_said("How much is one mutton seekh kabab?")
+    s.hear("The mutton seekh kabab is 8 50.")  # Whisper: {8, 50}, not 850
+    first = s.plan_order([PlanLine(MUTTON, 1, Decimal("850"))])
+    assert first.message.startswith("Refused: the restaurant has not said 850.")
+    assert "clear price" not in first.message  # one restaurant turn so far
+    s.agent_said("Sorry, how much is one mutton seekh kabab?")
+    s.hear("8 50.")
+    second = s.plan_order([PlanLine(MUTTON, 1, Decimal("850"))])
+    assert second.message.startswith("Refused: the restaurant has not said 850.")
+    assert second.message.endswith(_way_out(MUTTON))
+    s.hear("It is 850 rupees.")
+    assert s.plan_order([PlanLine(MUTTON, 1, Decimal("850"))]).ok
+
+
+def test_live_plan_price_texts_do_not_say_to_leave_the_price_out(make_brief):
+    s = _session(make_brief)
+    _prices(s)
+    _no_charges(s)
+    zero = s.plan_order([PlanLine(MUTTON, 1, Decimal("0"))])
+    assert zero.message == (f"Refused: the price of '{MUTTON}' must be a number greater than zero. Ask the restaurant the "
+                            f"price of one {MUTTON}, then plan with what they say.")
+    assert s.plan_order([PlanLine(MUTTON, 1, Decimal("850"))]).ok
+    s.hear("Sorry, mutton seekh kabab is 900 now.")
+    locked = s.plan_order([PlanLine(MUTTON, 1, Decimal("900"))])
+    assert locked.message == f"Refused: the restaurant already said {MUTTON} is 850 PKR. Plan it at that price."
+
+
+def test_no_prices_goodbye_ends_the_call_in_code(make_brief, tmp_path):
+    import asyncio
+    import json
+
+    from order_agent.controller import CallController
+    from order_agent.controller.speech import SpokenTextGuard
+    from order_agent.model.rules import NO_PRICES_GOODBYE
+
+    assert NO_PRICES_GOODBYE == NO_PRICES
+    calls = []
+    guard = SpokenTextGuard(on_no_prices_goodbye=lambda: calls.append("no prices"), on_goodbye=lambda: calls.append("budget"))
+    first, second = "I'm sorry, I can't get clear prices, so I won't order today.", "Thank you, goodbye."
+    assert asyncio.run(guard(first, "sentence")) == first and calls == []
+    assert asyncio.run(guard(second, "sentence")) == second and calls == ["no prices"]
+
+    class Hooks:
+        def __init__(self):
+            self.log = []
+
+        async def inject(self, text):
+            self.log.append(("inject", text))
+
+        async def hangup(self):
+            self.log.append(("hangup",))
+
+    async def run():
+        c = CallController(make_brief(wanted=[], goal="spicy dinner", never=NO_CHICKEN), reports_dir=tmp_path, now=NOW)
+        hooks = Hooks()
+        c.attach_hooks(hooks)
+        c.no_prices_goodbye_said()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        return c, hooks
+
+    c, hooks = asyncio.run(run())
+    data = json.loads(c.report_path.read_text(encoding="utf-8"))
+    assert data["outcome"] == "not_ordered" and "clear prices" in data["reason"]
+    assert hooks.log == [("hangup",)]

@@ -21,7 +21,8 @@ def _line(line: WantedLine) -> str:
 # --- "How to run the call": shared by both kinds of brief
 
 _GREETING = '- Wait for the restaurant to greet you and answer it. If you hear nothing for a few seconds, speak first: say hello and that you would like to place a delivery order.'
-_NO_INVENTING = "- Never state a price or item the restaurant did not say. If you are unsure, ask them to repeat. Give add_item a price only when the restaurant said that item's price; never guess or work out a price. If the restaurant gives only a total, do not work out item prices from it: add the items without a price and confirm with their total."
+_NO_INVENTING = "- Never state a price or item the restaurant did not say. If you are unsure, ask them to repeat. Give add_item a price only when the restaurant said that item's price; never guess or work out a price."
+_TOTAL_ONLY = " If the restaurant gives only a total, do not work out item prices from it: add the items without a price and confirm with their total."  # differs by mode
 _NO_INVENTING_TAIL = " If they later state an item's price, record it with set_price, only for a price they said for that item, never by dividing or subtracting from a total. Only record fees the restaurant stated: a total alone, a total 'including delivery', or a bare 'no' to a combined question about fee, tax and minimum, does not tell you the delivery fee, so leave the delivery fee out of set_fees unless they clearly say there is none (set_fees takes the fee or the tax on its own). Never invent a price or a fee; a fee is unknown until the restaurant says it (if they clearly say there is none, record 0, and record no minimum with set_minimum_order 0)."  # follows the price-ask sentence, which differs by mode
 _SUBSTITUTE_HOW_MANY = ' When you accept a substitute, say how many you want, for example '
 _SUBSTITUTE_TALK = " Never ask for an item you have already ordered; if the restaurant's reply does not mention it, ask whether it is included."  # follows the example, which differs by mode
@@ -61,6 +62,8 @@ _MENU_OPENING = (
     "- If a tool says your order is over budget, call plan_order again with fewer or cheaper items the restaurant offered before giving up: a new plan is not asking for fewer than your brief.",
     "- Once plan_order accepts your plan, it is your order: in the rules below, your brief and the items in your brief mean your accepted plan. Say your whole order to the restaurant once, then add each item with add_item.",
 )
+# Before a plan there are no items to add without a price (review fix 2026-12-10): ask the price of one instead.
+_MENU_TOTAL_ONLY = " Before your plan, if they give only a total or a price for several, ask the price of one of each item you might choose. After your plan, if the restaurant gives only a total, do not work out item prices from it: add the items without a price and confirm with their total."
 _MENU_ASK_ONLY = "- Once your plan is accepted, ask only about the items in your brief and their listed substitutes; until then, ask only what they have that fits your goal. Do not ask for other dishes: you cannot order them."
 _MENU_PRICE_ASK = ' Before your plan, ask the prices of the items that might fit your goal: you need them to fit your budget. After your plan, ask for item prices only when a minimum order applies or they offer them.'
 _MENU_PUSHED_PREFIX = '- Before your plan, an item the restaurant suggests that fits your goal is fine to consider; after your plan, if'
@@ -68,9 +71,9 @@ _MENU_EXAMPLE = "'two of those'."
 _MENU_NONE_LEFT = " If a required item and all of its substitutes are unavailable, ask what else they have that fits your goal and call plan_order again; if nothing fits, say so politely and end the call as not_ordered."
 
 
-def _rules(opening: tuple[str, ...], price_ask: str, ask_only: str, pushed_prefix: str) -> str:
+def _rules(opening: tuple[str, ...], total_only: str, price_ask: str, ask_only: str, pushed_prefix: str) -> str:
     """The shared rules in their fixed order, with the mode's own pieces put in their places."""
-    return "\n".join((_GREETING, *opening, _NO_INVENTING + price_ask + _NO_INVENTING_TAIL, ask_only, *_REST_BEFORE_PUSHED,
+    return "\n".join((_GREETING, *opening, _NO_INVENTING + total_only + price_ask + _NO_INVENTING_TAIL, ask_only, *_REST_BEFORE_PUSHED,
                     pushed_prefix + _PUSHED, *_REST_AFTER_PUSHED))
 
 
@@ -101,7 +104,7 @@ Your order brief:
 Your goal: {brief.goal}
 You have no fixed list of dishes: on the call, you choose them from what the restaurant offers.
 """
-        rules = _rules(_MENU_OPENING, _MENU_PRICE_ASK, _MENU_ASK_ONLY + _SUBSTITUTE_HOW_MANY + _MENU_EXAMPLE + _SUBSTITUTE_TALK + _MENU_NONE_LEFT,
+        rules = _rules(_MENU_OPENING, _MENU_TOTAL_ONLY, _MENU_PRICE_ASK, _MENU_ASK_ONLY + _SUBSTITUTE_HOW_MANY + _MENU_EXAMPLE + _SUBSTITUTE_TALK + _MENU_NONE_LEFT,
                        _MENU_PUSHED_PREFIX)
     else:
         wanted = "\n".join(_line(line) for line in brief.wanted)
@@ -111,7 +114,7 @@ Your order brief:
 What you want:
 {wanted}
 """
-        rules = _rules((_STATE_ORDER,), _PRICE_ASK, _ASK_ONLY + _SUBSTITUTE_HOW_MANY + _EXAMPLE_DISH + _SUBSTITUTE_TALK + _NONE_LEFT, _PUSHED_PREFIX)
+        rules = _rules((_STATE_ORDER,), _TOTAL_ONLY, _PRICE_ASK, _ASK_ONLY + _SUBSTITUTE_HOW_MANY + _EXAMPLE_DISH + _SUBSTITUTE_TALK + _NONE_LEFT, _PUSHED_PREFIX)
     return f"""{header}{_details(brief)}
 How to run the call:
 {rules}

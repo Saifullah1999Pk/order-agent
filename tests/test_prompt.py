@@ -268,9 +268,11 @@ def test_menu_prompt_shares_every_fixed_rule_but_the_list_ones(brief, make_brief
     assert missing[1].startswith("- Never state a price or item the restaurant did not say.")
     assert missing[2].startswith("- Ask only about the items in your brief")
     assert missing[3].startswith("- If the restaurant suggests or pushes an item you did not ask for")
-    # the shared parts of the swapped rules are still there
+    # the shared parts of the swapped rules are still there (the total-only clause differs by mode too: fix round 1)
     before, after = missing[1].split(" " + FIXED_PRICE_ASK)
-    assert before in menu and after in menu
+    shared, total_only = before.split(" If the restaurant gives only a total")
+    assert shared in menu and after in menu
+    assert "After your plan, if the restaurant gives only a total" + total_only in menu  # kept for after the plan
     assert missing[3].removeprefix("- If") in menu
 
 
@@ -320,3 +322,14 @@ def test_menu_prompt_plans_before_stating_order(brief):
     assert "Say your whole order to the restaurant once, then add each item with add_item." in menu
     assert "Say your order to the restaurant, then add" not in menu
     assert "Do not say what you will order" not in build_system_prompt(brief)  # the fixed prompt is unchanged
+
+
+MENU_TOTAL_ONLY = ("Before your plan, if they give only a total or a price for several, ask the price of one of each item "
+                   "you might choose.")
+
+
+def test_menu_prompt_asks_one_price_when_given_only_a_total(brief):
+    """Fix round 1: before a plan, 'add the items without a price and confirm with their total' cannot happen."""
+    _, menu = _menu_prompt_for("bundu_khan.yaml")
+    assert f"never guess or work out a price. {MENU_TOTAL_ONLY} After your plan, if the restaurant gives only a total" in menu
+    assert MENU_TOTAL_ONLY not in build_system_prompt(brief)

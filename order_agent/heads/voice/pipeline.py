@@ -101,7 +101,7 @@ async def run_call(transport: BaseTransport, runner_args: RunnerArguments, left:
     llm = build_bot_llm(settings, controller.instructions, gemini_model=model)
 
     # 2b. Before speech: drop code-like text and repeats of the goodbye line (spec 003).
-    llm_text = LLMTextProcessor(text_transforms=[("*", SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said, on_spoken=controller.agent_spoke, on_mismatch_goodbye=controller.mismatch_goodbye_said, on_order_goodbye=controller.order_goodbye_said, rewrite=controller.after_acknowledgement))])
+    llm_text = LLMTextProcessor(text_transforms=[("*", SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said, on_spoken=controller.agent_spoke, on_mismatch_goodbye=controller.mismatch_goodbye_said, on_order_goodbye=controller.order_goodbye_said, rewrite=controller.after_acknowledgement, on_no_prices_goodbye=controller.no_prices_goodbye_said))])
 
     # 3. Mouth: text -> speech, locally (model files auto-download on first run).
     tts = ClauseKokoroTTSService(settings=KokoroTTSService.Settings(voice="af_heart"))  # speaks clause by clause (first audio sooner)
