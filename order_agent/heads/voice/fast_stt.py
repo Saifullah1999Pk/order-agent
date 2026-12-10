@@ -139,6 +139,29 @@ def echoes_hint(text: str, hint: str, menu: bool = False) -> bool:
     return bool(_HINT_PREFIX.search(" ".join(words))) or len(hint_words & set(words)) >= 0.7 * len(hint_words)
 
 
+# What Whisper writes for silence or noise, learned from video captions (Saif's live call 20261210-141442: "Thank you
+# for watching, please subscribe to my channel ..." after the restaurant's last line). A transcript is dropped only
+# when it is made of these and filler words, so a real "Thank you, your order is confirmed." is kept.
+_PHANTOMS = re.compile(r"\b(?:" + "|".join((
+    r"thank(?:s| you)(?: so much| very much)? for watching",
+    r"(?:please )?(?:like and )?subscribe(?: to (?:my|our|the) channel)?",
+    r"(?:if you )?(?:like|liked|enjoyed) (?:this|the) video",
+    r"(?:don'?t forget to )?(?:press|hit|click|ring|smash) the (?:bell|notification bell)(?: icon| button)?",
+    r"(?:to )?get notifications?(?: (?:of|for|about))?(?: all)?(?: (?:my|our))?(?: (?:latest|new))?(?: (?:updates|videos))?",
+    r"see you (?:in the |guys in the )?next (?:video|time|one)",
+)) + r")\b")
+_PHANTOM_FILLERS = {"and", "also", "so", "please", "oh", "okay", "ok", "guys", "everyone", "bye", "thank", "thanks", "you",
+                    "don't", "dont", "forget", "to"}
+
+
+def is_whisper_phantom(text: str) -> bool:
+    """Whether a transcript is only Whisper's silence phantoms ("Thank you for watching", "please subscribe", ...)
+    with filler words, and not something the restaurant said."""
+    words = re.sub(r"[^a-z' ]+", " ", text.lower().replace("\u2019", "'"))
+    rest, found = _PHANTOMS.subn(" ", " ".join(words.split()))
+    return found > 0 and all(w in _PHANTOM_FILLERS for w in rest.split())
+
+
 def build_stt(settings: Settings, brief: OrderBrief, menu_names: list[str] | None = None) -> WhisperSTTService:
     """Local Whisper (settings.whisper_model, "small" by default, int8 on the CPU) with item names (the menu's when
     given, else the brief's) as its prompt; or, with ORDER_AGENT_STT=groq and a Groq key, Groq first with local Whisper (no prompt) as the hedge."""
@@ -155,7 +178,8 @@ def build_stt(settings: Settings, brief: OrderBrief, menu_names: list[str] | Non
 
 
 class DropsEchoedHint:
-    """Drops a transcript that is only the prompt coming back, so the bot never hears words nobody said."""
+    """Drops a transcript that is only the prompt coming back, or only a Whisper silence phantom, so the bot never
+    hears words nobody said."""
 
     def __init__(self, *, hint: str, menu: bool = False, **kwargs) -> None:
         super().__init__(**kwargs)
@@ -166,6 +190,9 @@ class DropsEchoedHint:
         async for frame in super().run_stt(audio):
             if isinstance(frame, TranscriptionFrame) and echoes_hint(frame.text, self._hint, self._menu):
                 logger.warning(f"Dropped a transcript that only echoes the prompt: {frame.text!r}")
+                continue
+            if isinstance(frame, TranscriptionFrame) and is_whisper_phantom(frame.text):
+                logger.warning(f"Dropped a transcript that is only a Whisper silence phantom: {frame.text!r}")
                 continue
             yield frame
 

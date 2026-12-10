@@ -18,6 +18,7 @@ from order_agent.heads.voice.fast_stt import (
     build_stt,
     echoes_hint,
     first_transcript,
+    is_whisper_phantom,
     speech_text,
     stt_hint,
 )
@@ -195,3 +196,39 @@ def test_menu_stt_keeps_names_only_reply(brief, no_model_load, monkeypatch):
         return [f.text async for f in stt.run_stt(b"\x00\x00" * 1600)]
 
     assert asyncio.run(run()) == ["Chicken tikka, malai boti, mutton seekh kabab."]
+
+
+# Saif's live call 20261210-141442: after the last restaurant line, local Whisper heard silence as a YouTube outro.
+PHANTOM = ("Thank you for watching, please subscribe to my channel if you like this video, and don't forget to press "
+           "the bell icon to get notifications of all my latest updates.")
+
+
+def test_whisper_phantom_phrases_are_recognised():
+    assert is_whisper_phantom(PHANTOM)
+    for text in ("Thank you for watching!", "Thanks for watching.", "Please subscribe.", "Like this video.",
+                 "See you in the next video.", "Press the bell icon.", "THANK YOU FOR WATCHING",
+                 "Don't forget to subscribe.", "Thanks for watching, bye!"):
+        assert is_whisper_phantom(text), text
+
+
+def test_real_restaurant_lines_with_thank_you_are_kept():
+    for text in ("Thank you, your order is confirmed.", "Thank you.", "Thanks.", "",
+                 "Thank you for your order, it will be 2,490 rupees.", "The delivery time will be 45 minutes."):
+        assert not is_whisper_phantom(text), text
+
+
+@pytest.mark.parametrize("menu_names", [None, ["chicken tikka", "malai boti", "chicken karahi"]])
+def test_local_stt_drops_a_phantom_transcript_in_both_modes(brief, no_model_load, monkeypatch, menu_names):
+    stt = build_stt(Settings(google_api_key="g"), brief, menu_names)
+
+    async def fake(self, audio):
+        yield TranscriptionFrame(PHANTOM, "u", "t")
+        yield TranscriptionFrame("Thank you, your order is confirmed.", "u", "t")
+        yield TranscriptionFrame("Thank you.", "u", "t")
+
+    monkeypatch.setattr(WhisperSTTService, "run_stt", fake)
+
+    async def run():
+        return [f.text async for f in stt.run_stt(b"\x00\x00" * 1600)]
+
+    assert asyncio.run(run()) == ["Thank you, your order is confirmed.", "Thank you."]
