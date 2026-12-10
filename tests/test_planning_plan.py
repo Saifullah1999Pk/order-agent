@@ -124,7 +124,7 @@ def test_plan_over_budget_when_all_priced(make_brief):
     result = s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900")), PlanLine("seekh kabab", 1, Decimal("800"))])
     assert not result.ok
     assert ("Plan costs Rs 2600 with the delivery fee and tax (Rs 0); your budget is Rs 2500. Choose fewer or cheaper "
-            "items.") in result.message
+            "items; only if nothing they offered fits your budget, end the call as not_ordered.") in result.message
     assert not s.planned
     # optional lines count too (2026-12-10): dropped after the order was said, they confused the restaurant
     result = s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900")),

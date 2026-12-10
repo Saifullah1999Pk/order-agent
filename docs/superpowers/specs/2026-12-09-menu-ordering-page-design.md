@@ -108,6 +108,7 @@ phone; `call_time` = now in Asia/Karachi (the server runs on UTC).
 - Re-planning is allowed while nothing is confirmed (e.g. a planned item turns out sold out and no planned
   substitute fits); the cart is reconciled to the new plan.
 - After the plan, today's prompt rules and tool checks apply as they are.
+- Prices and fees are required before a plan (Saif, 2026-12-10, after live calls).
 
 ### One call at a time; other heads
 

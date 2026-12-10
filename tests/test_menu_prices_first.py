@@ -23,6 +23,7 @@ NO_CHICKEN = {"chicken": ["chicken"]}  # call 4 (20261210-121424): edited goal: 
 PRICES_FIRST = ("Refused: ask the restaurant the price of {names} first, then call plan_order with the prices they "
                 "said. Do not say your order yet.")
 CHARGES_FIRST = "Refused: ask about the {what} first (one question), record {them}, then plan. Do not say your order yet."
+LIVE_EXIT = " only if nothing they offered fits your budget, end the call as not_ordered."  # a live plan's way out
 REPLAN_BEFORE_GIVING_UP = ("Refused: call plan_order again with cheaper items the restaurant offered before giving up; "
                            "if nothing fits, end the call.")
 
@@ -142,7 +143,7 @@ def test_plan_refuses_optional_that_breaks_budget(make_brief):
     # the required lines alone over budget: the all-in refusal, as before
     result = s.plan_order([PlanLine(MUTTON, 2, Decimal("850"))])
     assert result.message == ("Refused: Plan costs Rs 1850 with the delivery fee and tax (Rs 150); your budget is "
-                              "Rs 1500. Choose fewer or cheaper items.")
+                              "Rs 1500. Choose fewer or cheaper items;" + LIVE_EXIT)
     # an optional line that fits is accepted
     assert s.plan_order([PlanLine(MUTTON, 1, Decimal("850")), PlanLine(NAAN, 2, Decimal("60"), optional=True)]).ok
 
@@ -156,7 +157,7 @@ def test_plan_with_no_fees_still_says_all_in(make_brief):
     assert s.set_minimum_order(Decimal("0")).ok
     result = s.plan_order([PlanLine(MUTTON, 2, Decimal("850"))])
     assert result.message == ("Refused: Plan costs Rs 1700 with the delivery fee and tax (Rs 0); your budget is Rs 1500. "
-                              "Choose fewer or cheaper items.")
+                              "Choose fewer or cheaper items;" + LIVE_EXIT)
 
 
 # --- rule 5: over budget after a plan, giving up is refused once without a re-plan
@@ -217,11 +218,11 @@ def test_corrected_call_four_plans_with_prices_and_fees_then_orders(make_brief):
     two_and_two = s.plan_order([PlanLine(MUTTON, 2, Decimal("850")), PlanLine(BEEF, 2, Decimal("780"))])
     assert not two_and_two.ok
     assert two_and_two.message == ("Refused: Plan costs Rs 3410 with the delivery fee and tax (Rs 150); your budget is "
-                                   "Rs 1500. Choose fewer or cheaper items.")
+                                   "Rs 1500. Choose fewer or cheaper items;" + LIVE_EXIT)
     below_minimum = s.plan_order([PlanLine(MUTTON, 1, Decimal("850")), PlanLine(NAAN, 2, Decimal("60"))])
     assert not below_minimum.ok
     assert below_minimum.message == ("Refused: Plan food is Rs 970, below the Rs 1000 minimum. Add items the restaurant "
-                                     "offered to reach it within your budget.")
+                                     "offered to reach it within your budget;" + LIVE_EXIT)
     plan = s.plan_order([PlanLine(MUTTON, 1, Decimal("850")), PlanLine(NAAN, 3, Decimal("60"))])
     assert plan.ok, plan.message
     assert not s.items  # nothing in the cart before the order is said
@@ -234,3 +235,25 @@ def test_corrected_call_four_plans_with_prices_and_fees_then_orders(make_brief):
     confirmed = s.confirm_order(Decimal("1180"), 40, [(MUTTON, 1), (NAAN, 3)])
     assert confirmed.ok, confirmed.message
     assert OVER_BUDGET_GOODBYE not in " ".join(e.message for e in s.events)  # never told to give up
+
+
+# --- the eval's menu_over_budget dead end: no plan can be accepted, so the plan refusals say how to end
+
+
+def test_live_plan_refusals_name_the_way_out_when_nothing_fits(make_brief):
+    """Budget 1200, fees 150 + 250, minimum 1000 of food: every plan is over budget or below the minimum. With prices
+    and fees required before a plan, no cart tool's re-plan-or-goodbye text is ever reached, so the plan refusals
+    themselves say when to give up (evals/scenarios/menu_over_budget.yaml)."""
+    s = _session(make_brief, budget="1200")
+    _prices(s)
+    s.hear("Delivery fee is 150, tax is 250 and the minimum order is 1000.")
+    assert s.set_fees(Decimal("150"), Decimal("250")).ok and s.set_minimum_order(Decimal("1000")).ok
+    over = s.plan_order([PlanLine(MUTTON, 1, Decimal("850")), PlanLine(NAAN, 3, Decimal("60"))])  # 1030 + 400 = 1430
+    assert over.message == ("Refused: Plan costs Rs 1430 with the delivery fee and tax (Rs 400); your budget is Rs 1200. "
+                            "Choose fewer or cheaper items;" + LIVE_EXIT)
+    below = s.plan_order([PlanLine(MUTTON, 1, Decimal("850"))])  # 850 + 400 = 1250 is over budget too
+    assert below.message.endswith("Choose fewer or cheaper items;" + LIVE_EXIT)
+    below = s.plan_order([PlanLine(NAAN, 3, Decimal("60"))])  # 180 + 400 fits, below the minimum
+    assert below.message == ("Refused: Plan food is Rs 180, below the Rs 1000 minimum. Add items the restaurant offered "
+                             "to reach it within your budget;" + LIVE_EXIT)
+    assert s.end("not_ordered", "nothing they offered fits the budget").ok  # no over-budget cart refusal: not held up

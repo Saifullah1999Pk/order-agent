@@ -367,7 +367,7 @@ class HeardMenu:
 
 @dataclass(frozen=True)
 class PlanLine:
-    """One item of the agent's plan: the name as the restaurant said it, and a price only if the restaurant said it."""
+    """One item of the agent's plan: the name as the restaurant said it, and the price the restaurant said (a live call's plan needs one on every line; substitutes need none)."""
 
     name: str
     quantity: int
@@ -445,9 +445,11 @@ def plan_refusal(
                Decimal(0))
     all_in = fees > 0 or unknown is not None  # the fees are known (perhaps none): the total is all-in
     fee_text = f" and the delivery fee and tax (Rs {fees:f})" if all_in else " before fees"
+    # A live plan is refused before any cart tool runs, so no cart refusal's way out is reached: the plan says it.
+    end = "." if unknown is None else "; only if nothing they offered fits your budget, end the call as not_ordered."
     if all_in and cost + fees > budget:  # scored run 20261210-044437 menu_bundu_khan: planned 2890 + 400 fees > 3000
         return (f"Refused: Plan costs Rs {cost + fees:f} with the delivery fee and tax (Rs {fees:f}); your budget is "
-                f"Rs {budget:f}. Choose fewer or cheaper items.")
+                f"Rs {budget:f}. Choose fewer or cheaper items{end}")
     if cost > budget:
         return f"Refused: Plan costs Rs {cost:f} before fees; your budget is Rs {budget:f}. Choose fewer or cheaper items."
     # Optional lines too: dropped after the order was said, they confused the restaurant (live call 20261210-120956).
@@ -460,7 +462,7 @@ def plan_refusal(
     required = [ln for ln in lines if not ln.optional]
     if minimum and all(ln.unit_price_pkr is not None for ln in required) and cost < minimum:
         return (f"Refused: Plan food is Rs {cost:f}, below the Rs {minimum:f} minimum. Add items the restaurant offered "
-                "to reach it within your budget.")
+                f"to reach it within your budget{end}")
     return None
 
 

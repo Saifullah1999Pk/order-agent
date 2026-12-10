@@ -299,3 +299,24 @@ def test_pushed_item_rule_by_mode(brief):
     assert MENU_PUSHED + " in your next reply, every time they offer it, then carry on with your order." in menu
 
 
+
+
+PLAN_BEFORE_ORDER = ("- Do not say what you will order until plan_order accepts your plan. First ask what they have that fits "
+                     "your goal, the prices of the items you might choose, and the delivery fee, tax and minimum order; then "
+                     "call plan_order with the prices they said. Once it is accepted, say your whole order once.")
+
+
+def test_menu_prompt_plans_before_stating_order(brief):
+    """Saif's live calls 2026-12-10: the agent planned without prices and said its order before asking them."""
+    _, menu = _menu_prompt_for("bundu_khan.yaml")
+    assert PLAN_BEFORE_ORDER in menu
+    # right after the opening question, before the plan_order how-to
+    assert menu.index("Do not name a dish they have not mentioned") < menu.index(PLAN_BEFORE_ORDER) < menu.index(FEES_BEFORE_PLAN)
+    # every planned item carries the price the restaurant said; nothing says to plan without one
+    assert "call plan_order with each name exactly as the restaurant said it and the price the restaurant said for each item." in menu
+    assert "a price only if the restaurant said that item's price" not in menu
+    # the order is said once, after the plan is accepted
+    assert "Once plan_order accepts your plan, it is your order" in menu
+    assert "Say your whole order to the restaurant once, then add each item with add_item." in menu
+    assert "Say your order to the restaurant, then add" not in menu
+    assert "Do not say what you will order" not in build_system_prompt(brief)  # the fixed prompt is unchanged
