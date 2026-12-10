@@ -54,13 +54,13 @@ own PR.
 
 ## Phase 1: Setup (Stage 1)
 
-- [ ] T001 Record the baseline (no file changes; numbers go into the Stage 1 PR description)
+- [x] T001 Record the baseline (no file changes; numbers go into the Stage 1 PR description)
   - Verify: `git branch --show-current` is `feat/livekit-core`; `git status --short` clean; `uv run pytest -q` pass
     count (1,571 collected on 2026-12-10); `uv run python replay_calls.py --base main` prints `0 act differently`;
     the Pipecat scored baseline is `evals/results/20261210-143632` (12/15: 3 judge/simulator faults, bot right by
     hand in all 15). Stop and report if any differs.
 
-- [ ] T002 Write the characterization parity test `tests/test_jobs_parity.py` and its fixture
+- [x] T002 Write the characterization parity test `tests/test_jobs_parity.py` and its fixture
   `tests/data/parity/restaurant_job_snapshot.json`, generated from today's unchanged code
   - Test `test_restaurant_texts_byte_identical_to_snapshot`: for every brief in `briefs/` and both restaurant goals in
     `restaurants/` (menu mode), the system prompt, `TOOL_SPECS` and `PLAN_ORDER_SPEC` schemas, `OPENING_TEXT`,
