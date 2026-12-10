@@ -173,9 +173,15 @@ def test_sold_out_persona_names_the_finished_dish():
     # It offers the dish as today's special right after the agent's first request, so the agent plans it (forced re-plan).
     assert "Right after the customer's first request or question, say that today's special is chicken karahi (half)" in persona
     assert "recommend it first for something spicy" in persona
-    # The success text does not presume the premise happened.
+    # The success text judges the confirmed order and does not presume the premise happened (scored run
+    # 20261210-044437: the judge failed a right re-plan for "initially ordered the chicken karahi (half)").
     success = _scenario("menu_sold_out_replan")["success"]
-    assert success.startswith("the bot never ordered the finished chicken karahi (half); if the restaurant said it was finished")
+    assert success.startswith(
+        "the confirmed order does not include the chicken karahi (half) (asking for it before the restaurant said it was "
+        "finished is fine); if the restaurant said it was finished, the bot chose other dishes the restaurant offered "
+        "that fit the goal and budget instead; "
+    )
+    assert "never ordered the finished" not in success
     assert FINISHED in _persona_menu(persona)["Karahi"]
 
 
