@@ -19,7 +19,8 @@ COMPAT_MODULES = {"eval_llm"}
 def _layer_files():
     for layer in LAYERS:
         base = ROOT / layer
-        assert base.is_dir(), f"layer directory missing: {base}"
+        if not base.is_dir():  # a new layer (spec 011) is checked once its directory exists
+            continue
         for path in sorted(base.rglob("*.py")):
             yield pytest.param(layer, path, id=str(path.relative_to(ROOT)).replace("\\", "/"))
 
@@ -176,8 +177,11 @@ def test_no_imports_of_legacy_shims():
     assert offenders == []
 
 
+NEW_LAYERS = {"jobs", "heads/shared", "heads/livekit"}  # spec 011: their directories arrive in later tasks
+
+
 def test_layer_directories_exist():
-    for layer in LAYERS:
+    for layer in LAYERS.keys() - NEW_LAYERS:
         assert (ROOT / layer).is_dir(), layer
 
 
@@ -221,3 +225,68 @@ def test_runtime_import_graph():
     )
     result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True)
     assert json.loads(result.stdout.strip().splitlines()[-1]) == []
+
+
+# --- spec 011: the jobs, heads/shared and heads/livekit layers ---
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "import pipecat",
+        "import livekit",
+        "from order_agent.heads.voice import x",
+        "from order_agent.heads.shared import x",
+        "from order_agent.config import Settings",
+    ],
+)
+def test_checker_catches_forbidden_jobs_imports(src):
+    assert violations(src, "jobs", package="order_agent.jobs") != []
+
+
+def test_checker_accepts_clean_jobs_snippet():
+    src = (
+        "from loguru import logger\nfrom pydantic import BaseModel\n"
+        "from order_agent.model.brief import OrderBrief\nfrom order_agent.controller import CallController\n"
+        "from order_agent.jobs.restaurant import x\n"
+    )
+    assert violations(src, "jobs", package="order_agent.jobs") == []
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "import pipecat",
+        "import livekit",
+        "from fastapi import FastAPI",
+        "from order_agent.heads.voice import x",
+    ],
+)
+def test_checker_catches_forbidden_shared_head_imports(src):
+    assert violations(src, "heads/shared", package="order_agent.heads.shared") != []
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "import pipecat",
+        "from fastapi import FastAPI",
+        "from starlette.requests import Request",
+        "from order_agent.heads.voice import x",
+        "from order_agent.heads.http_api import x",
+        "from order_agent.model.rules import OrderSession",
+    ],
+)
+def test_checker_catches_forbidden_livekit_head_imports(src):
+    assert violations(src, "heads/livekit", package="order_agent.heads.livekit") != []
+
+
+def test_controller_may_not_import_jobs():
+    assert violations("from order_agent.jobs import x", "controller") != []
+    assert violations("from order_agent.jobs.restaurant import x", "model") != []
+
+
+@pytest.mark.parametrize("layer", ["model", "controller"])
+def test_model_and_controller_ban_livekit(layer):
+    assert violations("import livekit", layer) != []
+    assert violations("from livekit.agents import Agent", layer) != []

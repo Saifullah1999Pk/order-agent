@@ -68,7 +68,7 @@ own PR.
     (characterization of a refactor, Principle III) and must stay green through all of Stage 1; later tasks change
     only where it imports from (reason "module moved").
 
-- [ ] T003 Write failing layer-rule tests in `tests/test_architecture.py`
+- [x] T003 Write failing layer-rule tests in `tests/test_architecture.py`
   - Tests: `test_checker_catches_forbidden_jobs_imports` (params: `import pipecat`, `import livekit`,
     `from order_agent.heads.voice import x`, `from order_agent.heads.shared import x`, `from order_agent.config import Settings`),
     `test_checker_accepts_clean_jobs_snippet`, `test_checker_catches_forbidden_shared_head_imports` (pipecat, livekit,
@@ -76,7 +76,7 @@ own PR.
     starlette, `order_agent.heads.voice`, `order_agent.heads.http_api`, `order_agent.model.rules`),
     `test_controller_may_not_import_jobs`, `test_model_and_controller_ban_livekit`. Fail: layers unknown.
 
-- [ ] T004 Add the three layers to `tests/architecture.py` so T003 passes
+- [x] T004 Add the three layers to `tests/architecture.py` so T003 passes
   - `livekit` joins `_THIRD_PARTY_BANNED`; new layers `jobs` (third party `loguru`, `pydantic`; internal model,
     controller, jobs), `heads/shared` (third party `google`, `loguru`, `numpy`; internal model, controller, jobs,
     config, heads.shared), `heads/livekit` (third party `livekit`, `google`, `loguru`, `numpy`, `faster_whisper`,
