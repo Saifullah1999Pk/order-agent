@@ -896,8 +896,15 @@ class OrderSession:
                     self.items.remove(item)
         order = ", ".join(f"{ln.quantity} x {ln.name}" for ln in lines if not ln.optional)
         optional = ", ".join(f"{ln.quantity} x {ln.name}" for ln in lines if ln.optional)
-        message = f"Plan accepted. Your order is now: {order}" + (f" (optional: {optional})" if optional else "")
-        message += ". Say it to the restaurant, then add each item with add_item."
+        message = f"Plan accepted. Your order is now: {order}" + (f" (optional: {optional})" if optional else "") + "."
+        # What is already in the cart (after the re-plan's reconciliation) and what is still to add (live call
+        # 20261210-141442: after a re-plan the agent added the item it already had again).
+        if self.items:
+            message += f" Already in your cart: {', '.join(f'{i.quantity} x {i.name}' for i in self.items)}."
+        to_add = [f"{ln.quantity - self._filled(ln.item)} x {ln.item}" + (" (optional)" if ln.optional else "")
+                  for ln in self.brief.wanted if self._filled(ln.item) < ln.quantity]
+        message += f" Add with add_item: {', '.join(to_add)}." if to_add else " Nothing more to add."
+        message += " Say your whole order to the restaurant once."
         if dropped:
             message += f" Removed from the cart, as no longer in your plan: {', '.join(dropped)}."
         if lowered:
@@ -966,6 +973,14 @@ class OrderSession:
                 advice = f"Add at most {room}." if room > 0 else "It is full: do not add more."  # never "at most -2" (20261129-164144)
                 return ToolResult(False, f"Refused: your brief wants {line.quantity} x {line.item} and {filled} are already in the cart, so adding {quantity} more goes over. {advice}")
             room = max(0, line.quantity - filled)
+            # No top-up past the order while another required line is missing or short: fill the order first (live
+            # call 20261210-141442: tikka topped up before the planned malai boti, which then went over budget).
+            short = [f"{ln.quantity - self._filled(ln.item)} x {ln.item}" for ln in self.brief.wanted
+                     if ln.item != line.item and not ln.optional and self._filled(ln.item) < ln.quantity]
+            if short:
+                first = (f"your order already has {filled} x {line.item}" if room == 0 else
+                         f"your order has {line.quantity} x {line.item} and {filled} are in the cart; add at most {room} now, and")
+                return ToolResult(False, f"Refused: {first}{';' if room == 0 else ''} add the other items of your order first ({', '.join(short)}).")
             extra = quantity - room
             shortfall = self.minimum_order_pkr - self._items_total()
             cap = ceil(shortfall / eff)

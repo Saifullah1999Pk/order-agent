@@ -38,7 +38,8 @@ def test_plan_accepted_sets_wanted(make_brief):
                            PlanLine("naan", 4, Decimal("50")), PlanLine("raita", 1, Decimal("100"), optional=True)])
     assert result.ok, result.message
     assert result.message == ("Plan accepted. Your order is now: 2 x chicken tikka boti, 4 x naan (optional: 1 x raita). "
-                              "Say it to the restaurant, then add each item with add_item.")
+                              "Add with add_item: 2 x chicken tikka boti, 4 x naan, 1 x raita (optional). "
+                              "Say your whole order to the restaurant once.")
     assert s.planned and s.brief.menu_mode
     assert _wanted(s) == [("chicken tikka boti", 2, False, ["seekh kabab"]), ("naan", 4, False, []),
                           ("raita", 1, True, [])]
@@ -177,7 +178,7 @@ def test_replan_drops_old_cart_items(make_brief):
     assert s.add_item("naan", 4, Decimal("50")).ok
     result = s.plan_order([PlanLine("seekh kabab", 2, Decimal("800")), PlanLine("naan", 4, Decimal("50"))])
     assert result.ok, result.message
-    assert "chicken tikka boti" in result.message.split("Say it to the restaurant")[1]  # told it was removed
+    assert "chicken tikka boti" in result.message.split("Say your whole order to the restaurant once.")[1]  # told it was removed
     assert [i.name for i in s.items] == ["naan"]
     assert _wanted(s) == [("seekh kabab", 2, False, []), ("naan", 4, False, [])]
     assert s.missing_lines() == ["seekh kabab: need 2, have 0"]
@@ -215,7 +216,7 @@ def test_replan_lowers_cart_quantity(make_brief):
     assert s.add_item("seekh kabab", 3).ok
     result = s.plan_order([PlanLine("seekh kabab", 2)])
     assert result.ok, result.message
-    assert "2 x seekh kabab" in result.message.split("Say it to the restaurant")[1]  # told it was lowered
+    assert "2 x seekh kabab" in result.message.split("Say your whole order to the restaurant once.")[1]  # told it was lowered
     assert [(i.name, i.quantity, i.unit_price_pkr) for i in s.items] == [("seekh kabab", 2, Decimal("800"))]
     assert s.set_fees(Decimal("150"), Decimal("0")).ok
     confirmed = s.confirm_order(Decimal("1750"), 45)
