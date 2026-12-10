@@ -157,12 +157,13 @@ head-neutral helpers to `heads/shared/`, before any LiveKit code. Blocks every l
 - [x] T013 Write failing tests `tests/test_controller_speech_generic.py`
   - `test_controller_speech_has_no_goodbye_constants`, `test_once_lines_reported_once`,
     `test_ignored_once_line_may_be_said_again` (guarantee 4), `test_job_spoken_text_empty_drops_sentence`
-    (guarantee 5), `test_filter_order_is_code_phone_job_oncelines_rewrite`.
+    (guarantee 5), `test_filter_order_is_code_phone_job_rewrite_oncelines`.
 
 - [x] T014 Make `order_agent/controller/speech.py` generic
   - `SpokenTextGuard(once_lines, spoken_text=None, on_spoken=None, rewrite=None)` keeps today's matching (sentence
     sets, ignored line may repeat) over `Job.once_lines` (data-model.md `OnceLine.on_said`); `order_agent/heads/voice/pipeline.py`
     builds it from the restaurant job. Existing speech tests change import paths only.
+  - The Pipecat pipeline keeps the old keyword API through the subclass in `jobs/restaurant_order/lines.py` (four source-text tests pin it).
 
 - [x] T015 Gate A, unit suite: `uv run pytest -q` all green, count = T001 baseline + new tests
   - `git diff main --stat -- tests/` shows only new files and import-path edits; list each changed existing test file
@@ -171,7 +172,8 @@ head-neutral helpers to `heads/shared/`, before any LiveKit code. Blocks every l
 - [x] T016 Gate A, offline replay: `uv run python replay_calls.py --base main` prints `0 act differently` and
   `0 on one side only` for every saved call under `evals/results/`.
 
-- [ ] T017 [QUOTA] Gate A, scored run on the Pipecat stack: `uv run python run_suite.py --attempts 1` (15 scenarios)
+- [x] T017 [QUOTA] Gate A, scored run on the Pipecat stack: `uv run python run_suite.py --attempts 1` (15 scenarios)
+  - Done: scored run 20261211-041537: 12/15, all 15 right by hand (1 simulator fault, 2 judge faults; same as pre-split).
   - Same results by hand as the baseline `evals/results/20261210-143632`; simulator/quota faults labelled as today
     (constitution IV). Commit the scrubbed results directory `evals/results/<run>/`. Any bot-caused difference stops
     Stage 1 (systematic debugging, offline first).
@@ -493,6 +495,15 @@ behind the same login. Scripts stay in `../oracle-tools/` beside the repo (never
 
 **Independent test**: help-line text-mode and live checks pass; the Stage 2 diff touches no core, head or page file
 (SC-004).
+
+- [ ] T075a [US2] Write failing tests that `CallSession.finish()` writes a report for a non-restaurant job
+  - A `FakeJob` whose report type is not `CallReport` gets its report written through a job-supplied summary
+    (`tests/test_controller_session_generic_report.py`).
+
+- [ ] T075b [US2] Implement it in `order_agent/controller/session.py` and `jobs/base.py`
+  - Add a `Job.summary(report) -> str` member (default delegates to today's restaurant summary for restaurant jobs) or
+    route `write_report` through the job. Keep the `write_report` call inside `controller/session.py` so existing
+    monkeypatches still work. Zero behaviour change for the restaurant job (parity snapshot unchanged).
 
 - [ ] T075 [P] [US2] Write failing tests `tests/test_menu_lookup.py`
   - `test_lookup_exact_dish_returns_file_price` (malai boti → Decimal from `restaurants/bundu_khan.yaml`),

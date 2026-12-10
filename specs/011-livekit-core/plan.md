@@ -151,7 +151,7 @@ free alternative TTS option (chosen in Stage 3 from the pinned LiveKit plugins, 
   once-lines, acknowledgement policy, STT hint, report, result card, page data. The restaurant job reproduces
   today's texts byte for byte; `CallController` stays as its façade so `http_api` and tests keep their API.
 - **Spoken text on LiveKit**: `JobAgent.llm_node` wraps the default node, passes tool-call chunks through, splits
-  content into sentences, and applies generic filter → `job.spoken_text()` → once-lines → acknowledgement rewrite →
+  content into sentences, and applies generic filter (code, then phone) → `job.spoken_text()` → acknowledgement rewrite → once-lines →
   `agent_spoke()`; so a dropped sentence is neither spoken, shown, nor kept in context (spike verified the hook).
 - **Ending**: job end (tool or once-line) → reply → report → `hangup()` = result card text stream →
   `shutdown(drain=True)` → `delete_room()` → call-end callback (contracts).

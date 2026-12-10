@@ -17,6 +17,12 @@ What a call is for. Implemented by `RestaurantOrderJob` (Stage 1) and `HelpLineJ
 | `dispatch(tool, args)` | `async -> ToolOutcome` | validates in code, never raises; a successful ending sets `ToolOutcome.end` |
 | `nudge_text()` | `str` | text injected after an empty agent turn |
 | `heard(text)` / `said(text)` | `None` | feed the caller's lines and each spoken agent sentence to job state |
+| `said(text, spoken=)` | `None` | batch 2 form of `said`; no-op default. Called twice per turn: once with the whole turn (`spoken=False`), then once per spoken sentence (`spoken=True`) |
+| `caller_turn_started()` | `None` | no-op default; the caller started a turn |
+| `llm_turn_started()` | `None` | no-op default; the agent's generation started |
+| `bind(end_after_line)` | `None` | no-op default; gives the job the callback that ends the call after a line is spoken |
+
+Jobs subclass `Job`: `CallSession` calls the optional members above (`said`, `caller_turn_started`, `llm_turn_started`, `bind`) on every job, so the base class supplies the no-op defaults.
 | `spoken_text(sentence)` | `str` | per-job spoken-text hook after the generic filter; `""` drops the sentence |
 | `once_lines()` | `tuple[OnceLine, ...]` | exact lines spoken at most once; each may end the call (restaurant goodbye lines) |
 | `acknowledgement(tools, call_over)` / `after_acknowledgement(text)` | `str \| None` / `str` | optional "Okay." policy (restaurant only; default: none) |
