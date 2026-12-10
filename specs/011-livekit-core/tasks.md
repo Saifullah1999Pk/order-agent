@@ -180,7 +180,7 @@ head-neutral helpers to `heads/shared/`, before any LiveKit code. Blocks every l
 
 ### S1b: head-neutral helpers to `heads/shared/` (still zero change)
 
-- [ ] T018 Write failing tests `tests/test_heads_shared.py`
+- [x] T018 Write failing tests `tests/test_heads_shared.py`
   - `test_shared_helpers_live_in_shared` (`heads.shared.call_slot.{CALL_SLOT,CallSlot,run_in_slot}`,
     `call_request.{karachi_now,brief_for_call,settings_brief}`, `hearing.{echoes_hint,is_whisper_phantom,speech_text}`,
     `clauses.split_clauses`, `gemini_probe.make_probe`),
@@ -191,14 +191,14 @@ head-neutral helpers to `heads/shared/`, before any LiveKit code. Blocks every l
     `test_shared_imports_no_voice_framework` (subprocess `python -I`: importing every `heads.shared` module leaves
     `pipecat`, `livekit`, `fastapi` out of `sys.modules`).
 
-- [ ] T019 Move the helpers into `order_agent/heads/shared/{__init__,call_slot,call_request,hearing,clauses,gemini_probe}.py`
+- [x] T019 Move the helpers into `order_agent/heads/shared/{__init__,call_slot,call_request,hearing,clauses,gemini_probe}.py`
   and the pure restaurant parts into `order_agent/jobs/restaurant_order/{page,request}.py`
   - Verbatim moves from `order_agent/heads/voice/{call_slot,call_request,fast_stt,clause_tts,probe}.py`, which keep
     re-exports. `restaurant_for_page` (from `page_routes.py`) and `menu_request` (from `call_request.py`) import only
     the Model, so they move into the restaurant job, and the heads re-export them (heads → jobs is allowed; a job may
     never import a head, constitution I, analysis C1). The Pipecat head and `/api/restaurants` are unchanged.
 
-- [ ] T020 Gate S1b: `uv run pytest -q` green and `uv run python replay_calls.py --base main` prints `0 act differently`
+- [x] T020 Gate S1b: `uv run pytest -q` green and `uv run python replay_calls.py --base main` prints `0 act differently`
   (moves only; no scored run needed). **Checkpoint**: the core split is done and proven unchanged.
 
 ---
