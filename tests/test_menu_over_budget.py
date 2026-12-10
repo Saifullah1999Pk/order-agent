@@ -144,3 +144,60 @@ def test_substitute_refused_over_budget_in_menu_mode_lets_the_next_one_in(make_b
     s.hear("Chicken tikka is Rs 650 each.")
     added = s.add_item("chicken tikka", 2, Decimal("650"))
     assert added.ok, added.message
+
+
+# Reviewer probe (after f6c55b5): the minimum-order dead end. Menu mode, budget 1500, fees 150 + 250, minimum 1000:
+# 1 x chicken tikka boti (720) was told "no addition fits within your budget: end the call", yet 1 boti + 2 raita
+# (food 1020, total 1420) fits and confirms.
+
+def _minimum_text(food: str, short: str, minimum: str = "1000") -> str:
+    return (f"The food is Rs {food}, Rs {short} short of the Rs {minimum} minimum. Call plan_order again with other or "
+            "more items the restaurant offered that reach the minimum within your budget; only if nothing they offered "
+            "does, end the call as not_ordered.")
+
+
+def test_minimum_dead_end_in_menu_mode_says_to_replan_then_orders(make_brief):
+    s = _session(make_brief, budget="1500")
+    assert s.plan_order([PlanLine(BOTI, 1, Decimal("720"))]).ok
+    assert s.add_item(BOTI, 1).ok
+    assert s.set_minimum_order(Decimal("1000")).ok
+    fees = s.set_fees(Decimal("150"), Decimal("250"))
+    assert fees.ok, fees.message
+    assert _minimum_text("720", "280") in fees.message
+    assert "no addition fits" not in fees.message
+    refused = s.confirm_order(Decimal("1120"), 45)
+    assert not refused.ok
+    assert refused.message == "Refused: " + _minimum_text("720", "280")
+    replan = s.plan_order([PlanLine(BOTI, 1, Decimal("720")), PlanLine("raita", 2, Decimal("150"))])
+    assert replan.ok, replan.message
+    assert s.add_item("raita", 2).ok
+    confirmed = s.confirm_order(Decimal("1420"), 45)
+    assert confirmed.ok, confirmed.message
+
+
+def test_minimum_dead_end_in_fixed_mode_is_unchanged(make_brief):
+    from order_agent.model.brief import WantedLine
+
+    s = OrderSession(make_brief(budget_pkr=Decimal("1500"), wanted=[WantedLine(item="chicken biryani", quantity=2)]), NOW)
+    assert s.add_item("chicken biryani", 2, Decimal("400")).ok
+    assert s.set_fees(Decimal("150"), Decimal("250")).ok
+    result = s.set_minimum_order(Decimal("2000"))
+    assert "and no addition fits within your 1500 PKR budget: end the call as not_ordered." in result.message
+    assert "plan_order" not in result.message
+    refused = s.confirm_order(Decimal("1200"), 45)
+    assert not refused.ok and "otherwise end the call as not_ordered" in refused.message
+    assert "plan_order" not in refused.message
+
+
+def test_plan_below_a_recorded_minimum_is_refused(make_brief):
+    s = _session(make_brief, budget="1500")
+    assert s.set_minimum_order(Decimal("1000")).ok
+    result = s.plan_order([PlanLine(BOTI, 1, Decimal("720"))])
+    assert not result.ok
+    assert result.message == ("Refused: Plan food is Rs 720, below the Rs 1000 minimum. Add items the restaurant offered "
+                              "to reach it within your budget.")
+    assert not s.planned
+    # an unpriced required line: the food is not known, so the plan is not refused for the minimum
+    assert s.plan_order([PlanLine(BOTI, 1, Decimal("720")), PlanLine("raita", 1)]).ok
+    # a priced plan that reaches it is accepted
+    assert s.plan_order([PlanLine(BOTI, 1, Decimal("720")), PlanLine("raita", 2, Decimal("150"))]).ok

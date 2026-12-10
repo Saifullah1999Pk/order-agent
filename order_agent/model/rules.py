@@ -655,6 +655,8 @@ class OrderSession:
             if best is None or key < best[0]:
                 best = (key, item, n, cost)
         budget = self.brief.budget_pkr
+        if best is None and self.brief.menu_mode:
+            return " " + self._menu_minimum_text()  # another plan may reach it (reviewer probe after f6c55b5)
         if best is None:
             in_cart = {i.line_item for i in self.items}
             pending = [l.item for l in self.brief.wanted if l.optional and l.item not in in_cart]
@@ -803,7 +805,8 @@ class OrderSession:
         if self.state != "open":
             return _closed(self.state, "the order")
         refusal = plan_refusal(lines, self._menu, self.brief.budget_pkr, self._never_hit, self._unheard_price,
-                               self._price_lock, fees=self.delivery_fee_pkr + self.tax_pkr)
+                               self._price_lock, fees=self.delivery_fee_pkr + self.tax_pkr,
+                               minimum=self.minimum_order_pkr)
         if refusal:
             return ToolResult(False, refusal)
         before = {normalise(ln.item): ln.quantity for ln in self.brief.wanted}  # the previous plan, if any
@@ -1244,7 +1247,20 @@ class OrderSession:
             return ""
         return "; ".join(parts)
 
+    def _menu_minimum_text(self) -> str:
+        """Menu mode's way out when nothing in the cart or the plan reaches the minimum within budget: a new plan with
+        other offered dishes may (reviewer probe: 1 boti 720 was told to give up; 1 boti + 2 raita = 1020 fits)."""
+        food = self._items_total()
+        return (f"The food is Rs {_say(food)}, Rs {_say(self.minimum_order_pkr - food)} short of the Rs "
+                f"{_say(self.minimum_order_pkr)} minimum. Call plan_order again with other or more items the restaurant "
+                "offered that reach the minimum within your budget; only if nothing they offered does, end the call as "
+                "not_ordered.")
+
     def _minimum_refusal(self) -> str:
+        if self.brief.menu_mode:
+            text = self._menu_minimum_text()
+            hint = self._minimum_hint()  # a cart item that covers it within budget is still the simplest way
+            return "Refused: " + text + ("" if hint.strip() == text else hint)
         shortfall = self.minimum_order_pkr - self._items_total()
         optional = [l.item for l in self.brief.wanted if l.optional]
         wanted = [l.item for l in self.brief.wanted if not l.optional]

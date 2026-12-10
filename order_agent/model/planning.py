@@ -387,11 +387,13 @@ def plan_refusal(
     unheard_price: Callable[[Decimal], str | None],
     price_lock: Mapping[frozenset[str], tuple[str, Decimal]],
     fees: Decimal = Decimal(0),
+    minimum: Decimal | None = None,
 ) -> str | None:
     """Why a plan is refused, or None to accept it. The rules engine passes its own checks in: `avoid_rule` (the
     brief's avoid rule a name breaks, as add_item checks it), `unheard_price` (the refusal for a price the restaurant
     has not said) and the prices the restaurant already stated (the price lock). `fees` is the delivery fee and tax
-    recorded so far (0 until set_fees records them): the budget covers them too."""
+    recorded so far (0 until set_fees records them): the budget covers them too. `minimum` is the recorded minimum
+    order (None until set_minimum_order records one): a fully priced plan's required food must reach it."""
     if not isinstance(lines, list) or not lines:
         return "Refused: the plan is empty. Choose at least one item the restaurant offered, then call plan_order."
     seen: set[frozenset[str]] = set()
@@ -436,4 +438,8 @@ def plan_refusal(
                 f"Rs {budget:f}. Choose fewer or cheaper items.")
     if cost > budget:
         return f"Refused: Plan costs Rs {cost:f} before fees; your budget is Rs {budget:f}. Choose fewer or cheaper items."
+    required = [ln for ln in lines if not ln.optional]
+    if minimum and all(ln.unit_price_pkr is not None for ln in required) and cost < minimum:
+        return (f"Refused: Plan food is Rs {cost:f}, below the Rs {minimum:f} minimum. Add items the restaurant offered "
+                "to reach it within your budget.")
     return None
