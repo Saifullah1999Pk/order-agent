@@ -154,12 +154,12 @@ head-neutral helpers to `heads/shared/`, before any LiveKit code. Blocks every l
     paths and report building move into the job. `CallController = CallSession(RestaurantOrderJob(brief))` with
     today's public API. Update `order_agent/controller/__init__.py`, the heads and tests: import paths only.
 
-- [ ] T013 Write failing tests `tests/test_controller_speech_generic.py`
+- [x] T013 Write failing tests `tests/test_controller_speech_generic.py`
   - `test_controller_speech_has_no_goodbye_constants`, `test_once_lines_reported_once`,
     `test_ignored_once_line_may_be_said_again` (guarantee 4), `test_job_spoken_text_empty_drops_sentence`
     (guarantee 5), `test_filter_order_is_code_phone_job_oncelines_rewrite`.
 
-- [ ] T014 Make `order_agent/controller/speech.py` generic
+- [x] T014 Make `order_agent/controller/speech.py` generic
   - `SpokenTextGuard(once_lines, spoken_text=None, on_spoken=None, rewrite=None)` keeps today's matching (sentence
     sets, ignored line may repeat) over `Job.once_lines` (data-model.md `OnceLine.on_said`); `order_agent/heads/voice/pipeline.py`
     builds it from the restaurant job. Existing speech tests change import paths only.

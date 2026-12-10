@@ -148,7 +148,7 @@ def _say(guard, text):
 
 
 def test_goodbye_line_is_spoken_once_per_call():
-    from order_agent.controller.speech import SpokenTextGuard
+    from order_agent.jobs.restaurant_order.lines import SpokenTextGuard
 
     guard = SpokenTextGuard()
     first, second = "I'm sorry, that is over my budget, so I won't order today.", "Thank you, goodbye."
@@ -158,7 +158,7 @@ def test_goodbye_line_is_spoken_once_per_call():
 
 
 def test_guard_keeps_other_repeats_and_is_per_call():
-    from order_agent.controller.speech import SpokenTextGuard
+    from order_agent.jobs.restaurant_order.lines import SpokenTextGuard
 
     guard = SpokenTextGuard()
     line = "Could you repeat the total, please?"
@@ -168,7 +168,7 @@ def test_guard_keeps_other_repeats_and_is_per_call():
 
 
 def test_guard_still_drops_code_like_text():
-    from order_agent.controller.speech import SpokenTextGuard
+    from order_agent.jobs.restaurant_order.lines import SpokenTextGuard
 
     assert _say(SpokenTextGuard(), CODE_LIKE[0]).strip() == ""
 

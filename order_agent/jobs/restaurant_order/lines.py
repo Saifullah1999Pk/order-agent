@@ -7,6 +7,7 @@ agent in its tool results.
 
 from collections.abc import Callable
 
+from order_agent.controller import speech
 from order_agent.controller.job import OnceLine
 from order_agent.model.rules import MISMATCH_GOODBYE, NO_PRICES_GOODBYE, ORDER_GOODBYE, OVER_BUDGET_GOODBYE
 
@@ -26,3 +27,20 @@ def goodbye_lines(
     """The four goodbye lines in their matching order, each with the callback run once it has been said in full."""
     return (OnceLine(OVER_BUDGET_GOODBYE, over_budget), OnceLine(MISMATCH_GOODBYE, mismatch),
             OnceLine(ORDER_GOODBYE, order), OnceLine(NO_PRICES_GOODBYE, no_prices))
+
+
+class SpokenTextGuard(speech.SpokenTextGuard):
+    """The speech filter with the restaurant's goodbye lines, keeping its old keyword arguments (one callback per
+    goodbye line), so callers that built it that way only change where they import it from."""
+
+    def __init__(
+        self,
+        on_goodbye: Callable[[], None] | None = None,
+        on_spoken: Callable[[str], None] | None = None,
+        on_mismatch_goodbye: Callable[[], None] | None = None,
+        on_order_goodbye: Callable[[], None] | None = None,
+        rewrite: Callable[[str], str] | None = None,
+        on_no_prices_goodbye: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(goodbye_lines(over_budget=on_goodbye, mismatch=on_mismatch_goodbye, order=on_order_goodbye,
+                                       no_prices=on_no_prices_goodbye), on_spoken=on_spoken, rewrite=rewrite)

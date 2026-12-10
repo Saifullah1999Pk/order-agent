@@ -13,7 +13,7 @@ from pipecat.frames.frames import TTSSpeakFrame
 
 from order_agent.config import Settings, load_settings
 from order_agent.jobs.restaurant_order.call import CallController
-from order_agent.controller.speech import SpokenTextGuard
+from order_agent.jobs.restaurant_order.lines import SpokenTextGuard
 from order_agent.heads.voice.acknowledge import attach_acknowledgement
 
 NOW = datetime(2026, 11, 23, 19, 30)

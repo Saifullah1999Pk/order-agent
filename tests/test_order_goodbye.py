@@ -11,7 +11,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from order_agent.jobs.restaurant_order.call import CallController
-from order_agent.controller.speech import SpokenTextGuard
+from order_agent.jobs.restaurant_order.lines import SpokenTextGuard
 from order_agent.model.rules import ORDER_GOODBYE, OrderSession
 
 NOW = datetime(2026, 11, 23, 19, 30)

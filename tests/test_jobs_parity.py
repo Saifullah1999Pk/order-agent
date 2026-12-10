@@ -28,7 +28,7 @@ from pathlib import Path
 
 from order_agent.jobs.restaurant_order.call import CallController
 from order_agent.controller.nudge import MENU_NUDGE_TEXT, NUDGE_TEXT
-from order_agent.controller.speech import SpokenTextGuard
+from order_agent.jobs.restaurant_order.lines import SpokenTextGuard
 from order_agent.jobs.restaurant_order.toolspecs import PLAN_ORDER_SPEC, TOOL_SPECS
 from order_agent.heads.voice.fast_stt import stt_hint
 from order_agent.jobs.restaurant_order.job import OPENING_TEXT
