@@ -133,7 +133,9 @@ def test_substitute_refused_over_budget_in_menu_mode_lets_the_next_one_in(make_b
     s = OrderSession(make_brief(wanted=[], goal="BBQ dinner", budget_pkr=Decimal("1500")), NOW, listen=True)
     s.agent_said("What do you have in BBQ, and the prices?")
     s.hear("Chicken tikka boti is Rs 720, mutton seekh kabab is Rs 850, chicken tikka is Rs 650.")
-    assert s.plan_order([PlanLine(BOTI, 2, substitutes=("mutton seekh kabab", "chicken tikka"))]).ok
+    s.hear("No delivery fee, no tax and no minimum order.")
+    assert s.set_fees(Decimal("0"), Decimal("0")).ok and s.set_minimum_order(Decimal("0")).ok  # a live plan needs them
+    assert s.plan_order([PlanLine(BOTI, 2, Decimal("720"), substitutes=("mutton seekh kabab", "chicken tikka"))]).ok
     s.agent_said("I'd like two chicken tikka boti.")
     s.hear("Sorry, the chicken tikka boti is finished today.")
     s.agent_said("Then two mutton seekh kabab, please.")

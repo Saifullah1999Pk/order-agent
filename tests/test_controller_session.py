@@ -573,9 +573,12 @@ async def test_controller_brief_follows_plan(make_brief, tmp_path):
     prompt = c.instructions
     c.session.agent_said("What do you have in BBQ, and the prices?")
     c.session.hear("We have chicken tikka boti nine hundred and naan fifty")
+    c.session.hear("No delivery fee, no tax and no minimum order.")
+    assert (await c.perform("set_fees", {"delivery_fee_pkr": 0, "tax_pkr": 0})).ok
+    assert (await c.perform("set_minimum_order", {"minimum_pkr": 0})).ok
     assert c.brief is menu
-    outcome = await c.perform("plan_order", {"items": [{"name": "chicken tikka boti", "quantity": 2},
-                                                       {"name": "naan", "quantity": 4}]})
+    outcome = await c.perform("plan_order", {"items": [{"name": "chicken tikka boti", "quantity": 2, "unit_price_pkr": 900},
+                                                       {"name": "naan", "quantity": 4, "unit_price_pkr": 50}]})
     assert outcome.ok, outcome.message
     assert c.brief is c.session.brief and c.brief is not menu
     assert [(ln.item, ln.quantity) for ln in c.brief.wanted] == [("chicken tikka boti", 2), ("naan", 4)]

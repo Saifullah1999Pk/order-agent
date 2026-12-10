@@ -56,6 +56,10 @@ async def test_nudge_text_by_mode(brief, make_brief, tmp_path):
     assert await _nudge_text(menu) == MENU_NUDGE
     menu.session.agent_said("What do you have in BBQ, and the prices?")
     menu.restaurant_spoke("We have chicken tikka boti nine hundred and naan fifty")
-    outcome = await menu.perform("plan_order", {"items": [{"name": "chicken tikka boti", "quantity": 2}]})
+    menu.restaurant_spoke("No delivery fee, no tax and no minimum order.")
+    assert (await menu.perform("set_fees", {"delivery_fee_pkr": 0, "tax_pkr": 0})).ok
+    assert (await menu.perform("set_minimum_order", {"minimum_pkr": 0})).ok
+    assert await _nudge_text(menu) == MENU_NUDGE  # no plan yet: still ask what they have
+    outcome = await menu.perform("plan_order", {"items": [{"name": "chicken tikka boti", "quantity": 2, "unit_price_pkr": 900}]})
     assert outcome.ok, outcome.message
     assert await _nudge_text(menu) == nudge.NUDGE_TEXT  # after the plan: state your order

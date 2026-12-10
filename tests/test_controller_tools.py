@@ -253,6 +253,8 @@ def menu_session(make_brief):
                      listen=True)
     s.agent_said("What do you have in BBQ, and the prices?")
     s.hear(MENU)
+    s.hear("No delivery fee, no tax and no minimum order.")
+    assert s.set_fees(Decimal("0"), Decimal("0")).ok and s.set_minimum_order(Decimal("0")).ok  # a live plan needs them
     return s
 
 
@@ -268,10 +270,17 @@ async def test_dispatch_plan_order(menu_session, monkeypatch):
         {"name": "naan", "quantity": 4, "unit_price_pkr": None},
         {"name": "raita", "quantity": 1, "optional": "true"},
     ]})
-    assert outcome.ok, outcome.message
     assert seen == [[PlanLine("chicken tikka boti", 2, Decimal("900"), substitutes=("seekh kabab",)),
                      PlanLine("naan", 4), PlanLine("raita", 1, optional=True)]]
     assert type(seen[0][0].quantity) is int and type(seen[0][0].substitutes) is tuple
+    # a live plan needs every price (2026-12-10); with them it is accepted
+    assert not outcome.ok and outcome.message.startswith("Refused: ask the restaurant the price of naan and raita first")
+    outcome = await dispatcher.dispatch("plan_order", {"items": [
+        {"name": "chicken tikka boti", "quantity": 2.0, "unit_price_pkr": "900", "substitutes": ["seekh kabab"]},
+        {"name": "naan", "quantity": 4, "unit_price_pkr": 50},
+        {"name": "raita", "quantity": 1, "unit_price_pkr": 100, "optional": "true"},
+    ]})
+    assert outcome.ok, outcome.message
     assert menu_session.planned
     assert [(ln.item, ln.quantity) for ln in menu_session.brief.wanted] == [
         ("chicken tikka boti", 2), ("naan", 4), ("raita", 1)]

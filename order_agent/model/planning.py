@@ -24,7 +24,7 @@ Must not import rules.py: the rules engine imports this module.
 """
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -388,12 +388,19 @@ def plan_refusal(
     price_lock: Mapping[frozenset[str], tuple[str, Decimal]],
     fees: Decimal = Decimal(0),
     minimum: Decimal | None = None,
+    unknown: Sequence[str] | None = None,
 ) -> str | None:
     """Why a plan is refused, or None to accept it. The rules engine passes its own checks in: `avoid_rule` (the
     brief's avoid rule a name breaks, as add_item checks it), `unheard_price` (the refusal for a price the restaurant
     has not said) and the prices the restaurant already stated (the price lock). `fees` is the delivery fee and tax
     recorded so far (0 until set_fees records them): the budget covers them too. `minimum` is the recorded minimum
-    order (None until set_minimum_order records one): a fully priced plan's required food must reach it."""
+    order (None until set_minimum_order records one): a fully priced plan's required food must reach it.
+
+    `unknown` is None for a session that does not listen (no live-call rules). In a live call it lists which of the
+    delivery fee, tax and minimum order are not known yet: then every line needs the price the restaurant said, and
+    all three must be known, before a plan is accepted, so the budget check covers the whole all-in total before the
+    agent says its order (Saif's live calls 2026-12-10: the agent planned unpriced, said its order, asked prices
+    after, and the budget problems came up only then). Substitutes need no price."""
     if not isinstance(lines, list) or not lines:
         return "Refused: the plan is empty. Choose at least one item the restaurant offered, then call plan_order."
     seen: set[frozenset[str]] = set()
@@ -430,16 +437,46 @@ def plan_refusal(
                     "leave the price out.")
     if all(line.optional for line in lines):
         return "Refused: every item in the plan is optional. Plan at least one item as not optional."
+    if unknown is not None and (refusal := _unknown_refusal([ln.name for ln in lines if ln.unit_price_pkr is None],
+                                                            list(unknown))):
+        return refusal
     # The priced required lines alone; unpriced ones cost something too, so over budget here is over budget for sure.
     cost = sum((ln.quantity * ln.unit_price_pkr for ln in lines if not ln.optional and ln.unit_price_pkr is not None),
                Decimal(0))
-    if fees > 0 and cost + fees > budget:  # scored run 20261210-044437 menu_bundu_khan: planned 2890 + 400 fees > 3000
+    all_in = fees > 0 or unknown is not None  # the fees are known (perhaps none): the total is all-in
+    fee_text = f" and the delivery fee and tax (Rs {fees:f})" if all_in else " before fees"
+    if all_in and cost + fees > budget:  # scored run 20261210-044437 menu_bundu_khan: planned 2890 + 400 fees > 3000
         return (f"Refused: Plan costs Rs {cost + fees:f} with the delivery fee and tax (Rs {fees:f}); your budget is "
                 f"Rs {budget:f}. Choose fewer or cheaper items.")
     if cost > budget:
         return f"Refused: Plan costs Rs {cost:f} before fees; your budget is Rs {budget:f}. Choose fewer or cheaper items."
+    # Optional lines too: dropped after the order was said, they confused the restaurant (live call 20261210-120956).
+    optional = [ln for ln in lines if ln.optional and ln.unit_price_pkr is not None]
+    with_optional = cost + sum((ln.quantity * ln.unit_price_pkr for ln in optional), Decimal(0))
+    if optional and with_optional + fees > budget:
+        names = _join([ln.name for ln in optional])
+        return (f"Refused: Plan costs Rs {with_optional + fees:f} with the optional {names}{fee_text}; your budget is "
+                f"Rs {budget:f}. Drop {names} or choose cheaper items.")
     required = [ln for ln in lines if not ln.optional]
     if minimum and all(ln.unit_price_pkr is not None for ln in required) and cost < minimum:
         return (f"Refused: Plan food is Rs {cost:f}, below the Rs {minimum:f} minimum. Add items the restaurant offered "
                 "to reach it within your budget.")
+    return None
+
+
+def _join(words: list[str]) -> str:
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+
+
+def _unknown_refusal(unpriced: list[str], charges: list[str]) -> str | None:
+    """A live call's plan before the prices or the delivery fee, tax and minimum order are known."""
+    if unpriced and charges:
+        return (f"Refused: ask the restaurant the price of {_join(unpriced)}, and about the {_join(charges)} (one "
+                "question), record them, then call plan_order with the prices they said. Do not say your order yet.")
+    if unpriced:
+        return (f"Refused: ask the restaurant the price of {_join(unpriced)} first, then call plan_order with the prices "
+                "they said. Do not say your order yet.")
+    if charges:
+        return (f"Refused: ask about the {_join(charges)} first (one question), record {'it' if len(charges) == 1 else 'them'}, "
+                "then plan. Do not say your order yet.")
     return None

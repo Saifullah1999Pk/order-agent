@@ -208,6 +208,9 @@ def _closed(state: str, what: str) -> ToolResult:
 PLAN_FIRST = "Refused: Make a plan first: ask what they have, then call plan_order."
 FIXED_ORDER = "Refused: Your order is already fixed by your brief."
 MENU_OVER_BUDGET = "Refused: That is over your budget"  # how a menu-mode over-budget refusal starts (_replan_text)
+# Live call 20261210-121424: a corrected price over budget said to re-plan, and the agent gave up instead.
+REPLAN_BEFORE_GIVING_UP = ("Refused: call plan_order again with cheaper items the restaurant offered before giving up; "
+                           "if nothing fits, end the call.")
 
 
 class OrderSession:
@@ -236,6 +239,7 @@ class OrderSession:
         self._quote_conflict_noted = False  # an over-budget price next to a total within budget: asked once (2026-12-04)
         self._menu = HeardMenu()  # menu mode: the dishes the restaurant offered or affirmed (fed by hear / agent_said)
         self._planned = False  # menu mode: plan_order has been accepted, so brief.wanted is the plan
+        self._replan_refused = False  # menu mode: ending over budget without a re-plan was refused (once per call)
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -557,6 +561,17 @@ class OrderSession:
             items += item.quantity * (locked[1] if locked else item.unit_price_pkr)
         return items + self.delivery_fee_pkr + self.tax_pkr
 
+    def _gives_up_without_replan(self) -> bool:
+        """Menu mode: the last over-budget refusal said to re-plan and plan_order has not been tried since (once per call)."""
+        if not self.brief.menu_mode or self._replan_refused:
+            return False
+        for event in reversed(self.events):
+            if event.tool == "plan_order":
+                return False
+            if not event.ok and event.message.startswith(MENU_OVER_BUDGET):
+                return True
+        return False
+
     def _gives_up_too_early(self) -> bool:
         """Spec 008 FR-002: a live call's order is complete, priced, within budget and above any minimum, and
         confirm_order was never tried (minimum_reachable 20261201-152329 a2, 20261130-123359)."""
@@ -794,6 +809,15 @@ class OrderSession:
         ] if isinstance(lines, list) else lines
         return self._record("plan_order", {"items": items}, self._plan_order(lines))
 
+    def _unknown_charges(self) -> list[str]:
+        """Which of the delivery fee, tax and minimum order are still unknown (confirm_order and, in menu mode,
+        plan_order need them)."""
+        unknown = [label for label, known in (("delivery fee", self._fee_known), ("tax", self._tax_known), ("minimum order", self._minimum_known)) if not known]
+        # Asked in two restaurant turns and still not answered (the restaurant spoke after the second ask): the
+        # restaurant's own total is enough (scored run 3, 20261202-160144: price_drop_optional ignored the tax and minimum
+        # question five times; terse_staff answered every combined fee question with a bare "no.").
+        return [u for u in unknown if not (self._asks.get(u, 0) >= 2 and self._restaurant_lines > self._asked_at.get(u, 0))]
+
     def _unheard_price(self, price: Decimal) -> str | None:
         refusal = self._ungrounded(price, "price")
         return refusal.message if refusal else None
@@ -806,7 +830,8 @@ class OrderSession:
             return _closed(self.state, "the order")
         refusal = plan_refusal(lines, self._menu, self.brief.budget_pkr, self._never_hit, self._unheard_price,
                                self._price_lock, fees=self.delivery_fee_pkr + self.tax_pkr,
-                               minimum=self.minimum_order_pkr)
+                               minimum=self.minimum_order_pkr,
+                               unknown=self._unknown_charges() if self._listen else None)  # live calls: prices and fees first
         if refusal:
             return ToolResult(False, refusal)
         before = {normalise(ln.item): ln.quantity for ln in self.brief.wanted}  # the previous plan, if any
@@ -1139,11 +1164,7 @@ class OrderSession:
         if self._listen and Decimal(minutes) not in self._minutes_said():
             # 75 of 76 successful real confirms used a time the restaurant said; the other was invented (20261130-123059).
             return ToolResult(False, f"Refused: the restaurant has not said {minutes} minutes. Ask them how long delivery will take, then confirm with what they say (the longest end of a range).")
-        unknown = [label for label, known in (("delivery fee", self._fee_known), ("tax", self._tax_known), ("minimum order", self._minimum_known)) if not known]
-        # Asked in two restaurant turns and still not answered (the restaurant spoke after the second ask): the
-        # restaurant's own total is enough (scored run 3, 20261202-160144: price_drop_optional ignored the tax and minimum
-        # question five times; terse_staff answered every combined fee question with a bare "no.").
-        unknown = [u for u in unknown if not (self._asks.get(u, 0) >= 2 and self._restaurant_lines > self._asked_at.get(u, 0))]
+        unknown = self._unknown_charges()
         if self._listen and unknown:  # spec 005 (a live-call rule, like spec 004): fee, tax and minimum known first
             what = ", ".join(unknown[:-1]) + (" and " if len(unknown) > 1 else "") + unknown[-1]
             return ToolResult(False, f"Refused: before confirming, you must know the {what}. Ask the restaurant about the {what} once, in one question, then record each (set_fees, set_minimum_order; use 0 only when they clearly say there is none)." + (" Ask about the delivery fee in its own question, for example: 'Is there a delivery fee, and how much is it?'" if "delivery fee" in unknown else ""))
@@ -1289,6 +1310,9 @@ class OrderSession:
             return ToolResult(False, f'Refused: you have not answered the restaurant since the order was confirmed. Say exactly "{ORDER_GOODBYE}" first, then call end_call again.')
         if outcome == "not_ordered" and self.state == "confirmed":
             return ToolResult(False, "Refused: the order is already confirmed, so it can't end as not_ordered. End with outcome 'ordered'.")
+        if outcome == "not_ordered" and self._gives_up_without_replan():
+            self._replan_refused = True
+            return ToolResult(False, REPLAN_BEFORE_GIVING_UP)
         if outcome == "not_ordered" and self._gives_up_too_early():
             self._give_up_refused = True
             return ToolResult(False, (

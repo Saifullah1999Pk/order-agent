@@ -20,15 +20,22 @@ def _menu_session(make_brief, listen: bool = True, budget: str = "2500") -> Orde
     return s
 
 
+def _no_charges(s: OrderSession) -> OrderSession:
+    """A live plan needs the delivery fee, tax and minimum order known first (2026-12-10): here, none of them."""
+    s.hear("No delivery fee, no tax and no minimum order.")
+    assert s.set_fees(Decimal("0"), Decimal("0")).ok and s.set_minimum_order(Decimal("0")).ok
+    return s
+
+
 def _wanted(s: OrderSession) -> list[tuple[str, int, bool, list[str]]]:
     return [(ln.item, ln.quantity, ln.optional, ln.substitutes) for ln in s.brief.wanted]
 
 
 def test_plan_accepted_sets_wanted(make_brief):
-    s = _menu_session(make_brief)
+    s = _no_charges(_menu_session(make_brief))
     assert not s.planned
     result = s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900"), substitutes=("seekh kabab",)),
-                           PlanLine("naan", 4), PlanLine("raita", 1, optional=True)])
+                           PlanLine("naan", 4, Decimal("50")), PlanLine("raita", 1, Decimal("100"), optional=True)])
     assert result.ok, result.message
     assert result.message == ("Plan accepted. Your order is now: 2 x chicken tikka boti, 4 x naan (optional: 1 x raita). "
                               "Say it to the restaurant, then add each item with add_item.")
@@ -59,8 +66,8 @@ def test_quantity_cap(make_brief):
         assert not result.ok, quantity
         assert "1 to 10" in result.message
         assert not s.planned and s.brief.wanted == []
-    s = _menu_session(make_brief)
-    assert s.plan_order([PlanLine("naan", 10)]).ok
+    s = _no_charges(_menu_session(make_brief))
+    assert s.plan_order([PlanLine("naan", 10, Decimal("50"))]).ok
 
 
 def test_avoid_word_in_item_name(make_brief):
@@ -95,7 +102,7 @@ def test_unheard_dish_refused(make_brief):
 
 
 def test_dish_affirmed_after_asking_can_be_planned(make_brief):
-    s = _menu_session(make_brief)
+    s = _no_charges(_menu_session(make_brief))
     s.agent_said("Do you have chicken karahi?")
     s.hear("Yes, nine hundred, how many?")
     assert s.plan_order([PlanLine("chicken karahi", 1, Decimal("900"))]).ok
@@ -113,22 +120,27 @@ def test_empty_duplicate_and_all_optional_plans_refused(make_brief):
 
 
 def test_plan_over_budget_when_all_priced(make_brief):
-    s = _menu_session(make_brief)
+    s = _no_charges(_menu_session(make_brief))
     result = s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900")), PlanLine("seekh kabab", 1, Decimal("800"))])
     assert not result.ok
-    assert "Plan costs Rs 2600 before fees; your budget is Rs 2500. Choose fewer or cheaper items." in result.message
+    assert ("Plan costs Rs 2600 with the delivery fee and tax (Rs 0); your budget is Rs 2500. Choose fewer or cheaper "
+            "items.") in result.message
     assert not s.planned
-    # optional lines do not count towards the plan's cost
+    # optional lines count too (2026-12-10): dropped after the order was said, they confused the restaurant
     result = s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900")),
                            PlanLine("raita", 10, Decimal("100"), optional=True)])
+    assert not result.ok and "Drop raita or choose cheaper items." in result.message
+    result = s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900")),
+                           PlanLine("raita", 7, Decimal("100"), optional=True)])
     assert result.ok, result.message
 
 
 def test_partly_priced_plan_checks_its_priced_lines(make_brief):
-    s = _menu_session(make_brief)
+    """A session that does not listen may still plan unpriced lines (a live one may not: test_menu_prices_first)."""
+    s = _menu_session(make_brief, listen=False)
     result = s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900")), PlanLine("seekh kabab", 1)])
     assert result.ok, result.message  # 1800 priced, within 2500; the unpriced kabab is not guessed
-    s = _menu_session(make_brief, budget="1500")
+    s = _menu_session(make_brief, listen=False, budget="1500")
     result = s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900")), PlanLine("naan", 4)])
     assert not result.ok
     assert "Plan costs Rs 1800 before fees; your budget is Rs 1500. Choose fewer or cheaper items." in result.message
@@ -158,11 +170,11 @@ def test_fees_allowed_before_plan(make_brief):
 
 
 def test_replan_drops_old_cart_items(make_brief):
-    s = _menu_session(make_brief)
-    assert s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900")), PlanLine("naan", 4)]).ok
+    s = _no_charges(_menu_session(make_brief))
+    assert s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900")), PlanLine("naan", 4, Decimal("50"))]).ok
     assert s.add_item("chicken tikka boti", 2).ok
     assert s.add_item("naan", 4, Decimal("50")).ok
-    result = s.plan_order([PlanLine("seekh kabab", 2, Decimal("800")), PlanLine("naan", 4)])
+    result = s.plan_order([PlanLine("seekh kabab", 2, Decimal("800")), PlanLine("naan", 4, Decimal("50"))])
     assert result.ok, result.message
     assert "chicken tikka boti" in result.message.split("Say it to the restaurant")[1]  # told it was removed
     assert [i.name for i in s.items] == ["naan"]
@@ -244,7 +256,7 @@ def test_replan_keeps_a_minimum_order_top_up(make_brief):
 
 
 def test_price_lock_conflict_refused(make_brief):
-    s = _menu_session(make_brief)
+    s = _no_charges(_menu_session(make_brief))
     s.hear("Sorry, seekh kabab is seven fifty now")
     assert s.plan_order([PlanLine("seekh kabab", 2, Decimal("800"))]).ok
     result = s.plan_order([PlanLine("seekh kabab", 2, Decimal("750"))])
@@ -317,7 +329,7 @@ def _crumble_session(make_brief, never) -> OrderSession:
     s = OrderSession(make_brief(wanted=[], goal="cookies and brownies", never=never), NOW, listen=True)
     s.agent_said("What do you have, and the prices?")
     s.hear(CRUMBLE)
-    return s
+    return _no_charges(s)
 
 
 def test_menu_avoid_stem_inside_dish_words(make_brief):
@@ -325,14 +337,14 @@ def test_menu_avoid_stem_inside_dish_words(make_brief):
     for dish in ("walnut brownie", "peanut butter cookie"):
         result = s.plan_order([PlanLine(dish, 1)])
         assert not result.ok and "'nuts'" in result.message, dish
-    assert s.plan_order([PlanLine("chocolate chip cookie", 2), PlanLine("fudge brownie", 1)]).ok
+    assert s.plan_order([PlanLine("chocolate chip cookie", 2, Decimal("280")), PlanLine("fudge brownie", 1, Decimal("350"))]).ok
 
 
 def test_menu_avoid_whole_word_still_hits(make_brief):
     s = _crumble_session(make_brief, ["chocolate"])
     result = s.plan_order([PlanLine("double chocolate cookie", 1)])
     assert not result.ok and "'chocolate'" in result.message
-    assert s.plan_order([PlanLine("fudge brownie", 2)]).ok
+    assert s.plan_order([PlanLine("fudge brownie", 2, Decimal("350"))]).ok
 
 
 def test_fixed_mode_avoid_is_whole_words_only(make_brief):
