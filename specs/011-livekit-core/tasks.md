@@ -94,12 +94,12 @@ head-neutral helpers to `heads/shared/`, before any LiveKit code. Blocks every l
 
 ### S1a: job interface and restaurant job
 
-- [ ] T005 Write failing tests `tests/test_jobs_interface.py`
+- [x] T005 Write failing tests `tests/test_jobs_interface.py`
   - `test_job_protocol_declares_members` (every member of the data-model.md Job table),
     `test_opening_and_once_line_are_frozen`, `test_tool_outcome_end_defaults_to_none`,
     `test_tool_outcome_payload_unchanged_by_end`. Fail: `order_agent.controller.job` missing.
 
-- [ ] T006 Create `order_agent/controller/job.py` and extend `order_agent/controller/tools.py`
+- [x] T006 Create `order_agent/controller/job.py` and extend `order_agent/controller/tools.py`
   - `Job` Protocol per data-model.md `Job.job_id`, `Job.role`, `Job.opening`, `Job.instructions`, `Job.tool_specs`,
     `Job.dispatch`, `Job.nudge_text`, `Job.heard`, `Job.said`, `Job.spoken_text`, `Job.once_lines`,
     `Job.acknowledgement`, `Job.after_acknowledgement`, `Job.stt_hint`, `Job.build_report`, `Job.dropped_reason`,

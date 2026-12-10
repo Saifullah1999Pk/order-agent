@@ -1,0 +1,101 @@
+"""The Job: what a call is for (spec 011, data-model.md "Job"). The generic CallSession runs any Job.
+
+A job owns the words (instructions, tool specs, nudge and opening text, lines spoken at most once), checks every
+tool call in its own code, and builds its report. The session owns the channel events, the timers, the transcript
+and the end-of-call order. No framework imports here.
+
+The optional members have defaults here, so a job that subclasses Job only writes what it needs. Members beyond
+the data-model table (``said(spoken=)``, ``caller_turn_started``, ``llm_turn_started``, ``bind``) are the events
+the restaurant job already listened to inside CallController; they keep its behaviour identical after the split.
+"""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Literal, Protocol
+
+from order_agent.controller.tools import ToolOutcome
+from order_agent.controller.toolspecs import ToolSpec
+from order_agent.model.report import TranscriptLine
+
+
+@dataclass(frozen=True)
+class Opening:
+    """If nobody speaks within ``wait_secs`` after the channel opens, ``text`` is injected (the agent speaks first)."""
+
+    wait_secs: float
+    text: str
+
+
+@dataclass(frozen=True)
+class OnceLine:
+    """An exact line the agent says at most once, matched sentence by sentence. ``on_said`` runs once the whole line
+    has been said; it returns False when the job ignores it, and then the line may be said (and reported) again."""
+
+    text: str
+    on_said: Callable[[], bool | None] | None = None
+
+
+class Job(Protocol):
+    job_id: str
+    role: Literal["calling", "answering"]
+    opening: Opening | None
+    unavailable_line: str  # spoken without the LLM when the LLM fails for good mid-call
+
+    def instructions(self) -> str: ...
+
+    def tool_specs(self) -> tuple[ToolSpec, ...]: ...
+
+    async def dispatch(self, tool: str, arguments: Mapping | None) -> ToolOutcome:
+        """Check and run one tool call. Never raises; an unknown tool is a refusal. A successful ending sets
+        ``ToolOutcome.end``."""
+        ...
+
+    def nudge_text(self) -> str: ...
+
+    def heard(self, text: str) -> None:
+        """A final line from the caller (the restaurant on a restaurant call)."""
+        ...
+
+    def said(self, text: str, *, spoken: bool = True) -> None:
+        """A sentence the agent actually spoke (``spoken``), or the agent's whole turn as written to the transcript
+        (``spoken=False``)."""
+        ...
+
+    def build_report(
+        self, outcome: str, reason: str, transcript: list[TranscriptLine], started_at: datetime, ended_at: datetime
+    ) -> Any:
+        """The job's report (a pydantic model); the session writes it once."""
+        ...
+
+    def dropped_reason(self) -> str: ...
+
+    def result_message(self, report: Any) -> dict: ...
+
+    # --- optional members, with their defaults
+
+    def spoken_text(self, sentence: str) -> str:
+        """Per-job spoken-text hook after the generic filter; "" drops the sentence."""
+        return sentence
+
+    def once_lines(self) -> tuple[OnceLine, ...]:
+        return ()
+
+    def acknowledgement(self, tools: list[str], call_over: bool) -> str | None:
+        return None
+
+    def after_acknowledgement(self, text: str) -> str:
+        return text
+
+    def stt_hint(self) -> str | None:
+        return None
+
+    def caller_turn_started(self) -> None:
+        """The caller's turn started (before their line is final)."""
+
+    def llm_turn_started(self) -> None:
+        """An LLM generation started (also each re-run after tool results)."""
+
+    def bind(self, end_after_line: Callable[[str, str], bool]) -> None:
+        """Called once by the session: ``end_after_line(outcome, reason)`` ends the call after the line just said
+        (False when the call has already ended or cannot be hung up)."""

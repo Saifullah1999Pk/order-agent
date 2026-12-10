@@ -21,6 +21,7 @@ class ToolOutcome:
     message: str
     run_llm: bool = True  # False only for a successful end_call
     ended: bool = False  # True once the call has ended
+    end: tuple[str, str] | None = None  # (outcome, reason): a successful ending in the job's own words (spec 011)
 
     def as_payload(self) -> dict:
         return {"ok": self.ok, "message": self.message}
