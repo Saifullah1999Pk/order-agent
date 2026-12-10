@@ -27,5 +27,6 @@ generically, so a new job (Stage 2 help line) needs no page change (SC-004).
 - Amounts are strings; field limits equal the server's validators (`GoalInput` for the restaurant job).
 - `fields` may be empty (help line: pick a restaurant, see its menu, press Call).
 - Field `type` is one of `text`, `number`, `list`, `time`; unknown types are shown as text.
-- The restaurant job builds this from `restaurant_for_page()` (moved to `heads/shared/`, unchanged output), so the
+- The restaurant job builds this from `restaurant_for_page()` (moved to `jobs/restaurant_order/page.py`, unchanged output;
+  `heads/voice/page_routes.py` re-exports it, since a job may not import a head), so the
   Pipecat page's `/api/restaurants` keeps its exact shape.

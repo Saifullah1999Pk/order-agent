@@ -8,7 +8,9 @@ Docs were fetched as markdown (`<page>.md`). A spike (`AgentSession` in text mod
 
 Dependency check: `uv pip compile` of today's `pyproject.toml` dependencies plus `livekit-agents[google,silero]==1.9.1`
 and `livekit-api==2.0.1` resolves (openai 3.66, google-genai 3.9.0, numpy 2.5, onnxruntime 1.32). Wheels exist for
-win_amd64 and manylinux aarch64 (Oracle Ampere) for `livekit`, `livekit-local-inference`, `livekit-blingfire`.
+win_amd64 and manylinux aarch64 for `livekit`, `livekit-local-inference`, `livekit-blingfire`. Correction (2026-12-10):
+the Oracle trial server is x86_64 (AMD EPYC, VM.Standard.E5.Flex, 4 vCPU, 16 GB), not ARM; the manylinux x86_64
+wheels are re-checked by a linux x86_64 resolution in tasks.md (Stage 1 dependency task).
 
 ---
 
@@ -226,8 +228,10 @@ win_amd64 and manylinux aarch64 (Oracle Ampere) for `livekit`, `livekit-local-in
   the same public API, so tests change import paths only.
 - **Pipecat rewiring, zero behaviour change**: `pipeline.py`, `tools.py`, `hooks.py`, `acknowledge.py`, `bridge.py`
   and `http_api/store.py` import from the new places; the frames, order of events and texts are identical. Head-
-  neutral helpers (call slot, call request, page data, hint-echo/phantom filters, clause split, Gemini probe) move to
-  `heads/shared/` with re-exports from their old modules. Gate: full unit suite, `replay_calls.py` with no
+  neutral helpers (call slot, call-request time/brief helpers, hint-echo/phantom filters, clause split, Gemini probe)
+  move to `heads/shared/` with re-exports from their old modules; the pure restaurant page data
+  (`restaurant_for_page`) and request parsing (`menu_request`) move into `jobs/restaurant_order/`, because the job
+  registry needs them and a job may not import a head (analysis C1). Gate: full unit suite, `replay_calls.py --base main` with no
   differences, one scored Pipecat run (15 scenarios) matching the last baseline.
 - **Help line's price guard**: the job's `spoken_text(sentence) -> str` hook (run after the generic filter, per
   sentence, in both heads) drops a sentence stating an amount that is not a price or fee in that restaurant file, and
@@ -244,9 +248,12 @@ win_amd64 and manylinux aarch64 (Oracle Ampere) for `livekit`, `livekit-local-in
 
 ## Open items
 
+O5 (added by analysis G1): which free alternative TTS provider proves FR-006's voice swap; resolved in Stage 3
+(tasks T095), recorded as R18.
+
 | # | Item | Impact | Resolution path |
 |---|------|--------|-----------------|
 | O1 | Whether `session.say("Okay.")` from inside a tool plays before the follow-up reply or queues behind it | "Okay." could come late (presentation only; scored runs keep it off) | Stage 1 test with a scripted LLM; else `with_filler(delay=0)`, else ack off on LiveKit |
 | O2 | Gemini 3.5 flash-lite tool calling through the LiveKit plugin (thought signatures, developer role) not yet run live | SC-001 risk | First Stage 1 text-mode scenario (`happy_path`) before the 15-scenario run; fallback model as today |
-| O3 | v1-mini turn detector accuracy and CPU time on Pakistani English and the 4-vCPU ARM server | SC-003 risk | Measured in Saif's live calls; `ORDER_AGENT_TURN=vad` fallback |
+| O3 | v1-mini turn detector accuracy and CPU time on Pakistani English and the 4-vCPU x86 (AMD EPYC) server | SC-003 risk | Measured in Saif's live calls; `ORDER_AGENT_TURN=vad` fallback |
 | O4 | Whether Cloud signup asks for a card | Saif's action; Build plan hard-caps usage, so no surprise bill | Saif signs up when Stage 1 offline tests pass; sets a usage alert if a card is asked |

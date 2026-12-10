@@ -29,7 +29,7 @@ switching + stack comparison. Research: [research.md](research.md).
 **Testing**: pytest + pytest-asyncio; no network in unit tests (fake LLM stream, fake LiveKit API client, in-memory
 callbacks); `replay_calls.py` offline replay; `run_suite.py` scored runs (Pipecat and `--stack livekit` text mode)
 
-**Target Platform**: Windows 11 (dev, first-class), Ubuntu 24.04 arm64 Oracle trial server (4 vCPU, 16 GB);
+**Target Platform**: Windows 11 (dev, first-class), Ubuntu 24.04 x86_64 Oracle trial server (AMD EPYC, VM.Standard.E5.Flex, 4 vCPU, 16 GB);
 LiveKit Cloud Build plan or local `livekit-server --dev`
 
 **Project Type**: voice agent service: headless core + two voice heads + web app serving pages and APIs
@@ -50,7 +50,7 @@ Pipecat, LiveKit or web framework
 
 | Principle / constraint | Gate | Pre-design | Post-design |
 |---|---|---|---|
-| I Headless MVC | controller and jobs import no framework; heads thin; dependencies inward (heads → jobs → controller → model) | PASS | PASS: `tests/architecture.py` gains layers `jobs`, `heads/livekit`, `heads/shared`; bridge is a pure event translation (contracts/job-interface.md) |
+| I Headless MVC | controller and jobs import no framework; heads thin; dependencies inward (heads → jobs → controller → model) | PASS | PASS (after analysis C1: the registry's page data and request parsing moved from `heads/shared` into `jobs/restaurant_order`): `tests/architecture.py` gains layers `jobs`, `heads/livekit`, `heads/shared`; bridge is a pure event translation (contracts/job-interface.md) |
 | II LLM talks, code decides | every tool call validated in code; refusals explain; Decimal money | PASS | PASS: tools stay `Job.dispatch`; help-line answers via a lookup tool + a code-level spoken price guard (Decision 4); MCP tools would go through job validators, not LiveKit's native MCP (R17) |
 | III Test-first | RED → GREEN; refactor keeps suite green without weakening; test edits have reasons; no network in unit tests | PASS | PASS: Stage 1a gate (full suite + replay + scored run); test diffs limited to import paths ("module moved") |
 | IV Evidence over judgement | report checks override judges; simulator/quota faults labelled; numbers trace to evidence | PASS | PASS: `--stack livekit` reuses `check_report_full`, `settle_*`, same judge; comparison from committed logs |
@@ -108,11 +108,13 @@ order_agent/
 ├── jobs/                              [S1a] new layer
 │   ├── registry.py                    job descriptors (page data, request parsing, factory)
 │   ├── restaurant_order/              call.py (CallController façade), job.py, dispatcher.py, toolspecs.py,
-│   │                                  prompt.py, acknowledge.py, lines.py, result.py, hint.py   (moved, unchanged logic)
+│   │                                  prompt.py, acknowledge.py, lines.py, result.py, hint.py,
+│   │                                  page.py (restaurant_for_page), request.py (menu_request)   (moved, unchanged logic)
 │   └── help_line/                     [S2] job.py, tools.py (lookup_menu), guard.py (spoken prices), report.py
 ├── heads/
-│   ├── shared/                        [S1b] framework-free: call_slot.py, call_request.py, restaurants_page.py,
-│   │                                  hearing.py (echo/phantom), clauses.py, gemini_probe.py (old modules re-export)
+│   ├── shared/                        [S1b] framework-free: call_slot.py, call_request.py (karachi_now, briefs),
+│   │                                  hearing.py (echo/phantom), clauses.py, gemini_probe.py (old modules re-export;
+│   │                                  page data and request parsing live in jobs/restaurant_order, see analysis C1)
 │   ├── voice/                         Pipecat head [S1a] import rewiring only; page unchanged
 │   ├── http_api/                      [S1a] store.py import rewiring only
 │   └── livekit/                       [S1c] new head
@@ -121,7 +123,7 @@ order_agent/
 │       ├── bridge.py, hooks.py        events → CallSession; inject / hangup
 │       ├── tools.py                   ToolSpec → raw_schema tool, ToolOutcome → ToolResult
 │       ├── local_stt.py, local_tts.py Whisper STT, Kokoro TTS + clause tokenizer
-│       ├── session_factory.py         AgentSession from Settings [S3: STT/TTS/turn provider switches]
+│       ├── session_factory.py         AgentSession from Settings [S1c: turn switch, O3 fallback; S3: STT/TTS provider switches]
 │       ├── latency.py, callbacks.py   turn-latency lines; call-start/end client
 │       ├── textmode.py                room-less text session for SC-001
 │       ├── web.py                     join pass, /livekit page, /api/livekit/jobs, internal callbacks (livekit.api only)
@@ -139,8 +141,9 @@ tests/                                 test_jobs_*.py, test_livekit_*.py, test_j
 split + Pipecat/HTTP rewiring (zero behaviour change, gate A in quickstart), **S1b** head-neutral helpers to
 `heads/shared/` (still zero change), **S1c** LiveKit head, web parts, generic page, text-mode suite (gate B).
 **S2** touches only `jobs/help_line/`, `model/menu_lookup.py`, the registry and tests (SC-004 diff check).
-**S3** adds provider settings, the Groq STT option with LiveKit's `stt.FallbackAdapter` to local Whisper, and
-`compare_stacks.py`. Deploy files stay in `oracle-tools/` (off GitHub).
+**S3** adds provider settings, the Groq STT option with LiveKit's `stt.FallbackAdapter` to local Whisper, one
+free alternative TTS option (chosen in Stage 3 from the pinned LiveKit plugins, recorded as research R18, with
+`tts.FallbackAdapter` to Kokoro; FR-006 voice swap, analysis G1), and `compare_stacks.py`. Deploy files stay in `oracle-tools/` (off GitHub).
 
 ## Key design points
 
@@ -164,7 +167,7 @@ split + Pipecat/HTTP rewiring (zero behaviour change, gate A in quickstart), **S
 ## Risks and open items
 
 Open items O1-O4 in research.md (say-ordering of "Okay.", Gemini tool calling through the plugin, v1-mini accuracy
-on the ARM server, Cloud signup card). Other risks: two voice frameworks in one venv (resolution verified; pin both);
+on the 4-vCPU x86 server, Cloud signup card). Other risks: two voice frameworks in one venv (resolution verified; pin both);
 tests that monkeypatch `controller.session.write_report` keep working because `session.py` still calls
 `write_report`; LiveKit `max_tool_steps` raised to 10 (default 3 would cut plan + add rounds).
 

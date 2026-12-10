@@ -125,7 +125,7 @@ A developer switches the speech recogniser or voice to another provider by chang
   - the data the page shows before the call.
 
   The core and voice head MUST NOT contain job-specific rules.
-- **FR-004**: The job interface MUST support both the calling role (agent speaks first, works toward a goal, ends the call itself) and the answering role (caller speaks first, agent answers, caller ends the call). This feature MUST include the restaurant help-line demo job for the answering role.
+- **FR-004**: The job interface MUST support both the calling role (agent speaks first, works toward a goal, ends the call itself) and the answering role (caller speaks first, agent answers, caller ends the call: when the caller says goodbye the agent says one closing line and ends the call with outcome "answered"; if the caller hangs up first, the report has outcome "call dropped" and still records the questions asked). This feature MUST include the restaurant help-line demo job for the answering role.
 - **FR-005**: The agent MUST be able to end the call itself when the job says so: after its goodbye line, a successful order, or a refused order. The page MUST receive the call result before the call closes and show it as it does today.
 - **FR-006**: By default, speech recognition and the agent's voice MUST run on free local models, as today. The language model MUST use the free-tier key already in use. Swapping the recogniser or the voice for another provider MUST need only a settings change.
 - **FR-007**: Choosing between the hosted media service and a local development server MUST need only a settings change.

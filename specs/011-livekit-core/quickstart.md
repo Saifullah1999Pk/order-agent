@@ -17,7 +17,8 @@ Secrets stay in `.env`; this guide names variables only.
 
 1. `uv run pytest -q` → same pass count as `main`, no test assertions changed; diffs in tests
    are import paths only (each file listed in the PR with the reason "module moved").
-2. `uv run python replay_calls.py` → "no differences" for every saved call.
+2. `uv run python replay_calls.py --base main` → `0 act differently` and `0 on one side only` for every saved call
+   (without `--base main` it compares the working tree with HEAD, which is vacuous once the split is committed).
 3. `uv run python run_suite.py --attempts 1` → 15 scenarios, same results by hand as the last baseline
    (simulator/quota faults labelled as today).
 
@@ -50,6 +51,7 @@ Secrets stay in `.env`; this guide names variables only.
 ## Stage 3 gate: provider switching and comparison
 
 1. `ORDER_AGENT_STT=groq` (needs `GROQ_API_KEY`) → restart agent → a call still works; set back to `local`.
+   Then `ORDER_AGENT_TTS=<R18 provider>` → restart → the opening line is spoken by that provider; set back to `local`.
 2. Saif's four scripted calls on both pages, then `uv run python compare_stacks.py --pipecat <logs> --livekit <logs>`
    → markdown with median and worst wait per stage and each call's outcome; SC-003 passes if the LiveKit median
    caller-stop → agent-speech wait is at most 10% above Pipecat's.

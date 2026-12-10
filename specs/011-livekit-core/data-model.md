@@ -26,7 +26,7 @@ What a call is for. Implemented by `RestaurantOrderJob` (Stage 1) and `HelpLineJ
 | `unavailable_line` | `str` | fixed line spoken (no LLM) when the LLM fails for good mid-call |
 | `result_message(report)` | `dict` | page card, see contracts/page-agent-messages.md |
 
-Validation: a job never imports a framework, a head or `config`; every tool call is checked by its own code
+Validation: a job and the registry never import a framework, a head (incl. `heads/shared`) or `config`; every tool call is checked by its own code
 (Principle II). Adding a job = a new package under `jobs/` + one registry entry; no edit to `controller/`, heads or
 pages (SC-004).
 
@@ -42,8 +42,8 @@ returns `False` when ignored (the line may be said again), as `SpokenTextGuard` 
 | Field | Type | Rule |
 |---|---|---|
 | `job_id`, `title` | `str` | shown in the page's job picker |
-| `page_data(now)` | `dict` | pre-call data, schema in contracts/page-data.md |
-| `parse_request(body, now)` | `CallRequest` | `ValueError` with a plain message when invalid (restaurant: today's `menu_request`) |
+| `page_data(now)` | `dict` | pre-call data, schema in contracts/page-data.md (restaurant: `restaurant_for_page`, moved to `jobs/restaurant_order/page.py`) |
+| `parse_request(body, now)` | `CallRequest` | `ValueError` with a plain message when invalid (restaurant: today's `menu_request`, moved to `jobs/restaurant_order/request.py`) |
 | `create(request, now, settings_view)` | `Job` | builds the job for one call |
 
 `CallRequest`: `{job_id: str, choice_id: str, fields: dict}`. Restaurant: `choice_id` = restaurant id, `fields` =
@@ -97,7 +97,8 @@ active --call-end | 15 min cap (room gone)--> idle (slot released)
 
 ## HelpLineReport (`jobs/help_line/report.py`, Stage 2)
 
-`outcome: Literal["answered", "call_dropped"]`, `reason`, `restaurant_id`, `lookups: list[Lookup]`,
+`outcome: Literal["answered", "call_dropped"]` (`answered`: the caller said goodbye and the agent closed with `end_call`;
+`call_dropped`: the caller hung up first, lookups kept; spec FR-004), `reason`, `restaurant_id`, `lookups: list[Lookup]`,
 `blocked_sentences: list[str]`, `transcript`, `started_at`, `ended_at`.
 `Lookup(query: str, found: bool, item: str | None, price_pkr: Decimal | None, at: datetime)`.
 "Questions asked" = `lookups` + transcript (spec Decision 4). Pure lookup logic lives in `model/menu_lookup.py`.
