@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 1595 passing |
+| Unit tests | 1608 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -248,13 +248,14 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/model/rules.py` | Model | The rules engine; every tool call is checked here |
 | `order_agent/model/report.py` | Model | The per-call report (JSON and plain-English summary) |
 | `order_agent/controller/job.py` | Controller | The `Job` interface (what a call is for: words, tool checks, report), `Opening` and `OnceLine` (spec 011) |
-| `order_agent/controller/session.py` | Controller | `CallController`: one conversation, independent of the channel |
+| `order_agent/controller/session.py` | Controller | `CallSession`: one conversation, independent of the channel and of the job (timers, transcript, report written once, end-of-call order) |
 | `order_agent/controller/tools.py` | Controller | Framework-free tool dispatch over the rules engine |
 | `order_agent/controller/toolspecs.py` | Controller | The tool definitions the LLM sees |
 | `order_agent/controller/prompt.py` | Controller | The agent's instructions, built from the brief |
 | `order_agent/controller/nudge.py` | Controller | When to nudge the agent after an empty reply |
 | `order_agent/controller/acknowledge.py` | Controller | When to say a short "Okay." (a turn that starts with a tool call, after the restaurant said something worth noting: a price, fee, total or time, a "no fee/tax/minimum", or "sold out"; once per restaurant turn) and dropping a filler-only or doubled "Okay," right after it |
 | `order_agent/controller/speech.py` | Controller | Before speech: drops code- or log-like text and repeats of the over-budget goodbye line; spells phone numbers digit by digit |
+| `order_agent/jobs/restaurant_order/call.py` | Restaurant job | `CallController`: the restaurant call's old public API, now `CallSession` + `RestaurantOrderJob` |
 | `order_agent/jobs/restaurant_order/job.py` | Restaurant job | `RestaurantOrderJob`: the restaurant call's words, tool checks (incl. the same-turn repeat guard), "Okay." policy, goodbye lines and report |
 | `order_agent/jobs/restaurant_order/lines.py` | Restaurant job | The goodbye lines (each said at most once) and the outcome each ends the call with |
 | `order_agent/jobs/restaurant_order/hint.py` | Restaurant job | The local Whisper prompt (item names) |

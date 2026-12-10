@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from order_agent.controller.session import CallController
+from order_agent.jobs.restaurant_order.call import CallController
 from order_agent.model.brief import WantedLine
 
 NOW = datetime(2026, 11, 23, 19, 30)

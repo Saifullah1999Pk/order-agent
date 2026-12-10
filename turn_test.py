@@ -108,7 +108,7 @@ def respond(brief: OrderBrief, lines: list[tuple[str, str]], *, max_rounds: int 
     import tempfile
     from pathlib import Path
 
-    from order_agent.controller import CallController
+    from order_agent.jobs.restaurant_order.call import CallController
 
     with tempfile.TemporaryDirectory() as tmp:
         controller = CallController(brief, reports_dir=Path(tmp), now=brief.call_time)

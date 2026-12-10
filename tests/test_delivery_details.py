@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import pytest
 
-from order_agent.controller import CallController
+from order_agent.jobs.restaurant_order.call import CallController
 from order_agent.controller.speech import SpokenTextGuard
 from order_agent.model.rules import OrderSession
 

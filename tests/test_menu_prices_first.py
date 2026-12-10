@@ -322,7 +322,7 @@ def test_no_prices_goodbye_ends_the_call_in_code(make_brief, tmp_path):
     import asyncio
     import json
 
-    from order_agent.controller import CallController
+    from order_agent.jobs.restaurant_order.call import CallController
     from order_agent.controller.speech import SpokenTextGuard
     from order_agent.model.rules import NO_PRICES_GOODBYE
 

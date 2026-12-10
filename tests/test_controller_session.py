@@ -8,7 +8,8 @@ import pytest
 
 from order_agent.controller.nudge import MAX_NUDGES, NUDGE_DELAY_SECS, NUDGE_TEXT
 from order_agent.controller.prompt import build_system_prompt
-from order_agent.controller.session import CallController, NudgeDecision, ToolOutcome
+from order_agent.controller.session import NudgeDecision, ToolOutcome
+from order_agent.jobs.restaurant_order.call import CallController
 from order_agent.controller.toolspecs import TOOL_SPECS
 from order_agent.controller.tools import ToolOutcome as ToolsToolOutcome
 from order_agent.model.report import TranscriptLine
@@ -539,8 +540,9 @@ async def test_attach_hooks_after_finish_is_accepted_and_inert(brief, tmp_path):
 
 
 def test_package_exports_public_api():
-    import order_agent.controller as pkg
-    from order_agent.controller.session import CallController, CallHooks, NudgeDecision
+    import order_agent.jobs.restaurant_order.call as pkg
+    from order_agent.controller.session import CallHooks, NudgeDecision
+    from order_agent.jobs.restaurant_order.call import CallController
     from order_agent.controller.tools import ToolOutcome
 
     assert pkg.CallController is CallController

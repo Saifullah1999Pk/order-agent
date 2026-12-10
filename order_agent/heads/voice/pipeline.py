@@ -6,7 +6,7 @@ Whisper STT (Groq first, local hedge) -> Gemini LLM (with order tools) -> local 
 from loguru import logger
 
 from order_agent.config import Settings, load_settings, pick_model
-from order_agent.controller import CallController
+from order_agent.jobs.restaurant_order.call import CallController
 from order_agent.controller.speech import SpokenTextGuard
 from order_agent.heads.voice.clause_tts import ClauseKokoroTTSService
 from order_agent.heads.voice.acknowledge import attach_acknowledgement

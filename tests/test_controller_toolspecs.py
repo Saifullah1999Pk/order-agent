@@ -3,7 +3,7 @@ import json
 from dataclasses import asdict
 
 from order_agent.controller.toolspecs import TOOL_SPECS, ToolSpec
-from order_agent.controller import CallController
+from order_agent.jobs.restaurant_order.call import CallController
 from order_agent.heads.voice.tools import build_tools
 
 NAMES = ["add_item", "set_price", "remove_item", "set_fees", "set_minimum_order", "confirm_order", "end_call"]

@@ -134,7 +134,7 @@ head-neutral helpers to `heads/shared/`, before any LiveKit code. Blocks every l
     `hint.py` holds `stt_hint` moved from `order_agent/heads/voice/fast_stt.py`, which re-exports it;
     `unavailable_line` is one new fixed line (used only by the LiveKit head's LLM-failure path).
 
-- [ ] T011 Write failing tests `tests/test_controller_call_session.py` (with an in-test `FakeJob`) and `tests/test_jobs_restaurant_facade.py`
+- [x] T011 Write failing tests `tests/test_controller_call_session.py` (with an in-test `FakeJob`) and `tests/test_jobs_restaurant_facade.py`
   - Session: `test_opening_injects_job_opening_text_after_wait`, `test_no_opening_when_job_opening_is_none`
     (guarantee 2), `test_tool_end_sends_reply_then_report_then_hangup`, `test_report_written_once_under_concurrent_ends`,
     `test_once_line_end_path_ends_call`, `test_drop_writes_call_dropped_with_job_reason`,
@@ -147,7 +147,7 @@ head-neutral helpers to `heads/shared/`, before any LiveKit code. Blocks every l
     `agent_spoke`, `acknowledgement`, `after_acknowledgement`, `tool_specs`, `nudge_text`, `opening_text`,
     `finished`), `test_call_controller_is_session_plus_restaurant_job`.
 
-- [ ] T012 Split `order_agent/controller/session.py` into `CallSession` and add the façade `order_agent/jobs/restaurant_order/call.py`
+- [x] T012 Split `order_agent/controller/session.py` into `CallSession` and add the façade `order_agent/jobs/restaurant_order/call.py`
   - `CallSession` per data-model.md `CallSession.job`, `CallSession.transcript`, `CallSession.started_at`,
     `CallSession.report`, `CallSession.report_path`, `CallSession.finished` and its state transitions; it still calls
     `write_report` from `session.py` (existing monkeypatches keep working). The FR-009 same-turn repeat guard, goodbye
