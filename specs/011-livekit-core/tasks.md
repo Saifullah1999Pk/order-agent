@@ -212,11 +212,11 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 
 ### Dependencies, config and shared job parts
 
-- [ ] T021 [US1] Write failing tests `tests/test_dependencies.py`
+- [x] T021 [US1] Write failing tests `tests/test_dependencies.py`
   - `test_pipecat_pin_unchanged` (`pipecat-ai==1.17.0` in `pyproject.toml`), `test_livekit_packages_pinned`
     (`livekit-agents[google,silero]==1.9.1`, `livekit-api==2.0.1`).
 
-- [ ] T022 [US1] Add the LiveKit dependencies to `pyproject.toml` and `uv.lock`
+- [x] T022 [US1] Add the LiveKit dependencies to `pyproject.toml` and `uv.lock`
   - `uv add "livekit-agents[google,silero]==1.9.1" "livekit-api==2.0.1"` (research R0/dependency check). Then
     resolve for the Oracle trial server, which is x86_64 (AMD EPYC, VM.Standard.E5.Flex), not ARM:
     `uv pip compile pyproject.toml --python-version 3.12 --python-platform x86_64-manylinux_2_28` and for

@@ -9,6 +9,8 @@ dependencies = [
     "python-dotenv",
     "fastapi==0.165.0",
     "uvicorn==0.54.0",
+    "livekit-agents[google,silero]==1.9.1",
+    "livekit-api==2.0.1",
 ]
 
 [dependency-groups]

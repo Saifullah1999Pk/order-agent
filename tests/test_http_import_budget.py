@@ -1,8 +1,8 @@
-"""FR-007: importing the HTTP head loads no speech or Pipecat modules."""
+"""FR-007: importing the HTTP head loads no speech, Pipecat or LiveKit modules."""
 import subprocess
 import sys
 
-FORBIDDEN = ["pipecat", "torch", "faster_whisper", "kokoro", "google.genai", "openai"]
+FORBIDDEN = ["pipecat", "livekit", "torch", "faster_whisper", "kokoro", "google.genai", "openai"]
 
 _SCRIPT = """
 import json, sys
