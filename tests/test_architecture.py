@@ -177,7 +177,7 @@ def test_no_imports_of_legacy_shims():
     assert offenders == []
 
 
-NEW_LAYERS = {"heads/livekit"}  # spec 011: its directory arrives in later tasks (jobs/ arrived in T010)
+NEW_LAYERS: set[str] = set()  # spec 011: new layers wait here until their directory exists (jobs/ arrived in T010, heads/livekit in T024)
 
 
 def test_new_layers_list_shrinks_as_directories_arrive():

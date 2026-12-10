@@ -223,11 +223,11 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
     `x86_64-pc-windows-msvc`; both resolve with wheels for `livekit`, `livekit-blingfire` and the local turn-detector
     runtime. `uv run pytest -q` green, incl. `tests/test_http_import_budget.py` (the HTTP head must not pull LiveKit).
 
-- [ ] T023 [P] [US1] Write failing test `tests/test_livekit_page.py::test_vendor_module_present_and_licensed`
+- [x] T023 [P] [US1] Write failing test `tests/test_livekit_page.py::test_vendor_module_present_and_licensed`
   - `order_agent/heads/livekit/page/vendor/livekit-client.esm.mjs` exists, has no remote imports; `LICENSES.txt` names
     livekit-client 2.26.3 and Apache-2.0.
 
-- [ ] T024 [P] [US1] Vendor `livekit-client` 2.26.3 `dist/livekit-client.esm.mjs` into
+- [x] T024 [P] [US1] Vendor `livekit-client` 2.26.3 `dist/livekit-client.esm.mjs` into
   `order_agent/heads/livekit/page/vendor/livekit-client.esm.mjs` with `order_agent/heads/livekit/page/vendor/LICENSES.txt` (research R8).
 
 - [ ] T025 [P] [US1] Write failing tests in `tests/test_config.py`
