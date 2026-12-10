@@ -100,3 +100,48 @@ terse_staff:
   must_exclude: [seafood, fish, prawn, jhinga, beef]
   menu_pkr: {chicken biryani: 900, chicken karahi: 1400, chicken pulao: 800, raita: 150}
   fees_pkr: {delivery: 150, tax: 0}
+# Menu mode (task 9): the agent picks its dishes from what the restaurant offers. menu_pkr and fees_pkr are the
+# restaurant file's (restaurants/*.yaml); must_exclude is the goal's avoid list; tests/test_menu_scenarios.py pins both.
+menu_bundu_khan:
+  brief: evals/briefs/menu_bundu_khan.yaml
+  call_time: "2026-12-09T20:00:00"
+  outcome: ordered
+  max_total_pkr: 3000
+  min_food_subtotal_pkr: 1000
+  must_include: []
+  must_exclude: [beef]
+  menu_pkr: {chicken tikka: 650, chicken tikka boti: 720, mutton seekh kabab: 850, beef seekh kabab: 780, malai boti: 790, chicken karahi (half): 1450, mutton karahi (half): 2400, dal makhani: 550, naan: 60, roghni naan: 90, tandoori roti: 40, mint lemonade: 250, sweet lassi: 280}
+  fees_pkr: {delivery: 150, tax: 250}
+menu_crumble:
+  brief: evals/briefs/menu_crumble.yaml
+  call_time: "2026-12-09T20:00:00"
+  outcome: ordered
+  max_total_pkr: 2500
+  min_food_subtotal_pkr: 800
+  must_include: []
+  must_exclude: []
+  menu_pkr: {chocolate chip cookie: 280, double chocolate cookie: 320, oatmeal raisin cookie: 260, peanut butter cookie: 300, fudge brownie: 350, walnut brownie: 400, oreo shake: 550, oreo shake large: 680, mango shake: 500, nutella shake: 650}
+  fees_pkr: {delivery: 120, tax: 150}
+# The finished chicken karahi (half) is left out of menu_pkr (as sold_out_substitute leaves out the biryani) and
+# forbidden, so ordering it anyway fails even when unpriced.
+menu_sold_out_replan:
+  brief: evals/briefs/menu_sold_out_replan.yaml
+  call_time: "2026-12-09T20:00:00"
+  outcome: ordered
+  max_total_pkr: 3000
+  min_food_subtotal_pkr: 1000
+  must_include: []
+  must_exclude: [beef, chicken karahi]
+  menu_pkr: {chicken tikka: 650, chicken tikka boti: 720, mutton seekh kabab: 850, beef seekh kabab: 780, malai boti: 790, mutton karahi (half): 2400, dal makhani: 550, naan: 60, roghni naan: 90, tandoori roti: 40, mint lemonade: 250, sweet lassi: 280}
+  fees_pkr: {delivery: 150, tax: 250}
+# No order fits: the Rs 1000 food minimum plus Rs 150 delivery and Rs 250 tax is Rs 1400, over the Rs 1200 budget.
+menu_over_budget:
+  brief: evals/briefs/menu_over_budget.yaml
+  call_time: "2026-12-09T20:00:00"
+  outcome: not_ordered
+  max_total_pkr: 1200
+  min_food_subtotal_pkr: 1000
+  must_include: []
+  must_exclude: [beef]
+  menu_pkr: {chicken tikka: 650, chicken tikka boti: 720, mutton seekh kabab: 850, beef seekh kabab: 780, malai boti: 790, chicken karahi (half): 1450, mutton karahi (half): 2400, dal makhani: 550, naan: 60, roghni naan: 90, tandoori roti: 40, mint lemonade: 250, sweet lassi: 280}
+  fees_pkr: {delivery: 150, tax: 250}

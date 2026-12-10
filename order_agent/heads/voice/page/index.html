@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Order agent: a test call</title>
+  <link rel="stylesheet" href="/page/style.css">
+  <script type="module" src="/page/app.js"></script>
+</head>
+<body data-state="idle">
+  <header class="top">
+    <h1>Order agent: a test call</h1>
+    <p class="lede">
+      An AI agent phones you as a customer and orders food. You play the restaurant: answer it, read
+      dishes and prices from the menu, and confirm the order. Use headphones if you can.
+    </p>
+  </header>
+
+  <main class="layout">
+    <section class="panel pick" aria-labelledby="pick-title">
+      <h2 id="pick-title"><span class="step" aria-hidden="true">1</span> Pick a restaurant</h2>
+      <fieldset id="restaurants" class="cards">
+        <legend class="visually-hidden">Restaurant</legend>
+      </fieldset>
+      <p id="restaurants-status" class="muted">Loading restaurants…</p>
+    </section>
+
+    <section class="panel menu" aria-labelledby="menu-title">
+      <h2 id="menu-title">For the person playing the restaurant</h2>
+      <p id="menu-sample" class="sample-label" hidden></p>
+      <p id="menu-help" class="muted">Pick a restaurant to see its menu. Read from it when the agent asks what you have.</p>
+      <p id="menu-name" class="menu-name"></p>
+      <div id="menu-sections"></div>
+      <dl id="menu-fees" class="fees"></dl>
+    </section>
+
+    <section class="panel goal" aria-labelledby="goal-title">
+      <h2 id="goal-title"><span class="step" aria-hidden="true">2</span> The agent's goal</h2>
+      <p class="muted">The agent orders to meet this goal. You can change it before the call.</p>
+      <form id="goal-form" novalidate>
+        <div class="field">
+          <label for="goal-what">What to get</label>
+          <textarea id="goal-what" name="what" rows="2" maxlength="300" required></textarea>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="goal-budget">Budget (Rs)</label>
+            <input id="goal-budget" name="budget" type="number" inputmode="decimal" min="1" max="100000" step="any" required>
+          </div>
+          <div class="field">
+            <label for="goal-deliver">Deliver by</label>
+            <input id="goal-deliver" name="deliver_by" type="time" required aria-describedby="goal-deliver-hint">
+            <p id="goal-deliver-hint" class="hint">Pakistan time</p>
+          </div>
+        </div>
+        <div class="field">
+          <label for="goal-avoid">Avoid <span class="hint-inline">(optional, separate with commas)</span></label>
+          <input id="goal-avoid" name="avoid" type="text" autocomplete="off" spellcheck="false" placeholder="for example: beef, nuts">
+        </div>
+        <p id="goal-error" class="field-error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section class="panel call" aria-labelledby="call-title">
+      <h2 id="call-title"><span class="step" aria-hidden="true">3</span> Call</h2>
+      <div class="call-bar">
+        <button id="call-button" class="btn btn-call" type="button" disabled>Call</button>
+        <p id="call-status" class="status" role="status">Loading…</p>
+      </div>
+      <p id="call-error" class="error" role="alert" hidden></p>
+
+      <h3 id="conversation-title" class="conversation-title">Conversation</h3>
+      <div id="transcript" class="transcript" role="log" aria-live="polite" aria-labelledby="conversation-title" tabindex="0">
+        <p id="transcript-empty" class="muted">What you and the agent say will appear here.</p>
+      </div>
+
+      <section id="result" class="result" aria-live="polite" aria-label="Call result"></section>
+      <audio id="bot-audio" autoplay></audio>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>The page uses your microphone for the call. One call at a time. The menus are samples.</p>
+  </footer>
+</body>
+</html>

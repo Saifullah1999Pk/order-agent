@@ -19,7 +19,7 @@ def _success(path: Path) -> str:
 
 
 def test_all_scenarios_share_one_courtesy_clause():
-    assert len(SCENARIOS) == 11
+    assert len(SCENARIOS) == 15  # 11 fixed-order + 4 menu-mode (task 9)
     assert len({_success(p) for p in SCENARIOS}) == 1
 
 

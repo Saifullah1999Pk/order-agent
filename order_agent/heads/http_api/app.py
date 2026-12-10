@@ -95,6 +95,8 @@ def create_app(
         brief = body.brief if body.brief is not None else _load_named_brief(body.brief_name)
         if body.call_time is not None:
             brief = brief.model_copy(update={"call_time": body.call_time})
+        if brief.menu_mode:
+            raise InvalidRequest("Menu-mode briefs (a goal instead of a list) are voice-only for now.")
         store: SessionStore = app.state.store
         # One reports folder per session: report files are named by start second, so two
         # sessions begun in the same second would otherwise overwrite each other.

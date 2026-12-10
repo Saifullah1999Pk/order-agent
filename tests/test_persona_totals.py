@@ -66,8 +66,16 @@ def problems(name: str, persona: str, expected) -> list[str]:
     return found
 
 
+def _fixed_order(expectations) -> dict:
+    """The fixed-order scenarios (a `wanted` list). Menu-mode ones add up from the menu instead of a Totals line,
+    because the agent picks its own dishes: see tests/test_menu_scenarios.py."""
+    from order_agent.model.brief import load_brief
+
+    return {n: e for n, e in expectations.items() if not load_brief(Path(__file__).parent.parent / e.brief).menu_mode}
+
+
 def test_every_persona_has_a_totals_line_and_every_figure_is_right():
-    expectations = load_expected()
+    expectations = _fixed_order(load_expected())
     assert len(expectations) == 11
     for name, expected in expectations.items():
         assert problems(name, _persona(name), expected) == []
@@ -148,7 +156,7 @@ ALL_SCENARIOS = sorted(p.stem for p in SCENARIO_DIR.glob("*.yaml"))
 
 
 def test_every_persona_says_totals_already_include_delivery():
-    missing = [name for name in ALL_SCENARIOS if NO_DOUBLE_FEE not in _persona(name)]
+    missing = [name for name in _fixed_order(load_expected()) if NO_DOUBLE_FEE not in _persona(name)]
     assert missing == []
 
 
@@ -165,9 +173,9 @@ def test_totals_rows_never_exceed_the_brief_outside_the_minimum_scenarios():
     from order_agent.model.brief import load_brief
     from order_agent.model.matching import match_line
 
-    expectations = load_expected()
+    expectations = _fixed_order(load_expected())
     found = []
-    for name in ALL_SCENARIOS:
+    for name in expectations:
         if name in MINIMUM_FOOD_PKR:
             continue
         brief = load_brief(Path(__file__).parent.parent / expectations[name].brief)

@@ -97,7 +97,7 @@ def test_guard_reports_spoken_sentences_but_not_dropped_ones():
 def test_pipeline_reports_spoken_sentences_to_the_controller():
     from order_agent.heads.voice import pipeline
 
-    src = inspect.getsource(pipeline.run_bot)
+    src = inspect.getsource(pipeline.run_call)
     assert "on_spoken=controller.agent_spoke" in src
 
 

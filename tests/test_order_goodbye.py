@@ -130,7 +130,7 @@ async def test_the_closing_line_before_confirming_does_not_end_the_call(brief, t
 def test_pipeline_wires_the_closing_line_to_the_controller():
     from order_agent.heads.voice import pipeline
 
-    assert "on_order_goodbye=controller.order_goodbye_said" in inspect.getsource(pipeline.run_bot)
+    assert "on_order_goodbye=controller.order_goodbye_said" in inspect.getsource(pipeline.run_call)
 
 
 async def test_the_closing_line_and_end_call_together_write_one_ordered_report(brief, tmp_path):

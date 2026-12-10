@@ -1,0 +1,2 @@
+# Third-party bundles: keep their bytes exactly as downloaded (no line-ending changes).
+* -text

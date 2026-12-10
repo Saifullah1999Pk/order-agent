@@ -87,3 +87,28 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         required=["outcome", "reason"],
     ),
 )
+
+
+# Menu mode only (CallController.tool_specs adds it): the agent turns what the restaurant offered into its order.
+PLAN_ORDER_SPEC = ToolSpec(
+    name="plan_order",
+    description="Set your order from what the restaurant has offered, once you know what they have that fits your goal, the price of each item you choose, and the delivery fee, tax and minimum order; before you say your order and before add_item. Use each name exactly as the restaurant said it, with the price the restaurant said for it. Call it again to change the plan.",
+    properties={
+        "items": {
+            "type": "array",
+            "description": "Every item of your order, each once, with its full quantity.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Item name exactly as the restaurant said it."},
+                    "quantity": {"type": "integer", "description": "How many, from 1 to 10."},
+                    "unit_price_pkr": {"type": "number", "description": "Price of one unit in PKR, exactly as the restaurant said it. Needed for every item: ask the restaurant first."},
+                    "optional": {"type": "boolean", "description": "True if your goal does not need this item: it is dropped first if the order does not fit."},
+                    "substitutes": {"type": "array", "items": {"type": "string"}, "description": "Dishes the restaurant mentioned that you would take instead if this item is unavailable, best first."},
+                },
+                "required": ["name", "quantity"],
+            },
+        },
+    },
+    required=["items"],
+)

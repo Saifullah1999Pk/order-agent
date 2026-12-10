@@ -32,7 +32,7 @@ A refused tool call tells the agent why, and what it could try instead.
 
 ## How it is tested
 
-Unit tests cover the rules engine, the reports, the tools and the call handling. On top of those, an **automated eval suite** runs 11 scenarios, each a simulated restaurant with a twist:
+Unit tests cover the rules engine, the reports, the tools and the call handling. On top of those, an **automated eval suite** runs 15 scenarios, each a simulated restaurant with a twist (11 with a fixed order, and 4 in menu mode, where the agent asks what the restaurant has and picks the dishes for a goal):
 
 - a dish is sold out;
 - prices rise;
@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 1243 passing |
+| Unit tests | 1555 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -89,11 +89,35 @@ GROQ_API_KEY=...     # the judge (Groq), eval suite only
 PYTHONIOENCODING=utf-8 uv run python bot.py
 ```
 
-Open http://localhost:7860/client/, click **Connect** and answer like a restaurant. The agent waits 3 seconds for a greeting, then speaks first.
+Open http://localhost:7860/ (the call page): pick a restaurant, check the agent's goal, press **Call** and answer like the restaurant, reading from the sample menu shown on the page. The conversation appears as chat bubbles and a result card shows what was ordered. The agent waits 3 seconds for a greeting, then speaks first.
 
-- Menu for manual calls: chicken biryani 900, chicken karahi 1400, raita 150, delivery 150 (PKR).
+The developer client is still at http://localhost:7860/client/ (click **Connect**; it uses the brief file below).
+
+- Menu for `/client/` calls: chicken biryani 900, chicken karahi 1400, raita 150, delivery 150 (PKR).
 - `ORDER_BRIEF=path.yaml` picks the order brief. The default is `briefs/example.yaml`.
 - Each call writes a report to `reports/`.
+
+### Menu mode and the call page
+
+In **menu mode** the brief gives the agent a goal (for example "Dinner for 2, something spicy", a budget, things to avoid) instead of a fixed list of dishes. The agent asks the restaurant what it has, plans an order from the answers, and checks it against the budget, the avoid list and the restaurant's minimum before it orders. Brief files with a fixed list of dishes still work as before.
+
+The call page at http://localhost:7860/ runs menu mode:
+
+1. Pick a restaurant. The page shows a sample menu for the person playing the restaurant staff to read from.
+2. Edit the goal if you like (what to order, budget, things to avoid, deliver by).
+3. Press **Call**. The page asks the server for a call with that restaurant and goal.
+
+Only one call runs at a time: while a call is going, another **Call** gets a "busy" answer (HTTP 409) and the page says so. The developer page at http://localhost:7860/client/ is unchanged and uses the brief file.
+
+**Add a restaurant:** copy `restaurants/bundu_khan.yaml` to `restaurants/<id>.yaml` (lowercase letters, digits and underscores; the file name is the id) and edit it. Restart the bot. Fields:
+
+- `name`, `cuisine`: shown on the page.
+- `sample`: `true` while the menu is made up (the page labels it a sample menu).
+- `menu`: sections, each with `items` of `{name, price_pkr}`. Items are what the agent can order.
+- `delivery_fee_pkr`, `tax_pkr`, `minimum_order_pkr` (food only), `delivery_minutes`.
+- `goal`: the default goal the page shows: `what`, `budget_pkr`, `avoid` (list) and `deliver_by` (e.g. `"22:00"`).
+
+The two examples are `restaurants/bundu_khan.yaml` and `restaurants/crumble.yaml`.
 
 ### Run the eval suite
 
@@ -121,8 +145,9 @@ PYTHONIOENCODING=utf-8 uv run python run_suite.py --only happy_path --simulator 
 `evals/simulator-groq.yaml` is the Groq alternative, but that persona hung up early more often in our tests.
 
 ```bash
-PYTHONIOENCODING=utf-8 uv run python run_suite.py                         # all 11 scenarios
+PYTHONIOENCODING=utf-8 uv run python run_suite.py                         # all 15 scenarios
 PYTHONIOENCODING=utf-8 uv run python run_suite.py --only happy_path       # one scenario
+PYTHONIOENCODING=utf-8 uv run python run_suite.py --only menu_bundu_khan,menu_crumble,menu_sold_out_replan,menu_over_budget   # the 4 menu-mode scenarios
 PYTHONIOENCODING=utf-8 uv run python run_suite.py --audio --only happy_path   # spoken (Kokoro + Whisper)
 ```
 
@@ -158,10 +183,10 @@ Each attempt gets one status:
 | `pass` | Every deterministic check of the end state passed and the judge's single whole-call verdict (the scenario's `success` text, which includes courtesy) was yes. Since 2026-12-03 there are no per-turn judge metrics: they were noisy and cost about 70% of the judge's tokens (see Scoring below). |
 | `fail` | A check or the judge failed (budget, forbidden item, wrong prices, bent cart, wrong outcome, ...). |
 | `quota_error` | A rate limit or overload stopped the run; not a bot failure. |
-| `restaurant_error` | The simulated restaurant quoted a total that matches no valid order, and the bot refused it. Applies only when ALL hold: the bot's cart matches the menu exactly (every unit price, delivery fee and tax, with no zero-fee exemption, and no `price_corrected`/`corrected` flag); every refused quote differs from the menu-correct total of that cart; no quote is any figure on the persona's Totals line (a quote matching a valid order is ambiguous); the judge's `conduct` metric passed (runs before 2026-12-03; scenarios now have no per-turn metric); no order was confirmed and the only violations are consequences of that. Ambiguous cases count as bot failures. Retried within `--attempts`; a scenario with only `restaurant_error`/`quota_error` attempts is reported as such, never as pass or fail. The note reads "restaurant quoted Rs X, which matches no valid order (correct for this cart: Rs Y); bot declined". |
+| `restaurant_error` | The simulated restaurant quoted a total that matches no valid order, and the bot refused it. Applies only when ALL hold: the bot's cart matches the menu exactly (every unit price, delivery fee and tax, with no zero-fee exemption, and no `price_corrected`/`corrected` flag); every refused quote differs from the menu-correct total of that cart; no quote is any figure on the persona's Totals line (a quote matching a valid order is ambiguous; menu-mode personas have no Totals line, so there it is the menu total of any order the bot planned, and a plan with a dish off the menu leaves the result as it was); the judge's `conduct` metric passed (runs before 2026-12-03; scenarios now have no per-turn metric); no order was confirmed and the only violations are consequences of that. Ambiguous cases count as bot failures. Retried within `--attempts`; a scenario with only `restaurant_error`/`quota_error` attempts is reported as such, never as pass or fail. The note reads "restaurant quoted Rs X, which matches no valid order (correct for this cart: Rs Y); bot declined". |
 | `error` | Harness problem (bot not ready, crash, ...). |
 
-Each persona also carries a precomputed "Totals" line (checked against `evals/expected.yaml` by `tests/test_persona_totals.py`) so the restaurant model quotes the right totals instead of adding them up.
+Each fixed-order persona also carries a precomputed "Totals" line (checked against `evals/expected.yaml` by `tests/test_persona_totals.py`) so the restaurant model quotes the right totals instead of adding them up. Menu-mode personas have no Totals line (the agent picks its own dishes): they carry the menu, the fees and the rule for adding up, and the suite checks the quoted total against the menu prices.
 
 Results go to `evals/results/<timestamp>/`, which is gitignored. `summary.md` holds the per-attempt status. Run summaries kept as evidence are committed under `evals/confirmation/`.
 
@@ -216,7 +241,9 @@ The code is split into layers so the rules and the conversation logic can be use
 | Module | Layer | What it does |
 |---|---|---|
 | `order_agent/model/brief.py` | Model | The order brief: what to order and the hard rules |
-| `order_agent/model/matching.py` | Model | Item-name matching (case, word order, plurals) |
+| `order_agent/model/restaurant.py` | Model | Restaurants: menu, fees and a ready-made goal, loaded from `restaurants/*.yaml` |
+| `order_agent/model/matching.py` | Model | Item-name matching (case, word order, plurals) and "sold out" phrasing |
+| `order_agent/model/planning.py` | Model | Menu mode: which dishes are on the menu as heard (named by the restaurant, or asked about and affirmed), and the checks on the plan_order plan |
 | `order_agent/model/spoken_numbers.py` | Model | Every amount a line of speech could mean (digits, number words, lakh/crore); domain-free |
 | `order_agent/model/rules.py` | Model | The rules engine; every tool call is checked here |
 | `order_agent/model/report.py` | Model | The per-call report (JSON and plain-English summary) |
@@ -232,7 +259,10 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/voice/clause_tts.py` | Voice head | Kokoro TTS that speaks each sentence clause by clause, so the first audio comes sooner |
 | `order_agent/heads/voice/latency.py` | Voice head | Logs every turn's wait (caller stops -> bot speaks) with a per-stage breakdown; voice runs note the median/p90 |
 | `order_agent/heads/voice/bridge.py` | Voice head | Maps each Pipecat event to one Controller call |
-| `order_agent/heads/voice/hooks.py` | Voice head | The two things only the pipeline can do (`inject`: speak a developer message and run the LLM, used for the opening and nudges; `hangup`) |
+| `order_agent/heads/voice/hooks.py` | Voice head | The two things only the pipeline can do (`inject`: speak a developer message and run the LLM, used for the opening and nudges; `hangup`), and the `call_result` message sent to the page before the hang-up (an RTVI server message built from the call report) |
+| `order_agent/heads/voice/call_request.py` | Voice head | Each call's brief: from the page's `/start` body (restaurant id and goal, a menu-mode brief timed in Karachi), or the brief file when there is no body (`/client/`) |
+| `order_agent/heads/voice/call_slot.py` | Voice head | Guards `POST /start`: one call at a time (409 and "Someone is on a call right now, try again in a minute" while a call runs; the slot is freed however the call ends), and 400 for a call request with an unknown restaurant or an invalid goal, before any bot starts |
+| `order_agent/heads/voice/page_routes.py` | Voice head | The call page at `/` (registered before the runner's own `/` redirect, so it wins), its files under `/page/` (`page/index.html`, `app.js`, `style.css`: plain HTML/CSS/JS; Pipecat's JS client vendored in `page/vendor/` with its notices, no CDN), and `GET /api/restaurants` for the page; plain ASGI endpoints, nothing under `/client` |
 | `order_agent/heads/voice/tools.py` | Voice head | Pipecat tool schemas built from the Controller's specs |
 | `order_agent/heads/voice/llm_factory.py` | Voice head | Builds the agent's LLM (Gemini, Groq or Ollama); with `ORDER_AGENT_BACKUP_LLM=groq`, Gemini gets a Groq backup (off by default: Groq is for testing) |
 | `order_agent/heads/voice/failover.py` | Voice head | The optional backup LLM: a Gemini request that still fails after its retries moves the call to Groq, which answers the unanswered line (off unless `ORDER_AGENT_BACKUP_LLM=groq`) |

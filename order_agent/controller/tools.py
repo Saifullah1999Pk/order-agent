@@ -11,6 +11,7 @@ from decimal import Decimal, InvalidOperation
 
 from loguru import logger
 
+from order_agent.model.planning import PlanLine
 from order_agent.model.rules import OrderSession
 
 
@@ -102,6 +103,33 @@ def _readback(arguments: dict, key: str) -> list[tuple[str, int]] | None:
     return pairs
 
 
+_BAD_PLAN = "'items' must be a list of items, each with a name and a quantity."
+
+
+def _substitutes(entry: dict, name: str) -> tuple[str, ...]:
+    """A plan line's substitutes; absent means none. Anything but a list of non-empty texts is refused."""
+    value = entry.get("substitutes")
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(s, str) and s.strip() for s in value):
+        raise _BadArgument(f"the substitutes of '{name}' must be a list of item names, or left out.")
+    return tuple(value)
+
+
+def _plan(arguments: dict, key: str) -> list[PlanLine]:
+    """plan_order's items as PlanLine values. The quantity range, names and prices are the session's to check."""
+    value = arguments.get(key)
+    if not isinstance(value, list) or not all(isinstance(entry, dict) for entry in value):
+        raise _BadArgument(_BAD_PLAN)
+    lines = []
+    for entry in value:
+        name = _text(entry, "name")
+        lines.append(PlanLine(name=name, quantity=_whole(entry, "quantity"),
+                              unit_price_pkr=_optional_money(entry, "unit_price_pkr"),
+                              optional=_flag(entry, "optional"), substitutes=_substitutes(entry, name)))
+    return lines
+
+
 def _refusal(exc: _BadArgument) -> ToolOutcome:
     return ToolOutcome(ok=False, message=f"Refused: {exc}")
 
@@ -121,6 +149,7 @@ class ToolDispatcher:
                 lambda a: (_text(a, "name"), _money(a, "unit_price_pkr"), _flag(a, "price_corrected")),
                 session.set_price,
             ),
+            "plan_order": (lambda a: (_plan(a, "items"),), session.plan_order),
             "remove_item": (lambda a: (_text(a, "name"),), session.remove_item),
             "set_fees": (
                 lambda a: (_optional_money(a, "delivery_fee_pkr"), _optional_money(a, "tax_pkr"), _flag(a, "corrected")),

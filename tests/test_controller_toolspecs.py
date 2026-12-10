@@ -46,3 +46,27 @@ def test_confirm_order_has_optional_restaurant_items_array():
     assert prop["items"]["properties"] == {"name": {"type": "string"}, "quantity": {"type": "integer"}}
     assert prop["items"]["required"] == ["name", "quantity"]
     assert spec.required == ["quoted_total_pkr", "delivery_minutes"]
+
+
+def _menu_brief(make_brief):
+    from decimal import Decimal
+    return make_brief(wanted=[], goal="BBQ dinner for two", restaurant="Bundu Khan", budget_pkr=Decimal("3000"))
+
+
+def test_plan_spec_only_in_menu_mode(brief, make_brief, tmp_path):
+    from order_agent.controller.toolspecs import PLAN_ORDER_SPEC
+
+    fixed = CallController(brief, reports_dir=tmp_path)
+    assert fixed.tool_specs() == TOOL_SPECS
+    assert "plan_order" not in [t.name for t in build_tools(fixed).standard_tools]
+
+    menu = CallController(_menu_brief(make_brief), reports_dir=tmp_path)
+    assert menu.tool_specs() == TOOL_SPECS + (PLAN_ORDER_SPEC,)
+    schemas = {t.name: t for t in build_tools(menu).standard_tools}
+    assert schemas["plan_order"].properties == PLAN_ORDER_SPEC.properties
+    assert PLAN_ORDER_SPEC.name == "plan_order" and PLAN_ORDER_SPEC.required == ["items"]
+    entry = PLAN_ORDER_SPEC.properties["items"]["items"]
+    assert entry["required"] == ["name", "quantity"]
+    assert set(entry["properties"]) == {"name", "quantity", "unit_price_pkr", "optional", "substitutes"}
+    assert entry["properties"]["substitutes"] == {"type": "array", "items": {"type": "string"},
+                                                  "description": entry["properties"]["substitutes"]["description"]}

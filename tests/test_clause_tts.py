@@ -61,4 +61,4 @@ def test_each_piece_is_synthesised_in_turn():
 def test_the_pipeline_uses_the_clause_voice():
     from order_agent.heads.voice import pipeline
 
-    assert "ClauseKokoroTTSService(" in inspect.getsource(pipeline.run_bot)
+    assert "ClauseKokoroTTSService(" in inspect.getsource(pipeline.run_call)

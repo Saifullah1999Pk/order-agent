@@ -135,3 +135,14 @@ def test_readback_refusal_has_an_escape(make_brief):
     s = _cart(make_brief)
     r = s.confirm_order(Decimal("2200"), 45, restaurant_items=[("raita", 3)])
     assert "If they will not correct it, end the call as not_ordered." in r.message
+
+
+def test_es_plural_readback_matches(make_brief):
+    """Final review #1: a read-back of "oreo shakes" matches the cart's "oreo shake"."""
+    brief = make_brief(wanted=[WantedLine(item="oreo shake", quantity=2), WantedLine(item="chocolate chip cookie", quantity=1)])
+    s = OrderSession(brief, NOW)
+    assert s.add_item("oreo shake", 2, Decimal("550")).ok
+    assert s.add_item("chocolate chip cookies", 1, Decimal("280")).ok
+    assert s.set_fees(Decimal("100"), Decimal("0")).ok
+    r = s.confirm_order(Decimal("1480"), 45, restaurant_items=[("Oreo Shakes", 2), ("chocolate chip cookie", 1)])
+    assert r.ok, r.message

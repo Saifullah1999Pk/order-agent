@@ -117,7 +117,7 @@ def test_call_time_overrides(client):
         {"brief_name": "example", "brief": {}},
         {"brief_name": "does_not_exist"},
         {"brief_name": "../example"},
-        {"brief_name": "..\example"},
+        {"brief_name": r"..\example"},
         {"brief": {"customer_name": "only a name"}},
     ],
 )
@@ -469,3 +469,13 @@ async def test_actions_on_ended_session_do_not_affect_other(reports_dir):
         assert [i["name"] for i in rep_b["items"]] == ["chicken karahi"]
         rep_a = (await c.get(f"/sessions/{a}/report")).json()["report"]
         assert rep_a["items"] == [] and rep_a["outcome"] == "not_ordered"
+
+
+def test_http_rejects_menu_mode(client):
+    brief = _brief_dict()
+    brief["wanted"] = []
+    brief["goal"] = "dinner for two"
+    r = client.post("/sessions", json={"brief": brief})
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "validation_error"
+    assert "voice-only for now" in r.json()["error"]["message"]

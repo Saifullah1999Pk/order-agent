@@ -14,9 +14,9 @@ from typing import Literal, Protocol
 from loguru import logger
 
 from order_agent.controller.acknowledge import Acknowledger
-from order_agent.controller.nudge import NUDGE_DELAY_SECS, NUDGE_TEXT, NudgeScheduler, NudgeTracker
+from order_agent.controller.nudge import MENU_NUDGE_TEXT, NUDGE_DELAY_SECS, NUDGE_TEXT, NudgeScheduler, NudgeTracker
 from order_agent.controller.prompt import build_system_prompt
-from order_agent.controller.toolspecs import TOOL_SPECS, ToolSpec
+from order_agent.controller.toolspecs import PLAN_ORDER_SPEC, TOOL_SPECS, ToolSpec
 from order_agent.controller.tools import ToolDispatcher, ToolOutcome
 from order_agent.model.brief import OrderBrief
 from order_agent.model.matching import normalise
@@ -54,7 +54,6 @@ class CallController:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         now = now if now is not None else datetime.now()
-        self.brief = brief
         self.reports_dir = reports_dir
         self.session = OrderSession(brief, now, listen=True, clock=datetime.now)  # spec 004: numbers must be ones the restaurant said
         self.transcript: list[TranscriptLine] = []
@@ -76,15 +75,26 @@ class CallController:
         self._nudge_scheduler = NudgeScheduler(self._fire_nudge, delay=nudge_delay_secs, sleep=sleep)
 
     @property
+    def brief(self) -> OrderBrief:
+        """The session's brief: in menu mode an accepted plan replaces it, so read it here, never keep a copy."""
+        return self.session.brief
+
+    @property
     def instructions(self) -> str:
         return build_system_prompt(self.brief)
+
+    @property
+    def nudge_text(self) -> str:
+        """The empty-turn nudge: in menu mode before a plan there is no order to state yet."""
+        return MENU_NUDGE_TEXT if self.brief.menu_mode and not self.session.planned else NUDGE_TEXT
 
     @property
     def opening_text(self) -> str:
         return OPENING_TEXT
 
     def tool_specs(self) -> tuple[ToolSpec, ...]:
-        return TOOL_SPECS
+        """plan_order reaches the LLM only in menu mode; a fixed-list call keeps exactly the old tools."""
+        return TOOL_SPECS + (PLAN_ORDER_SPEC,) if self.brief.menu_mode else TOOL_SPECS
 
     def add_line(self, role: Literal["agent", "restaurant"], text: str) -> None:
         self.transcript.append(TranscriptLine(role=role, text=text, at=datetime.now()))
@@ -226,6 +236,11 @@ class CallController:
         after itemising (audio run 20261130-140214 looped to max duration). Code ends the call as not_ordered."""
         self._end_after_goodbye_line("the restaurant's total did not match its own prices: the agent told the restaurant it would not order")
 
+    def no_prices_goodbye_said(self) -> None:
+        """Menu mode: the agent has said the exact goodbye for prices the restaurant could not make clear (a total
+        only, a bundle, a garbled price), so no plan could be made. Code ends the call as not_ordered."""
+        self._end_after_goodbye_line("no clear prices: the agent told the restaurant it would not order")
+
     def order_goodbye_said(self) -> bool:
         """The agent has said the exact closing line after a confirmed order (spec 009): code ends the call as ordered.
 
@@ -285,13 +300,13 @@ class CallController:
             logger.warning("Empty assistant turn, nudging the LLM")
             if self._hooks is not None and not self.finished:
                 self._nudge_scheduler.schedule()
-        return NudgeDecision(nudge=nudge, delay_secs=self._nudge_delay_secs)
+        return NudgeDecision(nudge=nudge, text=self.nudge_text, delay_secs=self._nudge_delay_secs)
 
     async def _fire_nudge(self) -> None:
         # Runs after a pause so the nudge does not land in the same per-minute quota window.
         # The hooks are read now, not at construction, so late attachment loses nothing.
         if self._hooks is not None and not self.finished:
-            await self._hooks.inject(NUDGE_TEXT)
+            await self._hooks.inject(self.nudge_text)  # read now: a plan made meanwhile changes it
 
     def channel_opened(self) -> None:
         """Start the opening timer: if nobody speaks first, the agent opens the call."""

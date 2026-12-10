@@ -9,6 +9,8 @@ from collections.abc import Awaitable, Callable
 
 MAX_NUDGES = 2
 NUDGE_TEXT = "You said nothing. Continue the call: answer the restaurant or state your order."
+# Menu mode before a plan: "state your order" would push the agent to name a dish the restaurant has not offered.
+MENU_NUDGE_TEXT = NUDGE_TEXT.replace("or state your order", "or ask what they have that fits your goal")
 
 
 def should_nudge(

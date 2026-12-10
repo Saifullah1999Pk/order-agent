@@ -11,8 +11,9 @@ from math import ceil
 from decimal import Decimal
 from typing import Literal
 
-from order_agent.model.brief import OrderBrief
-from order_agent.model.matching import match_line, normalise
+from order_agent.model.brief import OrderBrief, WantedLine
+from order_agent.model.matching import clauses, match_line, mentions_unavailable, normalise  # mentions_unavailable: re-exported
+from order_agent.model.planning import HeardMenu, PlanLine, plan_refusal
 from order_agent.model.spoken_numbers import amounts_in
 
 
@@ -52,6 +53,11 @@ def _say(amount: Decimal) -> str:
 # asking for fewer than its brief; an exact line to repeat is easier for a small model to follow.
 OVER_BUDGET_GOODBYE = "I'm sorry, that is over my budget, so I won't order today. Thank you, goodbye."
 END_OVER_BUDGET = f'say exactly "{OVER_BUDGET_GOODBYE}" and call end_call with outcome not_ordered'
+# Menu mode (review fix 2026-12-10): a price the restaurant cannot make clear (a total only, "two for 1700", speech to
+# text "8 50") would stall the plan forever. The exact line lets code end the call, like the over-budget goodbye.
+NO_PRICES_GOODBYE = "I'm sorry, I can't get clear prices, so I won't order today. Thank you, goodbye."
+# An agent line asking a price ("How much is one mutton seekh kabab?"), for counting how often an item's price was asked.
+_PRICE_QUESTION = re.compile(r"\b(?:how\s+much|prices?|costs?|rates?|kitne|kitna|kitni)\b", re.I)
 # A total that still does not match after the restaurant was asked to itemise (audio run 20261130-140214: the bot
 # asked again and again until max duration). The exact line lets code end the call, like the over-budget goodbye.
 MISMATCH_GOODBYE = "I'm sorry, the total does not match the prices you gave, so I won't order today. Thank you, goodbye."
@@ -116,16 +122,6 @@ _HOUR_PHRASES = (
     (re.compile(r"\b(?:an?|one)\s+hour\s+and\s+a\s+half\b|\b(?:one|1)\s+and\s+a\s+half\s+hours?\b|\b1\.5\s*hours?\b", re.I), Decimal(90)),
     (re.compile(r"\b(?:an?|one|1)\s+hour\b", re.I), Decimal(60)),
 )
-# The restaurant saying an item is unavailable (live check 20261202-150619: the bot removed its required, available
-# biryani to match the restaurant's mistaken version of the order).
-_UNAVAILABLE = re.compile(
-    r"\b(?:sold\s+out|not\s+available|unavailable|(?:don'?t|do\s+not|doesn'?t|does\s+not)\s+have|out\s+of|finished|"
-    r"no\s+more|(?:is|are)n'?t\s+available|ran\s+out|run\s+out)\b",
-    re.I,
-)
-# Where one statement about availability ends and the next (often an offer) begins; a comma does not split, so
-# "we don't have biryani or karahi" keeps both items unavailable.
-_CLAUSE_SPLIT = re.compile(r"[.?!;]+|\b(?:but|however|although|though|only|instead)\b|\bwe\s+(?:have|['’]?ve\s+got|can\s+(?:give|offer|do|make))\b", re.I)
 _HOURS = re.compile(
     r"\b(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(and\s+a\s+half\s+)?hours?\b", re.I
 )
@@ -182,11 +178,6 @@ def none_said_in(text: str) -> set[str]:
     return out
 
 
-def mentions_unavailable(text: str) -> bool:
-    """Whether a line says something is sold out or not available ("biryani is finished today")."""
-    return bool(_UNAVAILABLE.search(text))
-
-
 _FILLERS = re.compile(r"^\s*(?:(?:um+|uh+|er+|ah+|hmm+|well|so)\b[\s,.!]*)+", re.I)  # "Um, no." (noise replay)
 
 
@@ -218,6 +209,15 @@ def _closed(state: str, what: str) -> ToolResult:
     return ToolResult(False, f"Refused: the order is already {state}; {what} can no longer change.")
 
 
+# Menu mode (a goal instead of a fixed list): the cart tools wait for an accepted plan_order.
+PLAN_FIRST = "Refused: Make a plan first: ask what they have, then call plan_order."
+FIXED_ORDER = "Refused: Your order is already fixed by your brief."
+MENU_OVER_BUDGET = "Refused: That is over your budget"  # how a menu-mode over-budget refusal starts (_replan_text)
+# Live call 20261210-121424: a corrected price over budget said to re-plan, and the agent gave up instead.
+REPLAN_BEFORE_GIVING_UP = ("Refused: call plan_order again with cheaper items the restaurant offered before giving up; "
+                           "if nothing fits, end the call.")
+
+
 class OrderSession:
     def __init__(self, brief: OrderBrief, now: datetime, listen: bool = False, clock: Callable[[], datetime] | None = None):
         self.brief = brief
@@ -242,6 +242,11 @@ class OrderSession:
         self._silent_end_refused = False  # spec 009 FR-003: refused once, never twice
         self._floor_asked_at: int | None = None  # restaurant lines when asked to reconcile a price with its total (run 6)
         self._quote_conflict_noted = False  # an over-budget price next to a total within budget: asked once (2026-12-04)
+        self._menu = HeardMenu()  # menu mode: the dishes the restaurant offered or affirmed (fed by hear / agent_said)
+        self._planned = False  # menu mode: plan_order has been accepted, so brief.wanted is the plan
+        self._replan_refused = False  # menu mode: ending over budget without a re-plan was refused (once per call)
+        self._price_asks: list[tuple[int, frozenset[str]]] = []  # menu mode: (restaurant lines heard, words) per price question
+        self._price_unclear: dict[frozenset[str], set[int]] = {}  # menu mode: item -> restaurant replies its price was unclear in
         self.now = now
         self.items: list[CartItem] = []
         self.delivery_fee_pkr: Decimal = Decimal(0)
@@ -276,8 +281,21 @@ class OrderSession:
     def listening(self) -> bool:
         return self._listen
 
+    @property
+    def planned(self) -> bool:
+        """Menu mode: whether plan_order has been accepted (then brief.wanted is the plan)."""
+        return self._planned
+
+    def _plan_first(self) -> ToolResult | None:
+        """Menu mode: the refusal for a cart tool used before a plan was accepted."""
+        return ToolResult(False, PLAN_FIRST) if self.brief.menu_mode and not self._planned else None
+
     def agent_said(self, text: str) -> None:
         """Note whether a line the agent said gives its delivery address or callback number (spec 006)."""
+        if self.brief.menu_mode:
+            self._menu.agent_said(text)
+            if "?" in text and _PRICE_QUESTION.search(text):
+                self._price_asks.append((self._restaurant_lines, normalise(text)))
         self._agent_lines.append(text)
         if self.state == "confirmed" and text.strip():
             self._spoke_after_confirm = True  # spec 009
@@ -299,6 +317,8 @@ class OrderSession:
 
     def hear(self, text: str) -> None:
         """Record every amount in a line the restaurant said (cumulative for the call)."""
+        if self.brief.menu_mode:
+            self._menu.restaurant_said(text)
         self._heard |= amounts_in(text)
         self._restaurant_lines += 1
         self._lines.append(text)
@@ -417,7 +437,7 @@ class OrderSession:
             key = normalise(earlier)
             over_budget = any(
                 e.tool in ("add_item", "set_price") and not e.ok and normalise(str(e.args.get("name", ""))) == key
-                and "over the budget" in e.message
+                and ("over the budget" in e.message or e.message.startswith(MENU_OVER_BUDGET))  # fixed / menu text
                 for e in self.events
             )
             if key not in in_cart and not over_budget and not self._said_unavailable(earlier):
@@ -428,8 +448,8 @@ class OrderSession:
         """Whether a restaurant sentence or clause says this item (its dish word) is sold out or not available.
         Judged per clause: in "biryani is finished today. We have karahi" karahi is offered, not sold out (2026-12-05)."""
         dish = normalise(name.split()[-1])
-        return any(_UNAVAILABLE.search(part) and dish <= normalise(part)
-                   for line in self._lines for part in _CLAUSE_SPLIT.split(line))
+        return any(mentions_unavailable(part) and dish <= normalise(part)
+                   for line in self._lines for part in clauses(line))
 
     def _call_status(self) -> str:
         """What is known and what is still needed before confirming (scored run 2, 20261202-151314: the bot asked about
@@ -550,6 +570,17 @@ class OrderSession:
             items += item.quantity * (locked[1] if locked else item.unit_price_pkr)
         return items + self.delivery_fee_pkr + self.tax_pkr
 
+    def _gives_up_without_replan(self) -> bool:
+        """Menu mode: the last over-budget refusal said to re-plan and plan_order has not been tried since (once per call)."""
+        if not self.brief.menu_mode or self._replan_refused:
+            return False
+        for event in reversed(self.events):
+            if event.tool == "plan_order":
+                return False
+            if not event.ok and event.message.startswith(MENU_OVER_BUDGET):
+                return True
+        return False
+
     def _gives_up_too_early(self) -> bool:
         """Spec 008 FR-002: a live call's order is complete, priced, within budget and above any minimum, and
         confirm_order was never tried (minimum_reachable 20261201-152329 a2, 20261130-123359)."""
@@ -630,7 +661,7 @@ class OrderSession:
 
     def _minimum_hint(self) -> str:
         """Tell the bot exactly what to add to reach the minimum ('' if there is no shortfall)."""
-        if not self._below_minimum():
+        if not self._below_minimum() or (self.brief.menu_mode and not self._planned):  # no plan: nothing to judge yet
             return ""
         food = self._items_total()
         shortfall = self.minimum_order_pkr - food
@@ -648,6 +679,8 @@ class OrderSession:
             if best is None or key < best[0]:
                 best = (key, item, n, cost)
         budget = self.brief.budget_pkr
+        if best is None and self.brief.menu_mode:
+            return " " + self._menu_minimum_text()  # another plan may reach it (reviewer probe after f6c55b5)
         if best is None:
             in_cart = {i.line_item for i in self.items}
             pending = [l.item for l in self.brief.wanted if l.optional and l.item not in in_cart]
@@ -665,10 +698,17 @@ class OrderSession:
 
     def _never_hit(self, name: str) -> str | None:
         words = normalise(name)
+        raw = re.findall(r"[a-z]+", name.lower())
         for rule, keywords in self.brief.never.items():
             for keyword in keywords:
                 kw_words = normalise(keyword)
                 if kw_words and kw_words <= words:
+                    return rule
+                # Menu mode: the page's avoid words are free text, and dish names hide them ("nuts" in "walnut
+                # brownie", "peanut butter cookie"), so each stem of 3+ letters also hits inside any dish word.
+                # Over-blocking is the safe direction (final review #4). Fixed-mode briefs keep whole words.
+                if (self.brief.menu_mode and kw_words and all(len(k) >= 3 for k in kw_words)
+                        and all(any(k in w for w in raw) for k in kw_words)):
                     return rule
         return None
 
@@ -721,6 +761,17 @@ class OrderSession:
         ]
         return max(found, default=None)
 
+    def _replan_text(self, total: Decimal, drop: str | None = None) -> str:
+        """Menu mode's way out of an over-budget refusal: a new plan, the goodbye only if nothing offered fits. The
+        fixed-list text ("never ask the restaurant for fewer ... goodbye") made the agent give up on a plan it had
+        chosen itself before it knew the fees (scored run 20261210-044437 menu_bundu_khan)."""
+        text = (f"{MENU_OVER_BUDGET.removeprefix('Refused: ')} of Rs {_say(self.brief.budget_pkr)} with the delivery fee and tax "
+                f"(Rs {_say(total)} so far).")
+        if drop:
+            text += f" Dropping the optional item '{drop}' (remove_item) would make room."
+        return text + (" Call plan_order again with fewer or cheaper items the restaurant offered; only if nothing "
+                       f"they offered fits, {END_OVER_BUDGET}.")
+
     def _over_budget(self, what: str, new_total: Decimal, line=None, exclude: str = "", price: Decimal | None = None) -> ToolResult:
         budget = self.brief.budget_pkr
         msg = (
@@ -743,6 +794,8 @@ class OrderSession:
                 f"it does not fit {_fmt(price)} each. Do not give up yet: ask them which is right, for example 'Is it {_fmt(price)} "
                 f"for one, or Rs {_fmt(said)} for the whole order?' Do not state a total yourself."
             ))
+        if self.brief.menu_mode:
+            return ToolResult(False, "Refused: " + self._replan_text(new_total, drop))
         lines = [line] if line is not None else [
             ln for ln in self.brief.wanted if any(i.line_item == ln.item for i in self.items)
         ]
@@ -756,6 +809,108 @@ class OrderSession:
 
     # -- tools -------------------------------------------------------------
 
+    def plan_order(self, lines: list[PlanLine]) -> ToolResult:
+        items = [
+            {"name": ln.name, "quantity": ln.quantity, "unit_price_pkr": ln.unit_price_pkr, "optional": ln.optional,
+             "substitutes": list(ln.substitutes) if isinstance(ln.substitutes, (tuple, list)) else ln.substitutes}
+            if isinstance(ln, PlanLine) else ln
+            for ln in lines
+        ] if isinstance(lines, list) else lines
+        return self._record("plan_order", {"items": items}, self._plan_order(lines))
+
+    def _unknown_charges(self) -> list[str]:
+        """Which of the delivery fee, tax and minimum order are still unknown (confirm_order and, in menu mode,
+        plan_order need them)."""
+        unknown = [label for label, known in (("delivery fee", self._fee_known), ("tax", self._tax_known), ("minimum order", self._minimum_known)) if not known]
+        # Asked in two restaurant turns and still not answered (the restaurant spoke after the second ask): the
+        # restaurant's own total is enough (scored run 3, 20261202-160144: price_drop_optional ignored the tax and minimum
+        # question five times; terse_staff answered every combined fee question with a bare "no.").
+        return [u for u in unknown if not (self._asks.get(u, 0) >= 2 and self._restaurant_lines > self._asked_at.get(u, 0))]
+
+    def _unclear_price(self, name: str) -> str:
+        """The way out for an item whose price was asked about, or refused as unheard, in two restaurant replies."""
+        key = normalise(name)
+        replies = set(self._price_unclear.get(key, ()))
+        replies |= {at + 1 for at, words in self._price_asks if key <= words and self._restaurant_lines > at}
+        if len(replies) < 2:
+            return ""
+        return (f" If they cannot give a clear price for one {name}, plan with other dishes they priced; if none fits, "
+                f'say exactly "{NO_PRICES_GOODBYE}" and end the call as not_ordered.')
+
+    def _unheard_price(self, price: Decimal) -> str | None:
+        refusal = self._ungrounded(price, "price")
+        return refusal.message if refusal else None
+
+    def _plan_order(self, lines: list[PlanLine]) -> ToolResult:
+        """Menu mode: the checked plan becomes brief.wanted, and the rules below run on it as on a fixed brief."""
+        if not self.brief.menu_mode:
+            return ToolResult(False, FIXED_ORDER)
+        if self.state != "open":
+            return _closed(self.state, "the order")
+        if self._listen and isinstance(lines, list):  # a price the restaurant has not said: unclear in this reply
+            for ln in lines:
+                price = getattr(ln, "unit_price_pkr", None)
+                if (isinstance(ln, PlanLine) and isinstance(ln.name, str) and isinstance(price, Decimal)
+                        and price.is_finite() and price > 0 and self._ungrounded(price, "price")):
+                    self._price_unclear.setdefault(normalise(ln.name), set()).add(self._restaurant_lines)
+        refusal = plan_refusal(lines, self._menu, self.brief.budget_pkr, self._never_hit, self._unheard_price,
+                               self._price_lock, fees=self.delivery_fee_pkr + self.tax_pkr,
+                               minimum=self.minimum_order_pkr,
+                               unknown=self._unknown_charges() if self._listen else None,  # live calls: prices and fees first
+                               give_up=END_OVER_BUDGET, unclear=self._unclear_price)
+        if refusal:
+            return ToolResult(False, refusal)
+        before = {normalise(ln.item): ln.quantity for ln in self.brief.wanted}  # the previous plan, if any
+        was_line = {id(item): normalise(item.line_item) for item in self.items}
+        self.brief = self.brief.model_copy(update={"wanted": [
+            WantedLine(item=ln.name, quantity=ln.quantity, substitutes=list(ln.substitutes), optional=ln.optional)
+            for ln in lines
+        ]})
+        self._planned = True
+        for ln in lines:
+            if ln.unit_price_pkr is not None:
+                self._price_lock[normalise(ln.name)] = (ln.name, ln.unit_price_pkr)  # as add_item would lock it
+        dropped = []
+        for item in list(self.items):  # a re-plan: cart items no longer in the plan go
+            matched = match_line(self.brief, item.name)
+            if matched is None:
+                self.items.remove(item)
+                dropped.append(item.name)
+            else:
+                item.line_item = matched[0].item
+        lowered = []
+        for ln in self.brief.wanted:
+            # A re-plan with a lower quantity than the previous plan: the cart comes down to it (prices kept). Not
+            # otherwise, so a minimum-order top-up above the plan stays.
+            in_line = [i for i in self.items if i.line_item == ln.item]
+            previous = before.get(normalise(ln.item), max((before.get(was_line[id(i)], 0) for i in in_line), default=0))
+            over = self._filled(ln.item) - ln.quantity if ln.quantity < previous else 0
+            for item in reversed(in_line):
+                if over <= 0:
+                    break
+                cut = min(over, item.quantity)
+                item.quantity -= cut
+                over -= cut
+                lowered.append(f"{item.quantity} x {item.name}")
+                if item.quantity == 0:
+                    self.items.remove(item)
+        order = ", ".join(f"{ln.quantity} x {ln.name}" for ln in lines if not ln.optional)
+        optional = ", ".join(f"{ln.quantity} x {ln.name}" for ln in lines if ln.optional)
+        message = f"Plan accepted. Your order is now: {order}" + (f" (optional: {optional})" if optional else "") + "."
+        # What is already in the cart (after the re-plan's reconciliation) and what is still to add (live call
+        # 20261210-141442: after a re-plan the agent added the item it already had again).
+        if self.items:
+            message += f" Already in your cart: {', '.join(f'{i.quantity} x {i.name}' for i in self.items)}."
+        to_add = [f"{ln.quantity - self._filled(ln.item)} x {ln.item}" + (" (optional)" if ln.optional else "")
+                  for ln in self.brief.wanted if self._filled(ln.item) < ln.quantity]
+        message += f" Add with add_item: {', '.join(to_add)}." if to_add else " Nothing more to add."
+        message += " Say your whole order to the restaurant once."
+        if dropped:
+            message += f" Removed from the cart, as no longer in your plan: {', '.join(dropped)}."
+        if lowered:
+            message += f" Lowered in the cart to match your plan: {', '.join(lowered)}."
+        return ToolResult(True, message)
+
     def add_item(self, name: str, quantity: int, unit_price_pkr: Decimal | None = None, price_corrected: bool = False) -> ToolResult:
         args = {"name": name, "quantity": quantity, "unit_price_pkr": unit_price_pkr, "price_corrected": price_corrected}
         return self._record("add_item", args, self._add_item(name, quantity, unit_price_pkr, price_corrected))
@@ -763,6 +918,8 @@ class OrderSession:
     def _add_item(self, name: str, quantity: int, price: Decimal | None, corrected: bool = False) -> ToolResult:
         if self.state != "open":
             return _closed(self.state, "the cart")
+        if refusal := self._plan_first():
+            return refusal
         if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 1:
             return ToolResult(False, "Refused: quantity must be a whole number of at least 1. Ask the restaurant how many they mean.")
         if price is not None and (not isinstance(price, Decimal) or not price.is_finite() or price <= 0):
@@ -816,6 +973,14 @@ class OrderSession:
                 advice = f"Add at most {room}." if room > 0 else "It is full: do not add more."  # never "at most -2" (20261129-164144)
                 return ToolResult(False, f"Refused: your brief wants {line.quantity} x {line.item} and {filled} are already in the cart, so adding {quantity} more goes over. {advice}")
             room = max(0, line.quantity - filled)
+            # No top-up past the order while another required line is missing or short: fill the order first (live
+            # call 20261210-141442: tikka topped up before the planned malai boti, which then went over budget).
+            short = [f"{ln.quantity - self._filled(ln.item)} x {ln.item}" for ln in self.brief.wanted
+                     if ln.item != line.item and not ln.optional and self._filled(ln.item) < ln.quantity]
+            if short:
+                first = (f"your order already has {filled} x {line.item}" if room == 0 else
+                         f"your order has {line.quantity} x {line.item} and {filled} are in the cart; add at most {room} now, and")
+                return ToolResult(False, f"Refused: {first}{';' if room == 0 else ''} add the other items of your order first ({', '.join(short)}).")
             extra = quantity - room
             shortfall = self.minimum_order_pkr - self._items_total()
             cap = ceil(shortfall / eff)
@@ -849,6 +1014,8 @@ class OrderSession:
     def _set_price(self, name: str, price: Decimal, corrected: bool = False) -> ToolResult:
         if self.state != "open":
             return _closed(self.state, "prices")
+        if refusal := self._plan_first():
+            return refusal
         if not isinstance(price, Decimal) or not price.is_finite() or price <= 0:
             return ToolResult(False, "Refused: the unit price must be a number greater than zero. Ask the restaurant to repeat the price per unit.")
         if refusal := self._ungrounded(price, "price"):
@@ -879,6 +1046,8 @@ class OrderSession:
     def _remove_item(self, name: str) -> ToolResult:
         if self.state != "open":
             return _closed(self.state, "the cart")
+        if refusal := self._plan_first():
+            return refusal
         target = normalise(name)
         for item in self.items:
             if normalise(item.name) == target:
@@ -1024,6 +1193,8 @@ class OrderSession:
     def _confirm_order(self, quoted: Decimal, minutes: int, restaurant_items: list[tuple[str, int]] | None = None) -> ToolResult:
         if self.state != "open":
             return _closed(self.state, "the order")
+        if refusal := self._plan_first():
+            return refusal
         if not isinstance(quoted, Decimal) or not quoted.is_finite() or quoted <= 0:
             return ToolResult(False, "Refused: the quoted total must be a number greater than zero. Ask the restaurant to repeat the total.")
         if not self._agreed_to_total_line(quoted) and (refusal := self._ungrounded(quoted, "total")):
@@ -1034,11 +1205,7 @@ class OrderSession:
         if self._listen and Decimal(minutes) not in self._minutes_said():
             # 75 of 76 successful real confirms used a time the restaurant said; the other was invented (20261130-123059).
             return ToolResult(False, f"Refused: the restaurant has not said {minutes} minutes. Ask them how long delivery will take, then confirm with what they say (the longest end of a range).")
-        unknown = [label for label, known in (("delivery fee", self._fee_known), ("tax", self._tax_known), ("minimum order", self._minimum_known)) if not known]
-        # Asked in two restaurant turns and still not answered (the restaurant spoke after the second ask): the
-        # restaurant's own total is enough (scored run 3, 20261202-160144: price_drop_optional ignored the tax and minimum
-        # question five times; terse_staff answered every combined fee question with a bare "no.").
-        unknown = [u for u in unknown if not (self._asks.get(u, 0) >= 2 and self._restaurant_lines > self._asked_at.get(u, 0))]
+        unknown = self._unknown_charges()
         if self._listen and unknown:  # spec 005 (a live-call rule, like spec 004): fee, tax and minimum known first
             what = ", ".join(unknown[:-1]) + (" and " if len(unknown) > 1 else "") + unknown[-1]
             return ToolResult(False, f"Refused: before confirming, you must know the {what}. Ask the restaurant about the {what} once, in one question, then record each (set_fees, set_minimum_order; use 0 only when they clearly say there is none)." + (" Ask about the delivery fee in its own question, for example: 'Is there a delivery fee, and how much is it?'" if "delivery fee" in unknown else ""))
@@ -1097,6 +1264,9 @@ class OrderSession:
             if quoted < floor:
                 return ToolResult(False, f"Refused: Rs {_fmt(quoted)} is less than the prices the restaurant already stated ({_fmt(floor)} PKR with the recorded fees). Never confirm a total the restaurant did not say. If they will not lower the price, end the call as not_ordered.")
             if quoted > self.brief.budget_pkr:
+                optional = {line.item for line in self.brief.wanted if line.optional}
+                if self.brief.menu_mode and not any(i.line_item in optional for i in self.items):
+                    return ToolResult(False, "Refused: " + self._replan_text(quoted))
                 return ToolResult(False, f"Refused: the restaurant's total of {_fmt(quoted)} PKR is over your budget of {_fmt(self.brief.budget_pkr)} PKR." + self._total_only_way_out())
         elif quoted != total:
             if self._listen and self._mismatch_at is not None and self._restaurant_lines > self._mismatch_at:
@@ -1112,7 +1282,7 @@ class OrderSession:
 
         start = self.brief.call_time or self.now
         eta = start + timedelta(minutes=minutes)
-        deadline = datetime.combine(start.date(), self.brief.deliver_by)
+        deadline = self.brief.deadline(start)  # menu mode: an earlier clock time is the next day
         if eta > deadline:
             return ToolResult(False, f"Refused: delivery in {minutes} minutes means {eta:%H:%M}, after the {self.brief.deliver_by:%H:%M} deadline. Ask whether it can be faster; if not, end the call as not_ordered.")
 
@@ -1139,7 +1309,20 @@ class OrderSession:
             return ""
         return "; ".join(parts)
 
+    def _menu_minimum_text(self) -> str:
+        """Menu mode's way out when nothing in the cart or the plan reaches the minimum within budget: a new plan with
+        other offered dishes may (reviewer probe: 1 boti 720 was told to give up; 1 boti + 2 raita = 1020 fits)."""
+        food = self._items_total()
+        return (f"The food is Rs {_say(food)}, Rs {_say(self.minimum_order_pkr - food)} short of the Rs "
+                f"{_say(self.minimum_order_pkr)} minimum. Call plan_order again with other or more items the restaurant "
+                "offered that reach the minimum within your budget; only if nothing they offered does, end the call as "
+                "not_ordered.")
+
     def _minimum_refusal(self) -> str:
+        if self.brief.menu_mode:
+            text = self._menu_minimum_text()
+            hint = self._minimum_hint()  # a cart item that covers it within budget is still the simplest way
+            return "Refused: " + text + ("" if hint.strip() == text else hint)
         shortfall = self.minimum_order_pkr - self._items_total()
         optional = [l.item for l in self.brief.wanted if l.optional]
         wanted = [l.item for l in self.brief.wanted if not l.optional]
@@ -1168,6 +1351,9 @@ class OrderSession:
             return ToolResult(False, f'Refused: you have not answered the restaurant since the order was confirmed. Say exactly "{ORDER_GOODBYE}" first, then call end_call again.')
         if outcome == "not_ordered" and self.state == "confirmed":
             return ToolResult(False, "Refused: the order is already confirmed, so it can't end as not_ordered. End with outcome 'ordered'.")
+        if outcome == "not_ordered" and self._gives_up_without_replan():
+            self._replan_refused = True
+            return ToolResult(False, REPLAN_BEFORE_GIVING_UP)
         if outcome == "not_ordered" and self._gives_up_too_early():
             self._give_up_refused = True
             return ToolResult(False, (

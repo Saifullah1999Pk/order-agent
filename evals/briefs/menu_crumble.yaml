@@ -1,0 +1,12 @@
+# Menu mode: what brief_from_restaurant(crumble, goal, call_time) builds (tests/test_menu_scenarios.py).
+customer_name: "Ali Raza"
+callback_number: "0300-0000000"
+delivery_address: "House 12, Street 4, F-7/2, Islamabad"
+goal: "A box of 4 cookies and 2 shakes"
+restaurant: "Crumble"
+wanted: []
+budget_pkr: 2500
+never: {}
+deliver_by: "22:00"
+call_time: 2026-12-09T20:00:00
+notes: ""

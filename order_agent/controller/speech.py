@@ -11,7 +11,7 @@ from collections.abc import Callable
 
 from loguru import logger
 
-from order_agent.model.rules import MISMATCH_GOODBYE, ORDER_GOODBYE, OVER_BUDGET_GOODBYE
+from order_agent.model.rules import MISMATCH_GOODBYE, NO_PRICES_GOODBYE, ORDER_GOODBYE, OVER_BUDGET_GOODBYE
 
 _CODE_LIKE = re.compile(
     r"\b\w+\.(?:py|js|json|ya?ml|log)\b"  # a file name
@@ -59,7 +59,8 @@ def _sentences(line: str) -> frozenset[str]:
 _OVER_BUDGET = _sentences(OVER_BUDGET_GOODBYE)
 _MISMATCH = _sentences(MISMATCH_GOODBYE)
 _ORDER = _sentences(ORDER_GOODBYE)  # spec 009
-_GOODBYE_SENTENCES = _OVER_BUDGET | _MISMATCH | _ORDER
+_NO_PRICES = _sentences(NO_PRICES_GOODBYE)  # menu mode: prices the restaurant could not make clear
+_GOODBYE_SENTENCES = _OVER_BUDGET | _MISMATCH | _ORDER | _NO_PRICES
 
 
 class SpokenTextGuard:
@@ -78,12 +79,14 @@ class SpokenTextGuard:
         on_mismatch_goodbye: Callable[[], None] | None = None,
         on_order_goodbye: Callable[[], None] | None = None,
         rewrite: Callable[[str], str] | None = None,
+        on_no_prices_goodbye: Callable[[], None] | None = None,
     ) -> None:
         self._rewrite = rewrite  # e.g. no second "Okay," right after the spoken acknowledgement (2026-12-06)
         self._said: set[str] = set()
         self._on_spoken = on_spoken  # spec 006: every sentence that is actually said
         # spec 003 H2 / spec 009: called once each, when the whole over-budget / mismatch / closing line has been said
-        self._lines = [(_OVER_BUDGET, on_goodbye), (_MISMATCH, on_mismatch_goodbye), (_ORDER, on_order_goodbye)]
+        self._lines = [(_OVER_BUDGET, on_goodbye), (_MISMATCH, on_mismatch_goodbye), (_ORDER, on_order_goodbye),
+                       (_NO_PRICES, on_no_prices_goodbye)]
         self._reported: set[int] = set()
 
     async def __call__(self, text: str, text_type: str) -> str:
