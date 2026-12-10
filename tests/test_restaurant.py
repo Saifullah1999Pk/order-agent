@@ -174,3 +174,13 @@ def test_too_soon_refuses_a_time_that_wrapped_more_than_12_hours_ahead():
         "That time has passed. Choose 22:55 or later.")
     assert too_soon(_bundu(), time(0, 30), datetime(2026, 12, 9, 23, 0)) is None  # 1.5 h ahead
     assert too_soon(_bundu(), time(22, 0), datetime(2026, 12, 9, 21, 0)) is None
+
+
+def test_too_soon_accepts_a_same_day_time_more_than_12_hours_ahead():
+    """Saif's morning call (2026-12-10 07:17): the 22:00 pre-fill is later today, not a wrapped time."""
+    from datetime import datetime
+
+    from order_agent.model.restaurant import too_soon
+
+    assert too_soon(_bundu(), time(22, 0), datetime(2026, 12, 10, 7, 17)) is None
+    assert too_soon(_bundu(), time(23, 30), datetime(2026, 12, 10, 6, 0)) is None

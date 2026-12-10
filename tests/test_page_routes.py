@@ -265,3 +265,13 @@ def test_vendored_files_cache_long_page_files_do_not():
         assert client.get(f"/page/{name}").headers["cache-control"] == "public, max-age=31536000, immutable", name
     for path in ("/", "/page/index.html", "/page/app.js", "/page/style.css"):
         assert client.get(path).headers["cache-control"] == "no-cache", path
+
+
+def test_remote_audio_track_without_participant_is_played():
+    """Saif's call (2026-12-10): the SmallWebRTC transport reports the bot's audio track with no participant,
+    so a handler that requires one never plays the agent. Only a local (mic) track is skipped."""
+    js = _app_js()
+    start = js.index("RTVIEvent.TrackStarted")
+    handler = js[start:js.index("});", start)]
+    assert "!participant ||" not in handler
+    assert "participant?.local" in handler

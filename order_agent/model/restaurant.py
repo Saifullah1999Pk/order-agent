@@ -97,7 +97,8 @@ def too_soon(restaurant: Restaurant, deliver_by: time, now: datetime) -> str | N
     time than now is tomorrow), else None. The suggested time is now + delivery minutes, rounded up to 5."""
     earliest = now + timedelta(minutes=restaurant.delivery_minutes)
     deadline = menu_deadline(now, deliver_by)
-    if deadline - now > MAX_DEADLINE_AHEAD:  # a stale pre-fill: the time just passed, so it wrapped to tomorrow
+    wrapped = deadline.date() > now.date()  # an earlier clock time than now reads as tomorrow
+    if wrapped and deadline - now > MAX_DEADLINE_AHEAD:  # a stale pre-fill: the time just passed
         return f"That time has passed. Choose {_round_up(earliest, 5):%H:%M} or later."
     if deadline >= earliest:
         return None

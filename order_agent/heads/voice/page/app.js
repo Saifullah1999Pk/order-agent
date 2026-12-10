@@ -473,7 +473,8 @@ function makeClient(modules, call) {
   });
 
   client.on(RTVIEvent.TrackStarted, (track, participant) => {
-    if (!isLive(call) || !track || track.kind !== "audio" || !participant || participant.local) return;
+    // SmallWebRTC reports the bot's track with no participant; only the local (mic) track is skipped.
+    if (!isLive(call) || !track || track.kind !== "audio" || participant?.local) return;
     ui.audio.srcObject = new MediaStream([track]);
     ui.audio.play().catch(() => {});
   });
