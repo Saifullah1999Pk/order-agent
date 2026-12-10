@@ -180,6 +180,12 @@ def test_no_imports_of_legacy_shims():
 NEW_LAYERS = {"jobs", "heads/shared", "heads/livekit"}  # spec 011: their directories arrive in later tasks
 
 
+def test_new_layers_list_shrinks_as_directories_arrive():
+    """Once a listed layer's directory exists, remove it from NEW_LAYERS so the existence check covers it."""
+    arrived = sorted(layer for layer in NEW_LAYERS if (ROOT / layer).is_dir())
+    assert arrived == [], f"remove from NEW_LAYERS (now checked as existing layers): {arrived}"
+
+
 def test_layer_directories_exist():
     for layer in LAYERS.keys() - NEW_LAYERS:
         assert (ROOT / layer).is_dir(), layer
@@ -214,14 +220,17 @@ def test_runtime_import_graph():
     import sys
 
     code = (
-        "import sys, json, pkgutil\n"
+        "import sys, json, os, pkgutil\n"
         "import order_agent.model, order_agent.controller\n"
         "import importlib\n"
         "for pkg in (order_agent.model, order_agent.controller):\n"
         "    for m in pkgutil.iter_modules(pkg.__path__):\n"
         "        importlib.import_module(pkg.__name__ + '.' + m.name)\n"
-        "banned = ('pipecat', 'fastapi', 'starlette', 'uvicorn', 'google', 'openai', 'torch')\n"
-        "print(json.dumps(sorted(m for m in sys.modules if m.split('.')[0] in banned)))\n"
+        "banned = ('pipecat', 'fastapi', 'starlette', 'uvicorn', 'google', 'openai', 'torch', 'livekit')\n"
+        "if os.path.isdir(os.path.join(os.path.dirname(order_agent.__file__), 'jobs')):\n"  # NEW_LAYERS guard
+        "    banned += ('order_agent.jobs',)\n"
+        "print(json.dumps(sorted(m for m in sys.modules\n"
+        "                        if any(m == b or m.startswith(b + '.') for b in banned))))\n"
     )
     result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True)
     assert json.loads(result.stdout.strip().splitlines()[-1]) == []
@@ -290,3 +299,18 @@ def test_controller_may_not_import_jobs():
 def test_model_and_controller_ban_livekit(layer):
     assert violations("import livekit", layer) != []
     assert violations("from livekit.agents import Agent", layer) != []
+
+
+def test_rules_accept_intended_imports():
+    livekit_head = (
+        "import livekit.agents\nfrom livekit.agents import Agent\nimport faster_whisper\nimport numpy\n"
+        "from order_agent.jobs.restaurant import x\nfrom order_agent.heads.shared.stt import y\n"
+        "from order_agent.controller import CallController\nfrom order_agent.config import Settings\n"
+    )
+    assert violations(livekit_head, "heads/livekit", package="order_agent.heads.livekit") == []
+    voice_head = "import pipecat\nfrom order_agent.jobs.restaurant import x\nfrom order_agent.heads.shared.stt import y\n"
+    assert violations(voice_head, "heads/voice", package="order_agent.heads.voice") == []
+    job = "from order_agent.controller import CallController\nfrom order_agent.model.brief import OrderBrief\n"
+    assert violations(job, "jobs", package="order_agent.jobs") == []
+    shared = "from order_agent.jobs.restaurant import x\nfrom order_agent.heads.shared.stt import y\nimport numpy\n"
+    assert violations(shared, "heads/shared", package="order_agent.heads.shared") == []
