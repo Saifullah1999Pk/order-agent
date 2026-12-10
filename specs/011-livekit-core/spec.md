@@ -198,14 +198,14 @@ A developer switches the speech recogniser or voice to another provider by chang
 
    This is why the job interface has a per-job spoken-text hook.
 5. **Shipping in stages.** Each stage is its own PR, so Awais sees progress and each review stays small:
-   - Stage 1: core split, LiveKit head and the restaurant job (P1).
+   - Stage 1: core split, LiveKit head, the restaurant job and its deploy (P1).
    - Stage 2: the help-line job (P2).
    - Stage 3: provider switching and the stack comparison (P3).
 
 ## Assumptions
 
 - LiveKit is a named requirement in the job description, not an implementation choice made here, so the spec names it.
-- Media uses LiveKit Cloud's free tier (Build plan as read on 2026-12-10: 1,000 agent minutes a month, 5 concurrent sessions, no charge). Saif creates the account when building starts. If signup asks for a card, he sets a usage alert. A local development server is used for offline tests.
+- Media uses LiveKit Cloud's free tier (Build plan as read on 2026-12-10: 5,000 WebRTC participant minutes a month, about 2,500 call-minutes for a self-hosted agent since each call has two participants; the 1,000 agent minutes apply only to agents hosted on LiveKit Cloud; 5 concurrent sessions; no charge). Saif creates the account after Stage 1's offline tests pass on the local development server, before live calls and the deploy. If signup asks for a card, he sets a usage alert. A local development server is used for offline tests.
 - The agent process runs on our own machine, either Saif's PC or the Oracle trial server, because local speech models need a real CPU. The Oracle trial ends around 2027-01-06, and hosting will be revisited before then.
 - The language model is the free-tier Gemini key, reached through LiveKit's Google plug-in. Local Whisper and Kokoro are reached through small adapters written for this feature.
 - The restaurant help-line demo job is the controller's proposal, to prove the answering role cheaply before the tax assistant. It is not something Saif or Awais asked for directly.

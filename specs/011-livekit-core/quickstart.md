@@ -50,9 +50,9 @@ Secrets stay in `.env`; this guide names variables only.
 
 ## Stage 3 gate: provider switching and comparison
 
-1. `ORDER_AGENT_STT=groq` (needs `GROQ_API_KEY`) → restart agent → a call still works; set back to `local`.
+1. `ORDER_AGENT_STT=groq` (needs `GROQ_API_KEY`; Groq is a testing-only provider here, never the deployed default) → restart agent → a call still works; set back to `local`.
    Then `ORDER_AGENT_TTS=<R18 provider>` → restart → the opening line is spoken by that provider; set back to `local`.
-2. Saif's four scripted calls on both pages, then `uv run python compare_stacks.py --pipecat <logs> --livekit <logs>`
+2. Reuse the logs of Saif's four scripted calls on both pages from Stage 1 (T066); repeat the calls only if the audio path changed since. Then `uv run python compare_stacks.py --pipecat <logs> --livekit <logs>`
    → markdown with median and worst wait per stage and each call's outcome; SC-003 passes if the LiveKit median
    caller-stop → agent-speech wait is at most 10% above Pipecat's.
 
