@@ -177,7 +177,7 @@ def test_no_imports_of_legacy_shims():
     assert offenders == []
 
 
-NEW_LAYERS = {"jobs", "heads/shared", "heads/livekit"}  # spec 011: their directories arrive in later tasks
+NEW_LAYERS = {"heads/shared", "heads/livekit"}  # spec 011: their directories arrive in later tasks (jobs/ arrived in T010)
 
 
 def test_new_layers_list_shrinks_as_directories_arrive():

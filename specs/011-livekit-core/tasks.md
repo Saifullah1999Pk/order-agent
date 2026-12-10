@@ -120,7 +120,7 @@ head-neutral helpers to `heads/shared/`, before any LiveKit code. Blocks every l
     `order_agent/heads/http_api/store.py`, `tests/test_jobs_parity.py` and the existing tests (import paths only,
     each listed for the PR with "module moved"). No re-export from `controller/` (it may not import `jobs`).
 
-- [ ] T009 Write failing tests `tests/test_jobs_restaurant_job.py`
+- [x] T009 Write failing tests `tests/test_jobs_restaurant_job.py`
   - `test_restaurant_job_role_and_opening` (`role == "calling"`, `Opening(3.0, OPENING_TEXT)`),
     `test_restaurant_job_texts_match_snapshot` (instructions, `tool_specs()` incl. menu-mode `plan_order`,
     `nudge_text()`, `once_lines()` texts, `stt_hint()` against the T002 snapshot),
@@ -128,7 +128,7 @@ head-neutral helpers to `heads/shared/`, before any LiveKit code. Blocks every l
     `test_dropped_reason_includes_confirmed_total`, `test_build_report_returns_call_report_shape`,
     `test_unavailable_line_is_fixed_text`.
 
-- [ ] T010 Create the restaurant job in `order_agent/jobs/restaurant_order/{job,lines,hint}.py`
+- [x] T010 Create the restaurant job in `order_agent/jobs/restaurant_order/{job,lines,hint}.py`
   - `RestaurantOrderJob(brief, menu_names)` implementing data-model.md `Job.*` (as cited in T006); `lines.py` holds
     the goodbye lines and their end outcomes (moved from `controller/speech.py` and `controller/session.py`);
     `hint.py` holds `stt_hint` moved from `order_agent/heads/voice/fast_stt.py`, which re-exports it;
