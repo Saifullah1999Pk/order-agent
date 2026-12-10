@@ -319,3 +319,12 @@ def test_settle_status_menu_mode(monkeypatch):
     report = _report(outcome="not_ordered", quoted=None, events=plan + [_refused("2190")])
     checked = check_report_full(report, exp)
     assert settle_status("fail", report, checked, exp, None, True)[0] == "fail"
+
+
+def test_bundu_khan_judges_know_a_half_karahi_feeds_two():
+    """Saif, 2026-12-10: a half karahi feeds 2, a full one feeds 4 (the judge failed a correct half-karahi order)."""
+    from pathlib import Path
+
+    for name in ("menu_bundu_khan", "menu_sold_out_replan"):
+        text = Path(f"evals/scenarios/{name}.yaml").read_text(encoding="utf-8")
+        assert "a half karahi feeds 2 people; a full karahi feeds 4" in text
