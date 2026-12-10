@@ -1053,3 +1053,13 @@ def test_fixed_order_scoring_stays_exact_for_bracketed_names():
     items = [item("chicken biryani (large)", "2", "900")]
     violations = check_report(make_report(items=items, total="1800", quoted="1800"), priced())
     assert any("chicken biryani (large)" in v and "not on the menu" in v for v in violations)
+
+
+def test_food_minimum_is_checked_only_for_an_ordered_call(brief):
+    """Scored run 20261210-044437 menu_over_budget: a correct not_ordered call with a partial cart (Rs 650 food) got
+    "food subtotal 650 is below the minimum 1000". The food minimum is about an order that was placed."""
+    exp = happy(outcome="not_ordered", must_include=[], min_food_subtotal_pkr=2200)
+    not_ordered = make_report(outcome="not_ordered", total=None, quoted=None)  # 2 x 900 = 1800 in the cart
+    assert not any("below the minimum" in v for v in check_report(not_ordered, exp, brief))
+    ordered = make_report()
+    assert "food subtotal 1800 is below the minimum 2200" in check_report(ordered, happy(min_food_subtotal_pkr=2200), brief)

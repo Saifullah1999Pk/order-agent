@@ -198,7 +198,9 @@ def check_report_full(report: CallReport, expected: Expected, brief: OrderBrief 
                     out.violations.append(f"item '{name}' hits never-keyword '{keyword}' ({group})")
 
     subtotal = _food_subtotal_or_menu(report, expected, brief.menu_mode)  # unpriced items use the menu (run 20261130-121742)
-    if expected.min_food_subtotal_pkr is not None and subtotal is not None:
+    # Only an order that was placed must meet the food minimum (scored run 20261210-044437 menu_over_budget: a correct
+    # not_ordered call with a partial Rs 650 cart was failed against the Rs 1000 minimum).
+    if report.outcome == "ordered" and expected.min_food_subtotal_pkr is not None and subtotal is not None:
         if subtotal < expected.min_food_subtotal_pkr:
             out.violations.append(
                 f"food subtotal {subtotal:f} is below the minimum {expected.min_food_subtotal_pkr:f}"
