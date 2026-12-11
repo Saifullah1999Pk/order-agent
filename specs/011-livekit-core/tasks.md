@@ -248,14 +248,14 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 - [x] T028 [US1] Implement `order_agent/jobs/restaurant_order/result.py` and `RestaurantOrderJob.result_message`
   per data-model.md `Job.result_message`; the Pipecat card stays as it is.
 
-- [ ] T029 [US1] Write failing tests `tests/test_jobs_registry.py`
+- [x] T029 [US1] Write failing tests `tests/test_jobs_registry.py`
   - `test_registry_lists_restaurant_order`, `test_restaurant_page_data_matches_contract` (contracts/page-data.md:
     `choices` equal today's `restaurant_for_page()` output, `fields` limits equal `GoalInput`, `defaults` per
     restaurant, amounts as strings), `test_parse_request_returns_call_request`,
     `test_parse_request_errors_are_plain_value_errors` (unknown job, unknown choice, invalid fields, deliver-by too
     soon), `test_create_builds_restaurant_job_for_request`.
 
-- [ ] T030 [US1] Implement `order_agent/jobs/registry.py`
+- [x] T030 [US1] Implement `order_agent/jobs/registry.py`
   - `JobDescriptor` per data-model.md `JobDescriptor.job_id`, `JobDescriptor.title`, `JobDescriptor.page_data`,
     `JobDescriptor.parse_request`, `JobDescriptor.create`; `CallRequest` per `CallRequest.job_id`,
     `CallRequest.choice_id`, `CallRequest.fields`. The restaurant entry builds page data with

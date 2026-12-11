@@ -38,7 +38,7 @@ OUTCOME_TITLES = {
 }
 
 
-def _rupees(value: Decimal) -> str:
+def rupees(value: Decimal) -> str:
     """"Rs 1,840.5" as the Pipecat page shows money: thousands separated, at most two decimals, no trailing zeros."""
     value = value.quantize(Decimal("0.01"))
     if value == value.to_integral_value():
@@ -59,7 +59,7 @@ def result_message(report: CallReport, job_id: str = "restaurant_order") -> dict
             lines.append({"text": f"{item['quantity']} x {item['name']}", "amount_pkr": amount})
         total = report.quoted_total_pkr if report.quoted_total_pkr is not None else report.cart_total_pkr
         if total is not None:
-            summary.append({"label": "Total", "value": _rupees(Decimal(str(total)))})
+            summary.append({"label": "Total", "value": rupees(Decimal(str(total)))})
     if report.delivery_eta:
         summary.append({"label": "Delivery by", "value": report.delivery_eta.strftime("%H:%M")})
     return {
