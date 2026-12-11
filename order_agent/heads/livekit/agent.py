@@ -13,12 +13,17 @@ caller goes on. The filter has effects on the call (it notes what the agent said
 so a run that answers a caller line not yet in the conversation reads the LLM's stream ahead but holds its text back
 until LiveKit commits that line (conversation_item_added), which it does only for the run it keeps, before any of the
 run's speech or tool calls start. A discarded run is cancelled before that and leaves no trace.
+
+The LLM stage of each turn's latency line is measured here (llm_stage_secs): from the later of the node's start and
+the commit of the caller's line to the first raw text token. LiveKit's own llm_node_ttft for a preemptive run counts
+the time held at the commit gate, which is endpointing, not the LLM.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterable, AsyncIterator
+import time
+from collections.abc import AsyncIterable, AsyncIterator, Callable
 from typing import Any
 
 from livekit import blingfire
@@ -82,6 +87,14 @@ async def _held_until(source: AsyncIterable[Any], gate: asyncio.Event) -> AsyncI
             await asyncio.gather(task, return_exceptions=True)
 
 
+def _content(chunk: Any) -> str:
+    if isinstance(chunk, str):
+        return chunk
+    if isinstance(chunk, llm.ChatChunk) and chunk.delta is not None:
+        return chunk.delta.content or ""
+    return ""
+
+
 class JobAgent(Agent):
     def __init__(self, call: CallSession, *, acknowledge: bool = True) -> None:
         self._call = call
@@ -96,6 +109,9 @@ class JobAgent(Agent):
         self._step_key: tuple[str, int] | None = None  # the step whose first tool call has been seen
         self._committed: set[str] = set()  # ids of the caller lines LiveKit has added to the conversation
         self._gates: dict[str, asyncio.Event] = {}
+        self._clock: Callable[[], float] = time.monotonic
+        self._commit_times: dict[str, float] = {}  # caller line id -> when LiveKit committed it
+        self._llm_stages: dict[str, float] = {}  # caller line id -> the LLM stage of the reply's first text
 
     async def on_enter(self) -> None:
         self.session.on("conversation_item_added", self._on_item_added)
@@ -110,6 +126,7 @@ class JobAgent(Agent):
     def caller_line_committed(self, item_id: str) -> None:
         """LiveKit added this caller line to the conversation: a run held back for it may go on."""
         self._committed.add(item_id)
+        self._commit_times.setdefault(item_id, self._clock())
         gate = self._gates.pop(item_id, None)
         if gate is not None:
             gate.set()
@@ -156,11 +173,35 @@ class JobAgent(Agent):
     def llm_node(self, chat_ctx: llm.ChatContext, tools: list[llm.Tool], model_settings: ModelSettings):
         self._step_calls = []
         self._sync_tools(tools)
-        return self.spoken_stream(Agent.default.llm_node(self, chat_ctx, tools, model_settings),
-                                  gate=self.commit_gate(chat_ctx))
+        return self.timed_stream(chat_ctx, Agent.default.llm_node(self, chat_ctx, tools, model_settings))
+
+    def timed_stream(self, chat_ctx: llm.ChatContext, source: AsyncIterable[Any]) -> AsyncIterator[Any]:
+        """spoken_stream for one LLM run on ``chat_ctx``, noting the run's LLM stage for the caller line it answers."""
+        started = self._clock()
+        last = next((i for i in reversed(chat_ctx.items) if i.type == "message" and i.role == "user"), None)
+        marks: dict[str, float] = {}
+
+        async def stamped() -> AsyncIterator[Any]:
+            async for chunk in source:
+                if "text" not in marks and _content(chunk):
+                    marks["text"] = self._clock()  # when the LLM's first text arrived, even if held at the gate
+                yield chunk
+
+        def first_text() -> None:
+            if last is None or last.id in self._llm_stages or "text" not in marks:
+                return  # the turn's first text only (a tool-only first step leaves it to the next step)
+            ready = max(started, self._commit_times.get(last.id, started))
+            self._llm_stages[last.id] = max(0.0, marks["text"] - ready)
+
+        return self.spoken_stream(stamped(), gate=self.commit_gate(chat_ctx), on_first_text=first_text)
+
+    def llm_stage_secs(self, caller_line_id: str) -> float | None:
+        """The LLM stage of the reply to this caller line (for the latency line); None when unknown."""
+        return self._llm_stages.get(caller_line_id)
 
     async def spoken_stream(
-        self, source: AsyncIterable[llm.ChatChunk | str | FlushSentinel], gate: asyncio.Event | None = None
+        self, source: AsyncIterable[llm.ChatChunk | str | FlushSentinel], gate: asyncio.Event | None = None,
+        on_first_text: Callable[[], None] | None = None,
     ) -> AsyncIterator[llm.ChatChunk | str | FlushSentinel]:
         """The LLM's stream with only the text the filter keeps, one sentence (and its end) at a time; with a
         ``gate``, nothing leaves (and the filter does not run) until the gate is set."""
@@ -173,6 +214,8 @@ class JobAgent(Agent):
                 content = chunk
             elif isinstance(chunk, llm.ChatChunk) and chunk.delta is not None and chunk.delta.content:
                 content = chunk.delta.content
+                if chunk.delta.tool_calls:
+                    self._step_calls += [c.name for c in chunk.delta.tool_calls]
                 if chunk.delta.tool_calls or chunk.delta.extra:  # keep the rest of the chunk (e.g. a signature)
                     yield chunk.model_copy(update={"delta": chunk.delta.model_copy(update={"content": None})})
             else:
@@ -180,6 +223,9 @@ class JobAgent(Agent):
                     self._step_calls += [c.name for c in chunk.delta.tool_calls]
                 yield chunk  # tool calls, usage, provider extras and flushes pass through unchanged
                 continue
+            if on_first_text is not None:
+                on_first_text()
+                on_first_text = None
             for sentence in sentences.push(content):
                 async for out in self._speak(sentence, first):
                     first = False

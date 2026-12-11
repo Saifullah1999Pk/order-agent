@@ -81,7 +81,7 @@ async def start_live_session(ctx: Any, call: CallSession, settings: Settings) ->
 
     bridge = SessionBridge(call, hangup=hang_up)
     bridge.attach(session)
-    LatencyLogger().attach(session)
+    LatencyLogger(llm_stage=agent.llm_stage_secs).attach(session)
     session.on("close", lambda _ev: ctx.shutdown(reason="agent session closed"))  # the job ends with the session
 
     await ctx.connect()

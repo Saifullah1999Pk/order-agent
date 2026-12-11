@@ -7,13 +7,15 @@ the agent started speaking, the interval Pipecat's UserBotLatencyObserver measur
 ``Turn latency part:`` line with the four stages (FR-009). A reply that answers no caller turn (the opening, a nudge)
 has no e2e latency and logs nothing.
 
-On this head the LLM stage is measured at our llm_node, which passes text on a whole sentence at a time, so it is
-the time to the first spoken sentence rather than to the first token.
+The LLM stage comes from the agent when it is given (JobAgent.llm_stage_secs: the first raw text token, from the
+later of the node's start and the commit of the caller's line); LiveKit's llm_node_ttft would count the time a
+preemptive run waits for the turn to be committed, which is endpointing, not the LLM.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 from loguru import logger
@@ -33,8 +35,10 @@ def _secs(value: Any) -> str:
 class LatencyLogger:
     """Pairs each agent reply with the caller turn it answers and logs the two lines."""
 
-    def __init__(self) -> None:
+    def __init__(self, llm_stage: Callable[[str], float | None] | None = None) -> None:
         self._user_metrics: dict = {}
+        self._user_id: str | None = None
+        self._llm_stage = llm_stage
 
     def attach(self, session: Any) -> None:
         session.on("conversation_item_added", self._on_item)
@@ -45,6 +49,7 @@ class LatencyLogger:
             return
         if item.role == "user":
             self._user_metrics = dict(item.metrics or {})
+            self._user_id = item.id
             return
         if item.role != "assistant":
             return
@@ -53,6 +58,11 @@ class LatencyLogger:
         if e2e is None:
             return
         user, self._user_metrics = self._user_metrics, {}
+        user_id, self._user_id = self._user_id, None
+        if self._llm_stage is not None:
+            llm_secs = self._llm_stage(user_id) if user_id is not None else None
+        else:
+            llm_secs = metrics.get("llm_node_ttft")
         logger.info(LINE.format(e2e))
         logger.info(PART_LINE.format(_secs(user.get("end_of_turn_delay")), _secs(user.get("transcription_delay")),
-                                     _secs(metrics.get("llm_node_ttft")), _secs(metrics.get("tts_node_ttfb"))))
+                                     _secs(llm_secs), _secs(metrics.get("tts_node_ttfb"))))

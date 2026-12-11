@@ -82,6 +82,7 @@ class SessionBridge:
         session.on("conversation_item_added", self._on_item)
         session.on("agent_state_changed", self._on_agent_state)
         session.on("speech_created", self._on_speech_created)
+        session.on("function_tools_executed", self._on_tools_executed)
         session.on("error", self._on_error)
         session.on("close", self._on_close)
 
@@ -116,6 +117,11 @@ class SessionBridge:
         if ev.new_state == "thinking":
             self._call.llm_turn_started()
 
+    def _on_tools_executed(self, _ev: Any) -> None:
+        """A tool round finished: the next generation step starts now. Reported live (not when the speech is done),
+        so a caller who speaks during that step counts as having spoken since it started."""
+        self._call.llm_turn_started()
+
     def _on_speech_created(self, ev: Any) -> None:
         if ev.source == "generate_reply":  # say() is a fixed line (the "Okay.", the unavailable line), not the LLM
             ev.speech_handle.add_done_callback(self._on_generation_done)
@@ -124,9 +130,7 @@ class SessionBridge:
         if not getattr(handle, "scheduled", True):
             return  # a preemptive generation LiveKit discarded: never spoken, not a turn
         steps = generation_steps(list(handle.chat_items), bool(handle.interrupted))
-        for i, step in enumerate(steps):
-            if i > 0:
-                self._call.llm_turn_started()
+        for step in steps:  # each step's start was reported live (thinking, then function_tools_executed)
             if step.tools:
                 self._call.function_calls_started()
             logger.info(f"Transcript agent: {step.text}")

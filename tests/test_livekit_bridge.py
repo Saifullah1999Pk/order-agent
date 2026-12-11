@@ -159,9 +159,15 @@ def _row_agent_generation_ends(spy, lk, bridge):
     lk.emit("speech_created", SpeechCreated(discarded))
     discarded.finish()
     handle.finish()
+    # batch 5 review: a later step's start is reported live (function_tools_executed), not replayed here
     return [("function_calls_started",), ("llm_turn_ended", "Let me note that.", False),
             ("add_line", "agent", "Let me note that."),
-            ("llm_turn_started",), ("llm_turn_ended", "Noted, thanks.", False), ("add_line", "agent", "Noted, thanks.")]
+            ("llm_turn_ended", "Noted, thanks.", False), ("add_line", "agent", "Noted, thanks.")]
+
+
+def _row_next_step_starts(spy, lk, bridge):
+    lk.emit("function_tools_executed", object())  # a tool round finished: the next generation step starts now
+    return [("llm_turn_started",)]
 
 
 def _row_channel_closed(spy, lk, bridge):
@@ -170,7 +176,8 @@ def _row_channel_closed(spy, lk, bridge):
 
 
 @pytest.mark.parametrize("row", [_row_channel_up, _row_caller_turn_starts, _row_caller_line_final,
-                                 _row_agent_generation_starts, _row_agent_generation_ends, _row_channel_closed],
+                                 _row_agent_generation_starts, _row_agent_generation_ends, _row_next_step_starts,
+                                 _row_channel_closed],
                          ids=lambda f: f.__name__[5:])
 async def test_events_map_to_call_session(tmp_path, monkeypatch, row):
     written_reports(monkeypatch)
@@ -196,9 +203,10 @@ async def test_events_map_to_call_session_in_text_mode_and_through_the_agent(tmp
         ("restaurant_spoke",), ("add_line", "restaurant", "Biryani is 900."),
         ("llm_turn_started",),
         ("function_calls_started",), ("perform", "set_price", {"price": 900}),
+        ("llm_turn_started",),  # live, when the tool round is done and the follow-up step starts
         ("agent_spoke", "Noted."), ("agent_spoke", "Thanks."),
         ("function_calls_started",), ("llm_turn_ended", "", False),
-        ("llm_turn_started",), ("llm_turn_ended", "Noted. Thanks.", False), ("add_line", "agent", "Noted. Thanks."),
+        ("llm_turn_ended", "Noted. Thanks.", False), ("add_line", "agent", "Noted. Thanks."),
     ]
     await lk.aclose()
 
@@ -275,3 +283,21 @@ async def test_silent_caller_gets_opening_and_nudges(tmp_path, monkeypatch):
     assert developer == ["Nobody has spoken yet. Open the call.", "Say something.", "Say something."]
     assert len(fake.requests) == 3  # the opening, then at most two nudges in a row
     await lk.aclose()
+
+
+async def test_caller_speaking_during_a_follow_up_step_is_not_nudged(tmp_path, monkeypatch):
+    """Batch 5 review: replaying a step's start when the speech is done would forget that the caller spoke during
+    the step, and an empty follow-up to a tool round would get a spurious nudge."""
+    written_reports(monkeypatch)
+    hooks = RecordingHooks()
+    spy, lk, bridge, _ = _bridge(tmp_path, hooks=hooks)
+    bridge.channel_up()
+    lk.emit("agent_state_changed", AgentStateChangedEvent(old_state="listening", new_state="thinking"))
+    spy.function_calls_started()
+    lk.emit("function_tools_executed", object())
+    lk.emit("user_state_changed", UserStateChangedEvent(old_state="listening", new_state="speaking"))  # mid-step
+    handle = FakeHandle([_fcall("g1"), _fout("g1")])  # tool-only step, then an empty follow-up
+    lk.emit("speech_created", SpeechCreated(handle))
+    handle.finish()
+    await settle()
+    assert [e for e in hooks.log if e[0] == "inject" and e[1] == spy.nudge_text] == []

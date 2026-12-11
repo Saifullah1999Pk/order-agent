@@ -222,3 +222,100 @@ async def test_follow_up_step_sees_tools_added_by_the_round(tmp_path):
 
 def _call_log(agent):
     return agent._call.job.calls
+
+
+# --- batch 5 review: a chunk with text and tool calls; our own LLM stage time
+
+
+async def test_chunk_with_text_and_tool_calls_records_the_tool_names(tmp_path):
+    agent = JobAgent(_call(tmp_path))
+    both = ChatChunk(id="c", delta=ChoiceDelta(role="assistant", content="One moment.", tool_calls=[
+        FunctionToolCall(name="set_price", arguments="{}", call_id="call-1")]))
+    out = await _collect(agent.spoken_stream(_source([both])))
+    assert agent._step_calls == ["set_price"]
+    assert any(isinstance(c, ChatChunk) and c.delta.tool_calls for c in out)  # the tool call still passes
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def _timed(clock, chunks):
+    for at, chunk in chunks:
+        clock.now = at
+        yield chunk
+
+
+async def test_llm_stage_without_a_gate_is_first_text_minus_node_start(tmp_path):
+    agent = JobAgent(_call(tmp_path))
+    agent._clock = clock = _Clock()
+    ctx = ChatContext.empty()
+    line = ctx.add_message(role="user", content="Biryani is 900.")
+    agent.caller_line_committed(line.id)
+    clock.now = 10.0
+    stream = agent.timed_stream(ctx, _timed(clock, [(10.4, call("set_price", {"price": 900})),
+                                                   (11.5, text("Noted.")), (12.0, text(" Thanks."))]))
+    await _collect(stream)
+    assert agent.llm_stage_secs(line.id) == pytest.approx(1.5)  # the first text, not the tool chunk
+
+
+async def test_llm_stage_excludes_time_held_at_the_commit_gate(tmp_path):
+    agent = JobAgent(_call(tmp_path))
+    agent._clock = clock = _Clock()
+    ctx = ChatContext.empty()
+    line = ctx.add_message(role="user", content="Biryani is 900.")
+    clock.now = 10.0  # a preemptive run starts before the caller's turn is final
+    gate_source = asyncio.Queue()
+
+    async def source():
+        while (item := await gate_source.get()) is not None:
+            clock.now = item[0]
+            yield item[1]
+
+    task = asyncio.ensure_future(_collect(agent.timed_stream(ctx, source())))
+    gate_source.put_nowait((10.6, text("Noted.")))  # the LLM answers before the turn is committed
+    await settle()
+    clock.now = 12.0
+    agent.caller_line_committed(line.id)  # endpointing ends: LiveKit commits the line at 12.0
+    gate_source.put_nowait(None)
+    await task
+    assert agent.llm_stage_secs(line.id) == 0.0  # the LLM was ready before the commit: no LLM wait
+
+    agent2 = JobAgent(_call(tmp_path))
+    agent2._clock = clock
+    ctx2 = ChatContext.empty()
+    line2 = ctx2.add_message(role="user", content="Raita is 150.")
+    clock.now = 20.0
+    queue2 = asyncio.Queue()
+
+    async def source2():
+        while (item := await queue2.get()) is not None:
+            clock.now = item[0]
+            yield item[1]
+
+    task = asyncio.ensure_future(_collect(agent2.timed_stream(ctx2, source2())))
+    await settle()
+    clock.now = 21.0
+    agent2.caller_line_committed(line2.id)
+    queue2.put_nowait((22.25, text("Noted.")))
+    queue2.put_nowait(None)
+    await task
+    assert agent2.llm_stage_secs(line2.id) == pytest.approx(1.25)  # from the commit, not from the node start
+
+
+async def test_llm_stage_is_kept_for_the_first_step_of_a_turn_only(tmp_path):
+    agent = JobAgent(_call(tmp_path))
+    agent._clock = clock = _Clock()
+    ctx = ChatContext.empty()
+    line = ctx.add_message(role="user", content="Biryani is 900.")
+    agent.caller_line_committed(line.id)
+    clock.now = 0.0
+    await _collect(agent.timed_stream(ctx, _timed(clock, [(1.0, text("Noted."))])))
+    clock.now = 5.0
+    await _collect(agent.timed_stream(ctx, _timed(clock, [(9.0, text("Anything else?"))])))
+    assert agent.llm_stage_secs(line.id) == pytest.approx(1.0)
+    assert agent.llm_stage_secs("unknown") is None
