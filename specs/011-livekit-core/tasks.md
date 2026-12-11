@@ -264,12 +264,12 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 
 ### LiveKit head: tools, speech, agent
 
-- [ ] T031 [P] [US1] Write failing tests `tests/test_livekit_tools.py`
+- [x] T031 [P] [US1] Write failing tests `tests/test_livekit_tools.py`
   - `test_toolspec_becomes_raw_schema_tool`, `test_outcome_becomes_tool_result_with_reply_required`,
     `test_successful_end_call_sets_reply_required_false`, `test_refusal_is_a_normal_result_not_tool_error`
     (Principle II), `test_tool_specs_reread_after_round_and_update_tools_called` (`plan_order` appears).
 
-- [ ] T032 [P] [US1] Implement `order_agent/heads/livekit/__init__.py` and `order_agent/heads/livekit/tools.py`
+- [x] T032 [P] [US1] Implement `order_agent/heads/livekit/__init__.py` and `order_agent/heads/livekit/tools.py`
   (contracts/job-interface.md "Tool binding"; research R3).
 
 - [ ] T033 [P] [US1] Write failing tests `tests/test_livekit_local_stt.py` (fake faster-whisper model)
