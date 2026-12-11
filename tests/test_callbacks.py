@@ -115,3 +115,166 @@ def test_from_settings_uses_web_url_and_token():
     client = WebAppCallbacks.from_settings(Settings(internal_token="tok-7f3a", web_url="http://127.0.0.1:9000/"))
     assert client.base_url == "http://127.0.0.1:9000"
     assert "tok-7f3a" not in repr(client)  # the token is never printed
+
+
+# --- server side: the web app's /internal/livekit/* endpoints (order_agent/heads/livekit/web.py)
+
+import json  # noqa: E402
+from datetime import datetime  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from livekit_web_fakes import TEST_KEY, TEST_SECRET, TEST_URL, FakeClock, FakeLiveKitApi, asgi  # noqa: E402
+from order_agent.config import Settings  # noqa: E402
+from order_agent.heads.livekit.web import (  # noqa: E402
+    RESERVE_SECS,
+    InternalCallEnd,
+    InternalCallStart,
+    LiveKitCalls,
+)
+from order_agent.heads.shared.call_slot import CallSlot  # noqa: E402
+from order_agent.jobs.registry import JobRegistry  # noqa: E402
+
+RESTAURANTS = Path(__file__).resolve().parent.parent / "restaurants"
+SERVER_TOKEN = "unit-test-internal"
+
+
+class App:
+    """The web app's LiveKit parts with a fake LiveKit API and clock; one call reserved by join()."""
+
+    def __init__(self, token: str | None = SERVER_TOKEN) -> None:
+        settings = Settings(livekit_url=TEST_URL, livekit_api_key=TEST_KEY, livekit_api_secret=TEST_SECRET,
+                            internal_token=token)
+        self.slot = CallSlot()
+        self.lk = FakeLiveKitApi()
+        self.clock = FakeClock()
+        self.registry = JobRegistry(RESTAURANTS)
+        self.calls = LiveKitCalls(lambda: settings, self.registry, slot=self.slot, api_factory=self.lk.factory,
+                                  clock=lambda: datetime(2026, 12, 9, 12, 0), sleep=self.clock.sleep)
+        self.start = InternalCallStart(self.calls)
+        self.end = InternalCallEnd(self.calls)
+
+    async def join(self) -> dict:
+        page = self.registry.page_data(datetime(2026, 12, 9, 12, 0))[0]
+        choice = page["choices"][0]["id"]
+        join_pass = await self.calls.join(json.dumps(
+            {"job_id": page["job_id"], "choice_id": choice, "fields": page["defaults"][choice]}).encode())
+        return {"call_id": join_pass.call_id, "room": join_pass.room, "job_id": page["job_id"]}
+
+    async def post(self, endpoint, body: dict, token: str | None = SERVER_TOKEN, headers: dict | None = None):
+        sent = {"content-type": "application/json"}
+        if token is not None:
+            sent[TOKEN_HEADER] = token
+        sent.update(headers or {})
+        return await asgi(endpoint, "POST", "/internal/livekit/x", json.dumps(body).encode(), sent)
+
+
+async def test_internal_call_start_matches_reservation():
+    app = await _app_with_call()
+    call = app.call
+    response = await app.post(app.start, call)
+    assert (response.status, response.json()) == (200, {"ok": True})
+    assert app.calls.reservation.state == "active" and app.slot.busy
+
+
+async def _app_with_call() -> App:
+    app = App()
+    app.call = await app.join()
+    return app
+
+
+async def test_call_start_for_other_or_expired_call_is_409():
+    app = await _app_with_call()
+    call = app.call
+    for other in ({**call, "call_id": "someone-else"}, {**call, "room": "call-other"}, {**call, "job_id": "help_line"},
+                  {"call_id": call["call_id"]}, {}):
+        response = await app.post(app.start, other)
+        assert (response.status, response.json()) == (409, {"error": "not_current"}), other
+    assert (await app.post(app.start, call)).status == 200
+    assert (await app.post(app.start, call)).status == 409  # a join pass reused: the call is no longer reserved
+
+    expired = await _app_with_call()
+    await expired.clock.advance(RESERVE_SECS)
+    assert (await expired.post(expired.start, expired.call)).status == 409
+    assert not expired.slot.busy
+
+
+async def test_call_start_with_bad_json_is_409():
+    app = await _app_with_call()
+    response = await asgi(app.start, "POST", "/internal/livekit/call-start", b"{nope", {TOKEN_HEADER: SERVER_TOKEN})
+    assert response.status == 409
+
+
+async def test_call_end_is_idempotent_and_releases_slot():
+    app = await _app_with_call()
+    call = app.call
+    await app.post(app.start, call)
+    end = {"call_id": call["call_id"], "room": call["room"], "outcome": "ordered", "report": "20261210-150102.json"}
+    for _ in range(3):
+        response = await app.post(app.end, end)
+        assert (response.status, response.json()) == (200, {"ok": True})
+        assert not app.slot.busy and app.calls.reservation is None
+    unknown = await app.post(app.end, {**end, "call_id": "never-seen"})
+    assert unknown.status == 200
+    bad = await asgi(app.end, "POST", "/internal/livekit/call-end", b"[", {TOKEN_HEADER: SERVER_TOKEN})
+    assert bad.status == 200
+
+
+async def test_call_end_for_another_call_keeps_the_slot():
+    app = await _app_with_call()
+    await app.post(app.start, app.call)
+    await app.post(app.end, {"call_id": "old-call", "room": "call-old-call", "outcome": "ordered", "report": ""})
+    assert app.slot.busy and app.calls.reservation is not None
+
+
+async def test_call_end_while_reserved_releases_slot():
+    app = await _app_with_call()  # the agent took the job, then failed before call-start mattered
+    await app.post(app.end, {"call_id": app.call["call_id"], "room": app.call["room"], "outcome": "no_report",
+                             "report": ""})
+    assert not app.slot.busy
+
+
+@pytest.mark.parametrize("token", [None, "", "wrong", SERVER_TOKEN + "x", SERVER_TOKEN.upper()])
+async def test_wrong_token_is_403(token):
+    app = await _app_with_call()
+    for endpoint in (app.start, app.end):
+        response = await app.post(endpoint, app.call, token=token)
+        assert response.status == 403
+    assert app.calls.reservation.state == "reserved" and app.slot.busy  # nothing changed
+
+
+async def test_no_configured_token_refuses_every_callback():
+    app = App(token=None)
+    app.call = await app.join()
+    assert (await app.post(app.start, app.call, token="")).status == 403
+    assert (await app.post(app.start, app.call, token="None")).status == 403
+
+
+async def test_forwarded_request_is_403():
+    app = await _app_with_call()
+    for endpoint in (app.start, app.end):
+        response = await app.post(endpoint, app.call, headers={"X-Forwarded-For": "203.0.113.9"})
+        assert response.status == 403
+    assert app.slot.busy
+
+
+async def test_internal_routes_are_post_only():
+    app = await _app_with_call()
+    response = await asgi(app.start, "GET", "/internal/livekit/call-start", b"", {TOKEN_HEADER: SERVER_TOKEN})
+    assert response.status == 405
+
+
+async def test_client_and_server_agree():
+    """The agent's client posting straight into the app's endpoints (in memory)."""
+    app = await _app_with_call()
+    routes = {CALL_START_PATH: app.start, CALL_END_PATH: app.end}
+
+    async def post(url, headers, body, timeout):
+        path = url.removeprefix(BASE)
+        return (await asgi(routes[path], "POST", path, json.dumps(body).encode(), headers)).status
+
+    client = WebAppCallbacks(BASE, SERVER_TOKEN, post=post, sleep=_no_sleep)
+    call = app.call
+    assert await client.call_start(call["call_id"], call["room"], call["job_id"]) is True
+    assert await client.call_start(call["call_id"], call["room"], call["job_id"]) is False
+    assert await client.call_end(call["call_id"], call["room"], "ordered", "r.json") is True
+    assert not app.slot.busy

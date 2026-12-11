@@ -15,17 +15,19 @@ app must not load the agent framework). The join pass and the LiveKit secret are
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Literal
 
 from livekit import api
 from loguru import logger
 
-from order_agent.config import Settings
+from order_agent.config import Settings, load_settings
 from order_agent.heads.shared.call_request import karachi_now
 from order_agent.heads.shared.call_slot import BUSY_TEXT, CALL_SLOT, CallSlot, _read_body
 from order_agent.jobs.registry import CallRequest, JobRegistry
@@ -310,3 +312,147 @@ class JoinApi:
             await _respond_json(scope, send, refused.status, refused.body)
             return
         await _respond_json(scope, send, 200, asdict(join_pass))
+
+
+# --- the agent's callbacks (contracts/agent-callbacks.md)
+
+TOKEN_HEADER = b"x-order-agent-token"
+
+
+def _header(scope, name: bytes) -> bytes | None:
+    for key, value in scope.get("headers", []):
+        if key.lower() == name:
+            return value
+    return None
+
+
+class _Internal:
+    """Shared checks for /internal/livekit/*: POST only, never through the proxy (an X-Forwarded-For header), and the
+    shared token compared in constant time; no token configured refuses everything."""
+
+    def __init__(self, calls: LiveKitCalls) -> None:
+        self.calls = calls
+
+    def _allowed(self, scope) -> bool:
+        if _header(scope, b"x-forwarded-for") is not None:
+            return False
+        expected = self.calls.settings().internal_token
+        given = _header(scope, TOKEN_HEADER)
+        if not expected or given is None:
+            return False
+        return hmac.compare_digest(given, expected.encode("utf-8"))
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("method") != "POST":
+            await _respond(scope, send, 405, "text/plain; charset=utf-8", b"Method not allowed",
+                           extra=[(b"allow", b"POST")])
+            return
+        if not self._allowed(scope):
+            logger.warning(f"Internal LiveKit callback refused on {scope.get('path', '')}")
+            await _respond_json(scope, send, 403, {"error": "forbidden"})
+            return
+        raw = await _read_body(receive)
+        try:
+            body = json.loads(raw) if raw else {}
+        except ValueError:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        status, data = self.handle({k: v for k, v in body.items() if isinstance(v, str)})
+        await _respond_json(scope, send, status, data)
+
+    def handle(self, body: dict) -> tuple[int, dict]:
+        raise NotImplementedError
+
+
+class InternalCallStart(_Internal):
+    """POST /internal/livekit/call-start -> 200 {"ok": true} for the reserved call, else 409 {"error": "not_current"}."""
+
+    def handle(self, body: dict) -> tuple[int, dict]:
+        if self.calls.call_started(body.get("call_id", ""), body.get("room", ""), body.get("job_id", "")):
+            return 200, {"ok": True}
+        return 409, {"error": "not_current"}
+
+
+class InternalCallEnd(_Internal):
+    """POST /internal/livekit/call-end -> always 200 {"ok": true}; frees the slot when it is the current call."""
+
+    def handle(self, body: dict) -> tuple[int, dict]:
+        if self.calls.call_ended(body.get("call_id", ""), body.get("room", "")):
+            logger.info(f"Call outcome {body.get('outcome', '')!r}, report {body.get('report', '')!r}")
+        return 200, {"ok": True}
+
+
+# --- the page and its data
+
+PAGE_DIR = Path(__file__).resolve().parent / "page"
+
+_PAGE_FILES = {
+    "index.html": "text/html; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+    "style.css": "text/css; charset=utf-8",
+    # livekit-client 2.26.3's own ES module build, served from here rather than a CDN (vendor/LICENSES.txt)
+    "vendor/livekit-client.esm.mjs": "text/javascript; charset=utf-8",
+    "vendor/LICENSES.txt": "text/plain; charset=utf-8",
+}
+_NO_CACHE = b"no-cache"
+_IMMUTABLE = b"public, max-age=31536000, immutable"
+
+
+class LiveKitPageFile:
+    """GET /livekit (the page) and /livekit/{name} (only the names in _PAGE_FILES; anything else is 404)."""
+
+    def __init__(self, name: str | None = None) -> None:
+        self.name = name
+
+    async def __call__(self, scope, receive, send) -> None:
+        name = self.name or scope.get("path_params", {}).get("name", "") or "index.html"
+        content_type = _PAGE_FILES.get(name)
+        if content_type is None:
+            await _respond(scope, send, 404, "text/plain; charset=utf-8", b"Not found")
+            return
+        cache = _IMMUTABLE if name.startswith("vendor/") else _NO_CACHE
+        await _respond(scope, send, 200, content_type, (PAGE_DIR / name).read_bytes(), cache)
+
+
+class JobsApi:
+    """GET /api/livekit/jobs: every job's pre-call panel (contracts/page-data.md)."""
+
+    def __init__(self, calls: LiveKitCalls) -> None:
+        self.calls = calls
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            jobs = self.calls.registry.page_data(self.calls._clock())
+        except (ValueError, OSError) as exc:
+            logger.error(f"Jobs not loaded: {exc}")
+            await _respond_json(scope, send, 500,
+                                {"error": "jobs_unavailable", "message": "The jobs could not be loaded"}, _NO_CACHE)
+            return
+        await _respond_json(scope, send, 200, jobs, _NO_CACHE)
+
+
+def _cached_settings() -> Callable[[], Settings]:
+    cache: list[Settings] = []
+
+    def get() -> Settings:
+        if not cache:
+            cache.append(load_settings())  # read on first use, not at import (bot.py's tests import this module)
+        return cache[0]
+
+    return get
+
+
+def register_livekit(app, calls: LiveKitCalls | None = None, restaurants_dir: Path = Path("restaurants")) -> None:
+    """Add the LiveKit page, its APIs and the agent's internal callbacks to a FastAPI app (the Pipecat runner's),
+    once. The Pipecat page at / and /client/ are untouched; both stacks share CALL_SLOT."""
+    if any(isinstance(getattr(route, "endpoint", None), LiveKitPageFile) for route in app.router.routes):
+        return
+    calls = calls or LiveKitCalls(_cached_settings(), JobRegistry(restaurants_dir))
+    add = app.router.add_route
+    add("/livekit", LiveKitPageFile("index.html"), methods=["GET"], include_in_schema=False)
+    add("/livekit/{name:path}", LiveKitPageFile(), methods=["GET"], include_in_schema=False)
+    add("/api/livekit/jobs", JobsApi(calls), methods=["GET"], include_in_schema=False)
+    add("/api/livekit/join", JoinApi(calls), methods=["POST"], include_in_schema=False)
+    add("/internal/livekit/call-start", InternalCallStart(calls), methods=["POST"], include_in_schema=False)
+    add("/internal/livekit/call-end", InternalCallEnd(calls), methods=["POST"], include_in_schema=False)

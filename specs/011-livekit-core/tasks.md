@@ -357,7 +357,7 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
     `CallReservation.state`, `CallReservation.reserved_at`, `CallReservation.started_at`; plain ASGI, imports only
     `livekit.api` (FR-010).
 
-- [ ] T051 [US1] Write failing tests (server side) in `tests/test_callbacks.py`, `tests/test_livekit_web.py` and `tests/test_bot_entry.py`
+- [x] T051 [US1] Write failing tests (server side) in `tests/test_callbacks.py`, `tests/test_livekit_web.py` and `tests/test_bot_entry.py`
   - `test_internal_call_start_matches_reservation`, `test_call_start_for_other_or_expired_call_is_409` (join pass
     reuse refused), `test_call_end_is_idempotent_and_releases_slot`, `test_wrong_token_is_403`,
     `test_forwarded_request_is_403`; `test_jobs_api_matches_page_data_contract`,
@@ -365,7 +365,7 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
     `tests/test_bot_entry.py::test_livekit_routes_registered` (`/livekit`, `/api/livekit/jobs`,
     `/api/livekit/join`, `/internal/livekit/*`) and `test_pipecat_routes_unchanged` (FR-001).
 
-- [ ] T052 [US1] Implement the internal callbacks, `/livekit` page route and `/api/livekit/jobs` in
+- [x] T052 [US1] Implement the internal callbacks, `/livekit` page route and `/api/livekit/jobs` in
   `order_agent/heads/livekit/web.py`, and register them on the runner app in `bot.py`.
 
 - [ ] T053 [US1] Write failing tests `tests/test_livekit_server.py`

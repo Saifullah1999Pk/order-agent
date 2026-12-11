@@ -61,3 +61,71 @@ def test_load_call_inputs_keeps_the_brief_call_time_when_no_override(monkeypatch
     monkeypatch.delenv("ORDER_CALL_TIME", raising=False)
     _, brief = load_call_inputs()
     assert brief.call_time.isoformat() == "2026-11-23T19:30:00"
+
+
+def _served_app():
+    from fastapi import FastAPI
+    from fastapi.responses import RedirectResponse
+
+    import bot
+
+    app = FastAPI()
+
+    def runner_main():  # what the runner's main() adds after our parts: /client and a / redirect
+        @app.get("/client/")
+        async def dev_client():
+            return {"dev": "client"}
+
+        @app.get("/", include_in_schema=False)
+        async def root_redirect():
+            return RedirectResponse(url="/client/")
+
+    bot.serve(app=app, main=runner_main)
+    return app
+
+
+def _paths(app) -> dict:
+    out = {}
+    for route in app.router.routes:
+        out.setdefault(route.path, set()).update(getattr(route, "methods", None) or set())
+    return out
+
+
+def test_livekit_routes_registered():
+    paths = _paths(_served_app())
+    assert {"GET"} <= paths["/livekit"]
+    assert {"GET"} <= paths["/livekit/{name:path}"]
+    assert {"GET"} <= paths["/api/livekit/jobs"]
+    assert {"POST"} <= paths["/api/livekit/join"]
+    assert {"POST"} <= paths["/internal/livekit/call-start"]
+    assert {"POST"} <= paths["/internal/livekit/call-end"]
+
+
+def test_livekit_routes_registered_once():
+    from order_agent.heads.livekit.web import register_livekit
+
+    app = _served_app()
+    before = len(app.router.routes)
+    register_livekit(app)
+    assert len(app.router.routes) == before
+
+
+def test_pipecat_routes_unchanged():
+    from fastapi.testclient import TestClient
+
+    from order_agent.heads.shared.call_slot import BusyStartMiddleware
+    from order_agent.heads.voice.page_routes import PageFile, RestaurantsApi
+
+    app = _served_app()
+    by_path = {}
+    for route in app.router.routes:  # the first route for a path wins (registration order)
+        by_path.setdefault(route.path, route)
+    assert isinstance(by_path["/"].endpoint, PageFile)
+    assert isinstance(by_path["/page/{name:path}"].endpoint, PageFile)
+    assert isinstance(by_path["/api/restaurants"].endpoint, RestaurantsApi)
+    assert any(getattr(m, "cls", None) is BusyStartMiddleware for m in app.user_middleware)
+    client = TestClient(app, follow_redirects=False)
+    root = client.get("/")
+    assert root.status_code == 200 and "/page/app.js" in root.text  # the Pipecat page, not the LiveKit one
+    assert client.get("/client/").json() == {"dev": "client"}
+    assert client.get("/api/restaurants").status_code == 200
