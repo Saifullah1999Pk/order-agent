@@ -279,11 +279,11 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 - [x] T034 [P] [US1] Implement `order_agent/heads/livekit/local_stt.py` (`WhisperSTT`, research R11) using
   `heads/shared/hearing.py`.
 
-- [ ] T035 [P] [US1] Write failing tests `tests/test_livekit_local_tts.py` (fake Kokoro stream)
+- [x] T035 [P] [US1] Write failing tests `tests/test_livekit_local_tts.py` (fake Kokoro stream)
   - `test_capabilities_24k_non_streaming`, `test_pushes_int16_pcm_from_kokoro_stream`,
     `test_clause_tokenizer_matches_split_clauses`.
 
-- [ ] T036 [P] [US1] Implement `order_agent/heads/livekit/local_tts.py` (`KokoroTTS` + clause tokenizer for
+- [x] T036 [P] [US1] Implement `order_agent/heads/livekit/local_tts.py` (`KokoroTTS` + clause tokenizer for
   `tts.StreamAdapter`, research R11/R16) using `heads/shared/clauses.py`.
 
 - [ ] T037 [US1] Write failing tests `tests/test_livekit_agent.py` (text-mode `AgentSession`, scripted fake LLM)
