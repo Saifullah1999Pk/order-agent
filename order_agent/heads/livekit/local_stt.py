@@ -63,6 +63,8 @@ class WhisperSTT(stt.STT):
         self._model = model
         self._hint = hint
         self._menu = menu  # the stricter echo test for a menu hint (every LiveKit restaurant call is in menu mode)
+        # TODO(spec 011 Stage 2): the job should declare whether its hint is a menu (the help line's may not be);
+        # whisper_for_job then passes that instead of this default.
         self._no_speech_prob = no_speech_prob
 
     @property

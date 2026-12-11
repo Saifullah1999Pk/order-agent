@@ -37,6 +37,7 @@ class LiveKitHooks:
         self._delete_room = delete_room
         self._drain_timeout = drain_timeout
         self._closed = asyncio.Event()
+        self._hung_up = False  # hangup runs once, however many endings ask for it
         session.on("close", lambda _ev: self._closed.set())
 
     async def inject(self, text: str) -> None:
@@ -46,6 +47,9 @@ class LiveKitHooks:
         self._session.generate_reply()
 
     async def hangup(self) -> None:
+        if self._hung_up:
+            return
+        self._hung_up = True
         if self._send_result is not None:
             try:
                 await self._send_result()

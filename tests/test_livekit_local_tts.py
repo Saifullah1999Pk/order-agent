@@ -56,3 +56,91 @@ async def test_clause_tokenizer_matches_split_clauses():
     adapter = clause_tts(KokoroTTS(kokoro=FakeKokoro()))
     assert isinstance(adapter, tts.StreamAdapter) and adapter._sentence_tokenizer is not None
     assert isinstance(adapter._sentence_tokenizer, ClauseTokenizer)
+
+
+# --- batch 5 review
+
+
+class OverdriveKokoro:
+    def create_stream(self, text, **kwargs):
+        async def chunks():
+            yield np.array([1.5, -1.5, 1.0, -1.0], dtype=np.float32), SAMPLE_RATE
+
+        return chunks()
+
+
+async def test_samples_outside_the_range_are_clipped_not_wrapped():
+    frames = [ev.frame async for ev in KokoroTTS(kokoro=OverdriveKokoro()).synthesize("Loud.")]
+    pcm = np.concatenate([np.frombuffer(f.data, dtype=np.int16) for f in frames])[:4]
+    assert list(pcm) == [32767, -32767, 32767, -32767]
+
+
+async def test_cancelled_synthesis_closes_the_kokoro_stream():
+    import asyncio
+
+    closed = []
+    started = asyncio.Event()
+
+    class SlowKokoro:
+        def create_stream(self, text, **kwargs):
+            async def chunks():
+                try:
+                    yield np.zeros(4, dtype=np.float32), SAMPLE_RATE
+                    started.set()
+                    await asyncio.Event().wait()  # the caller interrupts before the rest is ready
+                    yield np.zeros(4, dtype=np.float32), SAMPLE_RATE
+                finally:
+                    closed.append(True)
+
+            return chunks()
+
+    stream = KokoroTTS(kokoro=SlowKokoro()).synthesize("A long sentence.")
+
+    async def read():
+        async for _ev in stream:
+            pass
+
+    task = asyncio.ensure_future(read())
+    await asyncio.wait_for(started.wait(), 2)
+    await stream.aclose()
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert closed == [True]
+
+
+def test_model_download_is_written_under_a_temp_name_then_renamed(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    from order_agent.heads.livekit import local_tts
+
+    seen = []
+
+    def failing_retrieve(url, dest):
+        seen.append(dest)
+        with open(dest, "wb") as f:
+            f.write(b"half a file")
+        raise OSError("connection reset")
+
+    monkeypatch.setattr(local_tts.urllib.request, "urlretrieve", failing_retrieve)
+    model, voices = tmp_path / "kokoro-v1.0.onnx", tmp_path / "voices-v1.0.bin"
+    try:
+        local_tts.load_kokoro(model, voices)
+    except OSError:
+        pass
+    assert not model.exists()  # no corrupt half file under the real name, so the next start downloads again
+    assert seen and all(str(p) != str(model) for p in seen)
+
+    def good_retrieve(url, dest):
+        with open(dest, "wb") as f:
+            f.write(b"model bytes")
+
+    monkeypatch.setattr(local_tts.urllib.request, "urlretrieve", good_retrieve)
+    fake = types.ModuleType("kokoro_onnx")
+    fake.Kokoro = lambda m, v: ("kokoro", m, v)
+    monkeypatch.setitem(sys.modules, "kokoro_onnx", fake)
+    assert local_tts.load_kokoro(model, voices)[0] == "kokoro"
+    assert model.read_bytes() == b"model bytes" and voices.read_bytes() == b"model bytes"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["kokoro-v1.0.onnx", "voices-v1.0.bin"]  # no temp left

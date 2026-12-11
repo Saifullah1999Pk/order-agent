@@ -94,3 +94,19 @@ async def test_result_sender_sends_the_jobs_card_once(tmp_path, monkeypatch):
     assert participant.sent == [({"type": "call_result", "outcome": "done"}, RESULT_TOPIC)]
     assert RESULT_TOPIC == "order-agent.call_result"
     await settle()
+
+
+async def test_hangup_runs_once():
+    """Batch 5 review: a second hangup (e.g. the unavailable line and a goodbye at once) does nothing."""
+    log = []
+
+    async def send_result():
+        log.append("result")
+
+    async def delete_room():
+        log.append("delete")
+
+    hooks = LiveKitHooks(FakeLKSession(log), agent=None, send_result=send_result, delete_room=delete_room)
+    await asyncio.gather(hooks.hangup(), hooks.hangup())
+    await hooks.hangup()
+    assert log.count("result") == 1 and log.count("delete") == 1

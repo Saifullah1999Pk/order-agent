@@ -9,6 +9,7 @@ transcript still follows the LLM's text; only the synthesis is split.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import urllib.request
 from pathlib import Path
@@ -43,13 +44,24 @@ def load_kokoro(model_path: Path | None = None, voices_path: Path | None = None)
     if key not in _KOKORO:
         for url, dest in ((KOKORO_MODEL_URL, model_file), (KOKORO_VOICES_URL, voices_file)):
             if not dest.exists():
-                logger.info(f"Downloading {url} to {dest}")
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                urllib.request.urlretrieve(url, dest)
+                _download(url, dest)
         from kokoro_onnx import Kokoro  # heavy: imported only when the engine is first loaded
 
         _KOKORO[key] = Kokoro(str(model_file), str(voices_file))
     return _KOKORO[key]
+
+
+def _download(url: str, dest: Path) -> None:
+    """Downloads to a temporary name beside ``dest`` and renames it when complete, so a failed download never
+    leaves a half file under the real name (which the next start would take for the model)."""
+    logger.info(f"Downloading {url} to {dest}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    partial = dest.with_name(dest.name + ".part")
+    try:
+        urllib.request.urlretrieve(url, partial)
+        os.replace(partial, dest)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def _sentences(text: str) -> list[tuple[int, int]]:
@@ -137,8 +149,10 @@ class _KokoroStream(tts.ChunkedStream):
         output_emitter.initialize(request_id=utils.shortuuid(), sample_rate=SAMPLE_RATE, num_channels=1,
                                   mime_type="audio/pcm")
         stream = voice._kokoro.create_stream(self.input_text, voice=voice._voice, lang=voice._lang, speed=voice._speed)
-        async for samples, _rate in stream:
-            output_emitter.push((samples * 32767).astype(np.int16).tobytes())
+        async with contextlib.aclosing(stream):  # an interrupted synthesis stops Kokoro's generator at once
+            async for samples, _rate in stream:
+                # clipped first: a sample just past full scale would wrap around to a loud click as int16
+                output_emitter.push((np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16).tobytes())
         output_emitter.flush()
 
 

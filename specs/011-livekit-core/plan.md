@@ -65,7 +65,7 @@ via `/speckit-constitution` with Saif's OK.
 
 | Behaviour today (Pipecat) | On LiveKit | Why (research) |
 |---|---|---|
-| Silero VAD `stop_secs` decides end of turn | **LiveKit** `inference.TurnDetector("v1-mini")` + endpointing 0.5/3.0 s, Silero VAD for segments | local, free, audio-aware (R6); `vad` fallback setting |
+| Silero VAD `stop_secs` decides end of turn | **LiveKit** `inference.TurnDetector("v1-mini")` + LiveKit's default endpointing for its audio turn detector (0.3/2.5 s; 0.5/3.0 s with VAD alone, research R2 correction), Silero VAD for segments | local, free, audio-aware (R6); `vad` fallback setting |
 | Spoken-text tracking on barge-in (spec 006 fix) | **LiveKit** interruption (`vad` mode, false-interruption resume); transcript line = LiveKit's truncated assistant message | LiveKit cuts the message to played audio (R5); adaptive mode is metered |
 | RTVI `BotOutput`/`UserTranscript` to the page | **LiveKit** `lk.transcription` text streams | built in (R8) |
 | Clause-by-clause Kokoro | **Ours, inside LiveKit**: clause tokenizer given to LiveKit's TTS stream adapter; plus **LiveKit** preemptive LLM generation | Kokoro has no streaming input; measured win (R11, R16) |

@@ -31,7 +31,8 @@ what keeps the empty-reply nudge identical: a tool-only step followed by an empt
 ## Tool binding
 
 `ToolSpec` → LiveKit `function_tool(handler, raw_schema={"name", "description", "parameters": {"type": "object",
-"properties", "required"}})`. `ToolOutcome` → `ToolResult(outcome.as_payload(), reply_required=outcome.run_llm)`.
+"properties", "required"}})`. `ToolOutcome` → `ToolResult(json.dumps(outcome.as_payload()), reply_required=outcome.run_llm)` (the result goes
+to the LLM as JSON text).
 `tool_specs()` is re-read after each tool round; a change (e.g. `plan_order` appearing) is applied with
 `agent.update_tools()`.
 
