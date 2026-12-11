@@ -7,12 +7,10 @@ at most the hedge delay, never the turn.
 """
 
 import asyncio
-import re
 import wave
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 from loguru import logger

@@ -1,6 +1,6 @@
 """One call at a time: Whisper and Kokoro share the server's CPUs and every call shares the Gemini free tier.
 
-A plain ASGI middleware (no FastAPI/Starlette import, per the voice head's import rules) guards POST /start:
+A plain ASGI middleware (no FastAPI/Starlette import, per the shared heads' import rules) guards POST /start:
 409 while a call runs, and 400 when the page's call request (the body's restaurant_id and goal) is not valid,
 so no bot starts for it. run_bot also takes the slot itself (two /start requests can race past the middleware
 before either bot starts) and releases it in every ending through run_in_slot; brief_for_call re-checks the

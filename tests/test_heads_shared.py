@@ -20,9 +20,10 @@ def test_shared_helpers_live_in_shared():
     from order_agent.heads.shared.gemini_probe import make_probe
     from order_agent.heads.shared.hearing import echoes_hint, is_whisper_phantom, speech_text
 
-    for obj in (brief_for_call, karachi_now, settings_brief, CALL_SLOT, CallSlot, run_in_slot, split_clauses,
+    for obj in (brief_for_call, karachi_now, settings_brief, CallSlot, run_in_slot, split_clauses,
                 make_probe, echoes_hint, is_whisper_phantom, speech_text):
-        assert obj is not None
+        assert obj.__module__.startswith("order_agent.heads.shared"), obj
+    assert type(CALL_SLOT).__module__.startswith("order_agent.heads.shared")
 
 
 def test_restaurant_page_and_request_live_in_job():

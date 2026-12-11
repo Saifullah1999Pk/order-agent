@@ -21,8 +21,6 @@ What a call is for. Implemented by `RestaurantOrderJob` (Stage 1) and `HelpLineJ
 | `caller_turn_started()` | `None` | no-op default; the caller started a turn |
 | `llm_turn_started()` | `None` | no-op default; the agent's generation started |
 | `bind(end_after_line)` | `None` | no-op default; gives the job the callback that ends the call after a line is spoken |
-
-Jobs subclass `Job`: `CallSession` calls the optional members above (`said`, `caller_turn_started`, `llm_turn_started`, `bind`) on every job, so the base class supplies the no-op defaults.
 | `spoken_text(sentence)` | `str` | per-job spoken-text hook after the generic filter; `""` drops the sentence |
 | `once_lines()` | `tuple[OnceLine, ...]` | exact lines spoken at most once; each may end the call (restaurant goodbye lines) |
 | `acknowledgement(tools, call_over)` / `after_acknowledgement(text)` | `str \| None` / `str` | optional "Okay." policy (restaurant only; default: none) |
@@ -31,6 +29,8 @@ Jobs subclass `Job`: `CallSession` calls the optional members above (`said`, `ca
 | `dropped_reason()` | `str` | reason for a `call_dropped` report (restaurant: today's text incl. confirmed total) |
 | `unavailable_line` | `str` | fixed line spoken (no LLM) when the LLM fails for good mid-call |
 | `result_message(report)` | `dict` | page card, see contracts/page-agent-messages.md |
+
+Jobs subclass `Job`: `CallSession` calls the optional members above (`said`, `caller_turn_started`, `llm_turn_started`, `bind`) on every job, so the base class supplies the no-op defaults.
 
 Validation: a job and the registry never import a framework, a head (incl. `heads/shared`) or `config`; every tool call is checked by its own code
 (Principle II). Adding a job = a new package under `jobs/` + one registry entry; no edit to `controller/`, heads or
