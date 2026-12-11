@@ -1,0 +1,161 @@
+"""Text mode on LiveKit (spec 011 T057, research R10, SC-001): the restaurant job in an in-process AgentSession with
+no room, STT or TTS, driven line by line, writing the same call report and a conversation.json in Pipecat's format.
+Scripted fake LLM, no network."""
+
+import json
+
+from pipecat.evals.conversation import EvalConversation
+
+from livekit_fakes import NOW, FakeJob, ScriptedLLM, call, text, written_reports
+from order_agent.controller.session import CallSession
+from order_agent.heads.livekit.textmode import TextCall
+from order_agent.jobs.restaurant_order.call import CallController
+from order_agent.model.brief import load_brief
+from order_agent.model.report import CallReport
+
+OPENING = "Hello, I would like to order two chicken biryani for delivery, please."
+
+
+async def test_text_session_runs_restaurant_job_with_fake_llm_and_writes_report(tmp_path):
+    brief = load_brief("evals/briefs/happy_path.yaml")
+    controller = CallController(brief, reports_dir=tmp_path, now=NOW, opening_wait_secs=0.01)
+    fake = ScriptedLLM([
+        (0, [text(OPENING)]),  # the opening, after nobody spoke for opening_wait_secs
+        (0, [call("end_call", {"outcome": "not_ordered", "reason": "the restaurant is closed"})]),
+    ])
+    tc = TextCall(controller, fake)
+    await tc.start()
+
+    first = await tc.next_turn(timeout=5)
+    assert first is not None and first.text == OPENING
+    tc.send("Sorry, we are closed today.")
+    assert await tc.next_turn(timeout=5) is None  # end_call: the report is written and the call hangs up
+    assert tc.ended
+    await tc.close()
+
+    reports = sorted(tmp_path.glob("[0-9]*-[0-9]*.json"))
+    assert len(reports) == 1 and reports[0] == controller.report_path
+    report = CallReport.model_validate_json(reports[0].read_text(encoding="utf-8"))
+    assert report.outcome == "not_ordered"
+    assert [(line.role, line.text) for line in report.transcript] == [
+        ("agent", OPENING), ("restaurant", "Sorry, we are closed today.")]
+    assert tc.conversation == [
+        {"role": "assistant", "content": OPENING},
+        {"role": "user", "content": "Sorry, we are closed today."},
+        {"role": "tool_call", "name": "end_call",
+         "arguments": {"outcome": "not_ordered", "reason": "the restaurant is closed"}, "cancelled": False},
+    ]
+
+
+async def test_conversation_json_matches_pipecat_format(tmp_path, monkeypatch):
+    written_reports(monkeypatch)
+    session = CallSession(FakeJob(), reports_dir=tmp_path, now=NOW)  # no opening: the caller speaks first
+    fake = ScriptedLLM([
+        (0, [call("set_price", {"price": 500})]), (0, [text("Great, noted.")]),
+        (0, [text("No, thanks. That is all.")]),
+    ])
+    tc = TextCall(session, fake)
+    await tc.start()
+    tc.send("Hello. Biryani is 500 rupees.")
+    assert (await tc.next_turn(timeout=5)).text == "Great, noted."
+    tc.send("Anything else?")
+    assert (await tc.next_turn(timeout=5)).text == "No, thanks. That is all."
+    await tc.close()
+    assert session.report.outcome == "call_dropped"  # the caller left: the job's dropped report
+
+    expected = EvalConversation()  # what Pipecat's harness builds from the same events
+    expected.add_user_message("Hello. Biryani is 500 rupees.")
+    expected.add_tool_call("set_price", {"price": 500})
+    expected.add_assistant_message("Great, noted.")
+    expected.add_user_message("Anything else?")
+    expected.add_assistant_message("No, thanks. That is all.")
+    expected.end_bot_turn()
+    assert json.dumps(tc.conversation, indent=2) == json.dumps(expected.messages, indent=2)
+
+
+class _Persona:
+    """A scripted simulated restaurant: one reply per agent turn; the last one hangs up."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.heard: list[tuple[str, bool]] = []
+
+    async def reply(self, bot_text, bot_said_goodbye):
+        from livekit_textsim import PersonaReply
+
+        self.heard.append((bot_text, bot_said_goodbye))
+        text, end = self.replies.pop(0)
+        return PersonaReply(text, {"success": True, "reason": "done"} if end else None)
+
+
+async def test_textsim_persona_answers_each_whole_turn_until_it_hangs_up(tmp_path, monkeypatch):
+    from livekit_textsim import converse
+
+    written_reports(monkeypatch)
+    session = CallSession(FakeJob(), reports_dir=tmp_path, now=NOW)
+    fake = ScriptedLLM([
+        (0, [text("Hi, I want biryani.")]),  # answers the persona's first line
+        (0, [call("set_price", {"price": 500})]), (0, [text("Great, noted. Goodbye.")]),
+        (0, [text("Thanks.")]),  # the closing turn after the persona hangs up on its own line
+    ])
+    tc = TextCall(session, fake)
+    await tc.start()
+    tc.send("Karachi Kitchen, hello?")
+    persona = _Persona([("Biryani is 500 rupees.", False), ("Bye now.", True)])
+    log: list[str] = []
+    ended = await converse(tc, persona, max_turns=10, max_duration_s=30, max_silence_s=5, log=log.append)
+    await tc.close()
+    assert ended == "end_call"
+    assert persona.heard == [("Hi, I want biryani.", False), ("Great, noted. Goodbye.", True)]
+    assert log[-1] == "persona: ended by end_call after 2 turn(s)"  # what run_suite's persona_hung_up reads
+    assert tc.conversation[-1] == {"role": "assistant", "content": "Thanks."}
+
+
+async def test_textsim_silence_ends_the_run(tmp_path, monkeypatch):
+    from livekit_textsim import converse
+
+    written_reports(monkeypatch)
+    tc = TextCall(CallSession(FakeJob(), reports_dir=tmp_path, now=NOW), ScriptedLLM([]))
+    await tc.start()  # no opening and nobody speaks
+    log: list[str] = []
+    assert await converse(tc, _Persona([]), max_turns=10, max_duration_s=30, max_silence_s=0.2, log=log.append) == "silence"
+    await tc.close()
+
+
+async def test_textsim_pipecat_persona_replies_through_its_own_pipeline(monkeypatch):
+    """The persona's LLM (a fake Pipecat service here) runs in the harness's small pipeline and answers one turn."""
+    from types import SimpleNamespace
+
+    from pipecat.frames.frames import LLMContextFrame, LLMFullResponseEndFrame, LLMFullResponseStartFrame, LLMTextFrame
+    from pipecat.services.llm_service import LLMService
+
+    import livekit_textsim
+
+    class FakePersonaLLM(LLMService):
+        def __init__(self):
+            super().__init__()
+            self.contexts = []
+
+        async def process_frame(self, frame, direction):
+            await super().process_frame(frame, direction)
+            if isinstance(frame, LLMContextFrame):
+                self.contexts.append([dict(m) for m in frame.context.get_messages()])
+                await self.push_frame(LLMFullResponseStartFrame())
+                await self.push_frame(LLMTextFrame("Biryani is "))
+                await self.push_frame(LLMTextFrame("900 rupees."))
+                await self.push_frame(LLMFullResponseEndFrame())
+            else:
+                await self.push_frame(frame, direction)
+
+    fake = FakePersonaLLM()
+    monkeypatch.setattr("pipecat.evals.services.llm_service_from_config", lambda config, where: fake)
+    scenario = SimpleNamespace(persona="Bilal at Karachi Kitchen.", goal="Take the order.", simulator={})
+    persona = livekit_textsim.PipecatPersona(scenario, log=lambda _line: None)
+    await persona.start()
+    try:
+        reply = await persona.reply("How much is the biryani?", False)
+    finally:
+        await persona.close()
+    assert reply.text == "Biryani is 900 rupees." and reply.end_call is None
+    assert fake.contexts[0][-1] == {"role": "user", "content": "How much is the biryani?"}
+    assert "Bilal at Karachi Kitchen." in persona.persona.instruction

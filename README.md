@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 1810 passing |
+| Unit tests | 1818 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -151,6 +151,7 @@ PYTHONIOENCODING=utf-8 uv run python run_suite.py                         # all 
 PYTHONIOENCODING=utf-8 uv run python run_suite.py --only happy_path       # one scenario
 PYTHONIOENCODING=utf-8 uv run python run_suite.py --only menu_bundu_khan,menu_crumble,menu_sold_out_replan,menu_over_budget   # the 4 menu-mode scenarios
 PYTHONIOENCODING=utf-8 uv run python run_suite.py --audio --only happy_path   # spoken (Kokoro + Whisper)
+PYTHONIOENCODING=utf-8 uv run python run_suite.py --stack livekit --only happy_path   # the LiveKit head, text mode
 ```
 
 Useful options:
@@ -298,6 +299,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/livekit/callbacks.py` | LiveKit head | `WebAppCallbacks`: the agent tells the web app a call started (once, before the job is accepted; only a 200 lets the call start) and ended (retried 3 times), on `ORDER_AGENT_WEB_URL` with the shared `ORDER_AGENT_INTERNAL_TOKEN` header, 3 s per request, so the one-call slot spans both stacks |
 | `order_agent/heads/livekit/web.py` | LiveKit head (web app side) | Served by the existing web app behind the same login, plain ASGI and only `livekit.api`: `POST /api/livekit/join` checks the call request with the job registry, takes the one `CALL_SLOT` shared with the Pipecat page, creates the call's room and the agent's dispatch (the call request as metadata) and returns a 60 s join pass for that one room (no data publishing); the reservation frees the slot if the agent does not start the call within 20 s (room deleted) and, after 15 minutes without a call-end, once no caller is left in the room; also the page at `/livekit` (its files only, vendored client), `GET /api/livekit/jobs` (each job's pre-call panel from the registry) and the agent's `POST /internal/livekit/call-start` and `call-end` (shared token, compared in constant time; anything through the proxy is refused), all registered by `bot.py` next to the unchanged Pipecat page |
 | `order_agent/heads/livekit/server.py` | LiveKit head | The agent server: one entrypoint, explicit dispatch to `order-agent` only, one idle process that loads Whisper, Kokoro, Silero VAD and the turn detector once; a job request is accepted only after the web app's call-start says it is the current call; the entrypoint builds the job from the dispatch metadata (the call request; a SIP rule could set the same), wires the session, bridge, hooks, latency lines and result card, waits up to 60 s for the caller; every ending writes a `call_dropped` report if none exists and posts call-end with the outcome and report file name |
+| `order_agent/heads/livekit/textmode.py` | LiveKit head | `TextCall`: one call of a job in an in-process `AgentSession` with only the LLM (no room, STT or TTS), with the same agent, bridge and hooks as a live call; caller lines go in as text, the agent's whole turns (tool rounds included) come out one at a time, and the call is kept in Pipecat's conversation-file format; used by `livekit_textsim.py` for SC-001 |
 | `order_agent/heads/livekit/__main__.py` | LiveKit head | `uv run python -m order_agent.heads.livekit dev` (or `start`, `download-files`; LiveKit's CLI around the agent server) |
 | `order_agent/heads/livekit/page/vendor/` | LiveKit head | The LiveKit page's browser client: livekit-client 2.26.3's own ES module build, vendored unchanged with `LICENSES.txt` (no CDN) |
 | `order_agent/heads/livekit/page/` | LiveKit head | The page at `/livekit` (index.html, app.js, style.css): the Pipecat page's look, rendered from `/api/livekit/jobs` with no job hard-coded (pick, details, the job's fields), a join pass, then the room: microphone with echo cancellation, noise suppression and auto gain; both speakers' lines from `lk.transcription`, the agent's status from `lk.agent.state` (20 s to join after a 30 s connect), the result card from `order-agent.call_result`; all text by `textContent` |
@@ -346,7 +348,8 @@ The endpoints are described in [specs/001-headless-mvc/contracts/http-api.md](sp
 
 ```
 bot.py                 entry point: starts the voice agent (wiring only)
-run_suite.py           entry point: eval runner (pass@3, report checks, quota handling, --rescore)
+run_suite.py           entry point: eval runner (pass@3, report checks, quota handling, --rescore, --stack livekit)
+livekit_textsim.py     one text-mode attempt on the LiveKit stack (Pipecat's persona and judge), run by run_suite
 replay_calls.py        dev tool: replay saved calls through two versions of the rules (offline)
 replay_noise.py        dev tool: replay saved calls with speech-to-text-like noise (offline)
 turn_test.py           dev tool: single-turn tests against the bot's real LLM (tests/live, RUN_LIVE=1)

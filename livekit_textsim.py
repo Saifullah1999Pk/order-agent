@@ -1,0 +1,314 @@
+"""One scored eval attempt of a restaurant scenario on the LiveKit stack, in text mode (spec 011, research R10, SC-001).
+
+    uv run python livekit_textsim.py --scenario evals/scenarios/happy_path.yaml --out <attempt dir>
+        [--simulator YAML] [--judge YAML]
+
+run_suite.py --stack livekit starts this once per attempt (a fresh process, as bot.py is for Pipecat runs), with the
+same environment as the bot: ORDER_BRIEF, ORDER_CALL_TIME, ORDER_REPORTS_DIR (the attempt dir), ORDER_AGENT_ACK.
+
+The agent is the restaurant job on LiveKit with no room, STT or TTS (order_agent/heads/livekit/textmode.py) and
+Gemini through LiveKit's Google plugin (the same model choice as a live call). The simulated restaurant is Pipecat's
+persona: the scenario's persona and goal in Pipecat's instruction template (EvalPersona), its LLM built from the same
+simulator config, with the end_call tool and the same early-hang-up guard as Pipecat runs (evaltools/persona_guard).
+The finished conversation is judged by Pipecat's EvalSimulationJudge, as a saved conversation file would be; the call
+report is scored by run_suite with check_report_full and the settle_* rules, unchanged.
+
+Writes into --out: the call report (the job writes it), conversation.json (Pipecat's format), eval.log (the run's
+trace, with "persona: ended by ..." as Pipecat writes it) and result.json (what run_suite reads).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+import time
+import traceback
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).parent.resolve()
+CLOSING_REPLY_WAIT_S = 15.0  # as Pipecat: after the persona hangs up on its own line, the bot may still answer it
+PERSONA_REPLY_TIMEOUT_S = 120.0
+RESPONSE_SETTLE_S = 0.5  # after a persona response ends, how long nothing more (a tool call, a follow-up) may come
+
+
+@dataclass
+class PersonaReply:
+    text: str
+    end_call: dict | None = None  # {"success", "reason"} when the persona hung up
+
+
+async def converse(text_call, persona, *, max_turns: int, max_duration_s: float, max_silence_s: float,
+                   log: Callable[[str], None], clock: Callable[[], float] = time.monotonic) -> str:
+    """Let the persona answer each of the agent's turns until the call ends; how it ended (Pipecat's ended_by):
+    end_call, bot, max_turns, max_duration or silence."""
+    from order_agent.evaltools.persona_guard import bot_has_said_goodbye
+
+    deadline = clock() + max_duration_s
+    turns = 0
+    log(f"persona: listening (up to {max_turns} turn(s), {max_duration_s:g}s, {max_silence_s:g}s of silence)")
+    while True:
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return _ended("max_duration", turns, log)
+        turn = await text_call.next_turn(timeout=min(max_silence_s, remaining))
+        if turn is None:
+            if text_call.ended:
+                return _ended("bot", turns, log)
+            return _ended("max_duration" if clock() >= deadline else "silence", turns, log)
+        log(f"bot: {turn.text!r}")
+        reply = await persona.reply(turn.text, bot_has_said_goodbye(text_call.conversation))
+        if reply.text:
+            turns += 1
+            log(f"send: {reply.text!r} (persona, text)")
+            text_call.send(reply.text)
+        if reply.end_call is not None:
+            if reply.text:  # the agent still gets its closing turn
+                closing = await text_call.next_turn(timeout=CLOSING_REPLY_WAIT_S)
+                if closing is not None:
+                    log(f"bot: {closing.text!r}")
+            return _ended("end_call", turns, log)
+        if turns >= max_turns:
+            return _ended("max_turns", turns, log)
+
+
+def _ended(how: str, turns: int, log: Callable[[str], None]) -> str:
+    log(f"persona: ended by {how} after {turns} turn(s)")
+    return how
+
+
+class PipecatPersona:
+    """Pipecat's simulated caller (EvalPersona) in a small pipeline of its own: its LLM, a collector, and the
+    assistant aggregator that keeps its context. ``reply`` hands it the agent's turn and returns its answer."""
+
+    def __init__(self, scenario, log: Callable[[str], None]) -> None:
+        from pipecat.evals.persona import EvalPersona
+        from pipecat.evals.services import llm_service_from_config
+
+        self._log = log
+        llm = llm_service_from_config(scenario.simulator, where="simulator")
+        self.persona = EvalPersona(scenario.persona, scenario.goal, llm)
+        self.persona.on_end_call(self._on_end_call)
+        self._texts: list[str] = []
+        self._responding = False
+        self._pending_calls = 0
+        self._more = False  # a refused end_call asked for another response
+        self._last_activity = 0.0
+        self._ended: dict | None = None
+        self._refusals = 0
+        self._goodbye = False
+        self.error: str | None = None
+        self._worker = None
+        self._runner_task: asyncio.Task | None = None
+
+    async def start(self) -> None:
+        from pipecat.frames.frames import (FunctionCallResultFrame, FunctionCallsStartedFrame, LLMFullResponseEndFrame,
+                                           LLMFullResponseStartFrame, LLMTextFrame, LLMUpdateSettingsFrame)
+        from pipecat.pipeline.pipeline import Pipeline
+        from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+        from pipecat.processors.aggregators.llm_response_universal import LLMAssistantAggregator
+        from pipecat.processors.frame_processor import FrameProcessor
+        from pipecat.services.settings import LLMSettings
+        from pipecat.workers.runner import WorkerRunner
+
+        outer = self
+
+        class Collector(FrameProcessor):
+            async def process_frame(self, frame, direction):
+                await super().process_frame(frame, direction)
+                outer._last_activity = time.monotonic()
+                if isinstance(frame, LLMFullResponseStartFrame):
+                    outer._responding, outer._more = True, False
+                elif isinstance(frame, LLMTextFrame):
+                    outer._texts.append(frame.text)
+                elif isinstance(frame, LLMFullResponseEndFrame):
+                    outer._responding = False
+                elif isinstance(frame, FunctionCallsStartedFrame):
+                    outer._pending_calls += len(frame.function_calls)
+                elif isinstance(frame, FunctionCallResultFrame):
+                    outer._pending_calls = max(0, outer._pending_calls - 1)
+                await self.push_frame(frame, direction)
+
+        self._worker = PipelineWorker(
+            Pipeline([self.persona.llm, Collector(), LLMAssistantAggregator(self.persona.context)]),
+            params=PipelineParams(), enable_rtvi=False, cancel_on_idle_timeout=False,
+        )
+
+        @self._worker.event_handler("on_pipeline_error")
+        async def _on_error(_worker, frame):
+            self.error = str(frame.error)
+            self._log(f"error: harness pipeline: {frame.error}")
+
+        await self._worker.queue_frame(LLMUpdateSettingsFrame(delta=LLMSettings(system_instruction=self.persona.instruction)))
+        runner = WorkerRunner()
+        await runner.add_workers(self._worker)
+        self._runner_task = asyncio.create_task(runner.run())
+
+    async def reply(self, bot_text: str, bot_said_goodbye: bool) -> PersonaReply:
+        self._goodbye = bot_said_goodbye
+        frame = self.persona.hear({"type": "llm_response", "text": bot_text})
+        if frame is None:
+            return PersonaReply("", self._ended)
+        self._texts, self._responding, self._more = [], True, False
+        self._last_activity = time.monotonic()
+        await self._worker.queue_frame(frame)
+        give_up = time.monotonic() + PERSONA_REPLY_TIMEOUT_S
+        while True:
+            await asyncio.sleep(0.1)
+            if self.error is not None:
+                raise RuntimeError(f"persona LLM failed: {self.error}")
+            busy = self._responding or self._pending_calls or self._more
+            if not busy and time.monotonic() - self._last_activity >= RESPONSE_SETTLE_S:
+                break
+            if time.monotonic() > give_up:
+                raise TimeoutError(f"the persona LLM did not answer within {PERSONA_REPLY_TIMEOUT_S:g} s")
+        return PersonaReply("".join(self._texts).strip(), self._ended)
+
+    async def _on_end_call(self, params) -> None:
+        """Pipecat's end_call handler with persona_guard's rule: refused (at most MAX_REFUSALS times) while the
+        agent's last line has no goodbye."""
+        from pipecat.frames.frames import FunctionCallResultProperties
+
+        from order_agent.evaltools.persona_guard import KEEP_GOING, MAX_REFUSALS
+
+        if not self._goodbye and self._refusals < MAX_REFUSALS:
+            self._refusals += 1
+            self._more = True
+            self._log(f"persona_guard: refused the simulated restaurant's end_call before the bot said goodbye "
+                      f"({self._refusals}/{MAX_REFUSALS})")
+            await params.result_callback({"status": "not ended", "message": KEEP_GOING},
+                                         properties=FunctionCallResultProperties(run_llm=True))
+            return
+        arguments = params.arguments or {}
+        self._ended = {"success": bool(arguments.get("success", False)), "reason": str(arguments.get("reason", ""))}
+        await params.result_callback({"status": "call ended"}, properties=FunctionCallResultProperties(run_llm=False))
+        self.persona.hang_up()
+
+    async def close(self) -> None:
+        if self._worker is not None:
+            await self._worker.cancel()
+        if self._runner_task is not None:
+            await asyncio.gather(self._runner_task, return_exceptions=True)
+
+
+async def judge_conversation(scenario, conversation: list[dict], log: Callable[[str], None]) -> dict:
+    """Pipecat's EvalSimulationJudge on the saved conversation: the goal and the judged metrics."""
+    from pipecat.evals.simulation_judge import EvalSimulationJudge
+
+    measured = [m.name for m in scenario.metrics if m.measure is not None]
+    if measured:
+        log(f"measure: {', '.join(measured)} not measured in LiveKit text mode (left out)")
+    judgement = await EvalSimulationJudge(scenario).judge(conversation)
+    goal = judgement.goal
+    out = {
+        "succeeded": goal.verdict == "yes",
+        "reason": goal.reason,
+        "error": None,
+        "failure_kind": None,
+        "metrics": [
+            {"name": m.name, "score": m.score, "passed": m.passed, "reason": m.reason,
+             "verdicts": [{"reason": v.reason} for v in m.verdicts]}
+            for m in judgement.metrics
+        ],
+    }
+    if goal.verdict == "none":
+        log(f"judge: no verdict on the goal: {goal.reason}")
+        out.update(error=goal.reason, failure_kind="judge_no_verdict")
+    else:
+        log(f"judge: goal {'achieved' if out['succeeded'] else 'not achieved'}: {goal.reason}")
+    return out
+
+
+def _log_llm_usage(session) -> None:
+    """One "prompt tokens:" line per agent LLM request, the line run_suite counts requests by."""
+    from livekit.agents.metrics import LLMMetrics
+    from loguru import logger
+
+    def on_metrics(ev) -> None:
+        m = getattr(ev, "metrics", None)
+        if isinstance(m, LLMMetrics):
+            logger.debug(f"LiveKit LLM usage, prompt tokens: {m.prompt_tokens}, completion tokens: {m.completion_tokens}")
+
+    session.on("metrics_collected", on_metrics)
+
+
+async def run(args: argparse.Namespace) -> int:
+    from loguru import logger
+    from pipecat.evals.scenario import EvalScenarioFile
+
+    from order_agent.config import load_settings
+    from order_agent.evaltools.eval_config import apply_eval_configs
+    from order_agent.heads.livekit.session_factory import build_llm, choose_model
+    from order_agent.heads.livekit.textmode import TextCall
+    from order_agent.heads.shared.call_request import settings_brief
+    from order_agent.jobs.restaurant_order.call import CallController
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    trace: list[str] = []
+
+    def log(line: str) -> None:
+        trace.append(line)
+        logger.info(f"eval: {line}")
+
+    result: dict = {"succeeded": False, "reason": "", "error": None, "failure_kind": None, "metrics": [],
+                    "ended_by": "error"}
+    text_call = persona = None
+    try:
+        scenario = list(EvalScenarioFile.load(Path(args.scenario)))[0]
+        scenario = apply_eval_configs(scenario, args.simulator, args.judge)
+        settings = load_settings()
+        controller = CallController(settings_brief(settings), reports_dir=out)
+        model = await choose_model(settings)
+        logger.info(f"Using gemini model {model}")
+        text_call = TextCall(controller, build_llm(settings, model), acknowledge=settings.acknowledge == "on")
+        persona = PipecatPersona(scenario, log)
+        await persona.start()
+        await text_call.start()
+        _log_llm_usage(text_call.session)
+        result["ended_by"] = await converse(
+            text_call, persona, max_turns=scenario.max_turns, max_duration_s=scenario.max_duration_s,
+            max_silence_s=scenario.max_silence_s, log=log)
+        await text_call.close()  # the caller hangs up: call_dropped unless the job wrote its report
+        result.update(await judge_conversation(scenario, text_call.conversation, log))
+    except Exception as exc:  # noqa: BLE001 - recorded as the harness error, classified by run_suite
+        logger.error(traceback.format_exc())
+        result.update(error=f"{type(exc).__name__}: {exc}", reason=f"{type(exc).__name__}: {exc}")
+        log(f"error: {type(exc).__name__}: {exc}")
+    finally:
+        if text_call is not None and not text_call.ended:
+            try:
+                await text_call.close()
+            except Exception:  # noqa: BLE001
+                logger.exception("Could not close the text call")
+        if persona is not None:
+            await persona.close()
+    conversation = text_call.conversation if text_call is not None else []
+    result.update(conversation=conversation, debug_log=trace)
+    (out / "conversation.json").write_text(json.dumps(conversation, indent=2) + "\n", encoding="utf-8")
+    (out / "eval.log").write_text("\n".join(trace) + "\n", encoding="utf-8")
+    (out / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--scenario", required=True, help="scenario YAML (evals/scenarios/NAME.yaml)")
+    parser.add_argument("--out", required=True, help="the attempt folder (report, conversation.json, result.json)")
+    parser.add_argument("--simulator", metavar="YAML", help="persona LLM config instead of the scenario's")
+    parser.add_argument("--judge", metavar="YAML", help="judge config instead of the scenario's")
+    return parser
+
+
+def main() -> int:
+    from dotenv import load_dotenv
+
+    load_dotenv()
+    return asyncio.run(run(build_parser().parse_args()))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

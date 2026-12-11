@@ -1,5 +1,7 @@
+import json
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -924,7 +926,8 @@ def test_live_run_applies_the_simulator_fault_rules():
 
     import run_suite
 
-    src = inspect.getsource(run_suite._run_attempt)
+    assert "_score(" in inspect.getsource(run_suite._run_attempt)  # the scoring moved to _score (both stacks)
+    src = inspect.getsource(run_suite._score)
     assert "settle_simulator_faults(" in src and "persona_hung_up(" in src and "bot_said_goodbye(" in src
 
 
@@ -1063,3 +1066,74 @@ def test_food_minimum_is_checked_only_for_an_ordered_call(brief):
     assert not any("below the minimum" in v for v in check_report(not_ordered, exp, brief))
     ordered = make_report()
     assert "food subtotal 1800 is below the minimum 2200" in check_report(ordered, happy(min_food_subtotal_pkr=2200), brief)
+
+
+# --- run_suite.py --stack livekit (spec 011 T057, research R10): the text-mode harness instead of bot.py
+
+
+class _FakeTextsim:
+    """Stands in for the livekit_textsim.py process: writes what the harness writes into its --out folder."""
+
+    started: list[list[str]] = []
+    report = None
+    judged = True
+
+    def __init__(self, args, cwd=None, env=None, stdout=None, stderr=None):
+        type(self).started.append([str(a) for a in args])
+        self.env, self.pid, self.returncode = env, 4242, 0
+        out = Path(args[args.index("--out") + 1])
+        conversation = [{"role": "assistant", "content": "Two chicken biryani, please. Goodbye."}]
+        (out / "result.json").write_text(json.dumps({
+            "succeeded": self.judged, "reason": "the order was placed", "error": None, "failure_kind": None,
+            "metrics": [], "ended_by": "end_call", "debug_log": ["persona: ended by end_call after 3 turn(s)"],
+            "conversation": conversation,
+        }), encoding="utf-8")
+        if self.report is not None:
+            (out / "20261123-193600.json").write_text(self.report.model_dump_json(), encoding="utf-8")
+
+    def wait(self, timeout=None):
+        return 0
+
+    def poll(self):
+        return 0
+
+
+@pytest.fixture
+def textsim(monkeypatch):
+    import run_suite
+
+    _FakeTextsim.started = []
+    _FakeTextsim.report = make_report()
+    monkeypatch.setattr(run_suite.subprocess, "Popen", _FakeTextsim)
+    monkeypatch.setattr(run_suite, "start_bot", lambda *a, **k: pytest.fail("bot.py must not start for --stack livekit"))
+    return run_suite
+
+
+def test_stack_livekit_runs_textsim_once_per_attempt(textsim, tmp_path):
+    run_suite = textsim
+    assert run_suite.build_parser().parse_args([]).stack == "pipecat"  # the default path is unchanged
+    assert run_suite.build_parser().parse_args(["--stack", "livekit"]).stack == "livekit"
+    for attempt in (1, 2):
+        r = run_suite.run_attempt("happy_path", attempt, happy(), tmp_path, False, None, "evals/judge.yaml", stack="livekit")
+        assert r.status == "pass", r
+        assert r.report_path == tmp_path / "happy_path" / f"attempt-{attempt}" / "20261123-193600.json"
+    assert len(_FakeTextsim.started) == 2  # one fresh process per attempt
+    first = _FakeTextsim.started[0]
+    assert first[1].endswith("livekit_textsim.py")
+    assert first[first.index("--scenario") + 1].endswith("happy_path.yaml")
+    assert first[first.index("--judge") + 1] == "evals/judge.yaml" and "--simulator" not in first
+    attempt_dir = tmp_path / "happy_path" / "attempt-1"
+    assert json.loads((attempt_dir / "conversation.json").read_text(encoding="utf-8"))[0]["role"] == "assistant"
+    assert (attempt_dir / "judge.txt").read_text(encoding="utf-8").startswith("goal: met")
+
+
+def test_livekit_results_scored_by_check_report_full(textsim, tmp_path, monkeypatch):
+    run_suite = textsim
+    seen = []
+    real = run_suite.check_report_full
+    monkeypatch.setattr(run_suite, "check_report_full", lambda report, exp, *a: seen.append(report) or real(report, exp, *a))
+    _FakeTextsim.report = make_report(total="2700", quoted="2700")  # over the 2500 budget, judge says yes
+    r = run_suite.run_attempt("happy_path", 1, happy(), tmp_path, False, stack="livekit")
+    assert len(seen) == 1 and seen[0].quoted_total_pkr == Decimal("2700")
+    assert r.status == "fail" and r.judge_passed is True
+    assert r.violations == real(seen[0], happy()).violations and r.violations

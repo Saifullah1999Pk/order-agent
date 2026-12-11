@@ -389,12 +389,12 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 
 ### Text mode for SC-001
 
-- [ ] T057 [US1] Write failing tests `tests/test_livekit_textmode.py` and in `tests/test_suite.py`
+- [x] T057 [US1] Write failing tests `tests/test_livekit_textmode.py` and in `tests/test_suite.py`
   - `test_text_session_runs_restaurant_job_with_fake_llm_and_writes_report`,
     `test_conversation_json_matches_pipecat_format`; `tests/test_suite.py::test_stack_livekit_runs_textsim_once_per_attempt`,
     `test_livekit_results_scored_by_check_report_full`.
 
-- [ ] T058 [US1] Implement `order_agent/heads/livekit/textmode.py`, the harness `livekit_textsim.py` and
+- [x] T058 [US1] Implement `order_agent/heads/livekit/textmode.py`, the harness `livekit_textsim.py` and
   `run_suite.py --stack livekit` (research R10; persona, simulator config and `EvalSimulationJudge` reused).
 
 ### Gate B
