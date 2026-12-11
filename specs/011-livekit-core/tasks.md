@@ -399,7 +399,7 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 
 ### Gate B
 
-- [ ] T059 [US1] Gate B, unit: `uv run pytest -q` all green (no network); `uv run python replay_calls.py --base main`
+- [x] T059 [US1] Gate B, unit: `uv run pytest -q` all green (no network); `uv run python replay_calls.py --base main`
   still `0 act differently` (Pipecat path untouched).
 
 - [ ] T060 [US1] Write the dev-server smoke tests `tests/live/test_livekit_devserver.py` (skipped unless `RUN_LIVE=1`;
