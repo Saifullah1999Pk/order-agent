@@ -7,11 +7,19 @@ the job's spoken-text hook, then the "Okay." rewrite, then the job's once-only l
 controller/speech.py). Only what the filter keeps leaves the node, so a dropped sentence is neither spoken, shown on
 the page, nor kept in the LLM context (contracts/job-interface.md guarantee 5). Each sentence ends its own TTS
 segment (FlushSentinel), so it is synthesised as soon as it is complete, as the Pipecat head does.
+
+Preemptive generation: LiveKit may run llm_node while the caller's turn is not final yet and discard the run if the
+caller goes on. The filter has effects on the call (it notes what the agent said, and a goodbye line ends the call),
+so a run that answers a caller line not yet in the conversation reads the LLM's stream ahead but holds its text back
+until LiveKit commits that line (conversation_item_added), which it does only for the run it keeps, before any of the
+run's speech or tool calls start. A discarded run is cancelled before that and leaves no trace.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterable, AsyncIterator
+from typing import Any
 
 from livekit import blingfire
 from livekit.agents import Agent, ModelSettings, RunContext, llm
@@ -50,6 +58,30 @@ class _Sentences:
         return [s for s in (rest[a:b].strip() for a, b in offsets) if s] or [rest]
 
 
+async def _held_until(source: AsyncIterable[Any], gate: asyncio.Event) -> AsyncIterator[Any]:
+    """``source`` read ahead in the background (the LLM keeps streaming) and passed on once ``gate`` is set."""
+    queue: asyncio.Queue = asyncio.Queue()
+    done = object()
+
+    async def pump() -> None:
+        try:
+            async for item in source:
+                queue.put_nowait(item)
+        finally:
+            queue.put_nowait(done)
+
+    task = asyncio.ensure_future(pump())
+    try:
+        await gate.wait()
+        while (item := await queue.get()) is not done:
+            yield item
+        await task  # re-raise an LLM error
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 class JobAgent(Agent):
     def __init__(self, call: CallSession, *, acknowledge: bool = True) -> None:
         self._call = call
@@ -62,6 +94,35 @@ class JobAgent(Agent):
                                       on_spoken=call.agent_spoke, rewrite=call.after_acknowledgement)
         self._step_calls: list[str] = []  # tool names the current generation step has asked for
         self._step_key: tuple[str, int] | None = None  # the step whose first tool call has been seen
+        self._committed: set[str] = set()  # ids of the caller lines LiveKit has added to the conversation
+        self._gates: dict[str, asyncio.Event] = {}
+
+    async def on_enter(self) -> None:
+        self.session.on("conversation_item_added", self._on_item_added)
+
+    def _on_item_added(self, ev: Any) -> None:
+        item = ev.item
+        if getattr(item, "type", None) == "message" and item.role == "user":
+            self.caller_line_committed(item.id)
+
+    # --- preemptive generation
+
+    def caller_line_committed(self, item_id: str) -> None:
+        """LiveKit added this caller line to the conversation: a run held back for it may go on."""
+        self._committed.add(item_id)
+        gate = self._gates.pop(item_id, None)
+        if gate is not None:
+            gate.set()
+        for stale in list(self._gates):  # runs for an earlier version of the turn were discarded
+            self._gates.pop(stale)
+
+    def commit_gate(self, chat_ctx: llm.ChatContext) -> asyncio.Event | None:
+        """None when the run answers a caller line already in the conversation (or none); else the event set once
+        LiveKit commits that line."""
+        last = next((i for i in reversed(chat_ctx.items) if i.type == "message" and i.role == "user"), None)
+        if last is None or last.id in self._committed:
+            return None
+        return self._gates.setdefault(last.id, asyncio.Event())
 
     # --- tools
 
@@ -95,12 +156,16 @@ class JobAgent(Agent):
     def llm_node(self, chat_ctx: llm.ChatContext, tools: list[llm.Tool], model_settings: ModelSettings):
         self._step_calls = []
         self._sync_tools(tools)
-        return self.spoken_stream(Agent.default.llm_node(self, chat_ctx, tools, model_settings))
+        return self.spoken_stream(Agent.default.llm_node(self, chat_ctx, tools, model_settings),
+                                  gate=self.commit_gate(chat_ctx))
 
     async def spoken_stream(
-        self, source: AsyncIterable[llm.ChatChunk | str | FlushSentinel]
+        self, source: AsyncIterable[llm.ChatChunk | str | FlushSentinel], gate: asyncio.Event | None = None
     ) -> AsyncIterator[llm.ChatChunk | str | FlushSentinel]:
-        """The LLM's stream with only the text the filter keeps, one sentence (and its end) at a time."""
+        """The LLM's stream with only the text the filter keeps, one sentence (and its end) at a time; with a
+        ``gate``, nothing leaves (and the filter does not run) until the gate is set."""
+        if gate is not None:
+            source = _held_until(source, gate)
         sentences = _Sentences()
         first = True
         async for chunk in source:

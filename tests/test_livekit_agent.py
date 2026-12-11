@@ -1,8 +1,11 @@
 """JobAgent: the job's instructions and tools on LiveKit, and the spoken-text filter in its llm_node (spec 011 T037,
 plan "Key design points", contracts/job-interface.md guarantee 5). Text-mode AgentSession, scripted fake LLM."""
 
+import asyncio
+
 import pytest
 from livekit.agents import AgentSession
+from livekit.agents.llm import ChatContext
 from livekit.agents.llm import ChatChunk, ChoiceDelta, FunctionToolCall
 from livekit.agents.types import FlushSentinel
 
@@ -172,3 +175,50 @@ async def test_ack_off_setting_disables_okay(tmp_path):
     assert job.ack_asks == []  # the policy is not even asked, as on the Pipecat head with ORDER_AGENT_ACK=off
     assert build_agent(call_session, Settings())._acknowledge is True  # on by default, like the Pipecat head
     await lk.aclose()
+
+
+# --- preemptive generation: LiveKit may run llm_node before the caller's turn is final, then discard it
+
+async def _collect(stream):
+    return [c async for c in stream]
+
+
+async def test_preemptive_generation_has_no_effect_until_the_callers_turn_is_committed(tmp_path):
+    job = FakeJob()
+    agent = JobAgent(_call(tmp_path, job))
+    ctx = ChatContext.empty()
+    early = ctx.add_message(role="user", content="Biryani is 900.")
+    gate = agent.commit_gate(ctx)
+    assert gate is not None  # the caller's line is not in the conversation yet: this run is speculative
+    task = asyncio.ensure_future(_collect(agent.spoken_stream(_source([text("Noted. Goodbye now.")]), gate=gate)))
+    await settle()
+    assert job.said_lines == [] and not task.done()  # nothing spoken, noted or ended yet
+    agent.caller_line_committed(early.id)
+    out = await task
+    assert [t for t, _ in job.said_lines] == ["Noted.", "Goodbye now."] and "Noted." in out
+    assert agent.commit_gate(ctx) is None  # now committed: a later run on it is not speculative
+
+    job2 = FakeJob()
+    agent2 = JobAgent(_call(tmp_path, job2))
+    ctx2 = ChatContext.empty()
+    ctx2.add_message(role="user", content="Biryani is nine hundred.")
+    task = asyncio.ensure_future(_collect(agent2.spoken_stream(_source([text("Noted. Goodbye now.")]),
+                                                              gate=agent2.commit_gate(ctx2))))
+    await settle()
+    task.cancel()  # LiveKit discards the preemptive run (the caller kept talking)
+    await asyncio.gather(task, return_exceptions=True)
+    assert job2.said_lines == []
+
+
+async def test_follow_up_step_sees_tools_added_by_the_round(tmp_path):
+    lk, _agent, fake, _shown = await _start(_call(tmp_path), [
+        (0, [call("set_price", {"price": 500})]), (0, [call("plan_order", {}, "call-2")]), (0, [text("Planned.")])])
+    await lk.run(user_input="Biryani is 500.")
+    assert "plan_order" not in fake.requests[0][1]
+    assert "plan_order" in fake.requests[1][1]  # same turn: the reply to the price already has plan_order
+    assert [c for c, _ in _call_log(_agent)] == ["set_price", "plan_order"]  # and calling it works
+    await lk.aclose()
+
+
+def _call_log(agent):
+    return agent._call.job.calls

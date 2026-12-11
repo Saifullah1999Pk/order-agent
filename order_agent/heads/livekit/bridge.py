@@ -121,6 +121,8 @@ class SessionBridge:
             ev.speech_handle.add_done_callback(self._on_generation_done)
 
     def _on_generation_done(self, handle: Any) -> None:
+        if not getattr(handle, "scheduled", True):
+            return  # a preemptive generation LiveKit discarded: never spoken, not a turn
         steps = generation_steps(list(handle.chat_items), bool(handle.interrupted))
         for i, step in enumerate(steps):
             if i > 0:

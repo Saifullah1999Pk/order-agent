@@ -84,9 +84,10 @@ class FakeLKSession(rtc.EventEmitter):
 
 
 class FakeHandle:
-    def __init__(self, items, interrupted=False):
+    def __init__(self, items, interrupted=False, scheduled=True):
         self.chat_items = items
         self.interrupted = interrupted
+        self.scheduled = scheduled
         self.callbacks = []
 
     def add_done_callback(self, cb):
@@ -154,6 +155,9 @@ def _row_agent_generation_ends(spy, lk, bridge):
     handle = FakeHandle([_fcall("g1"), _fout("g1"), _msg("g1", "Let me note that."), _msg("g2", "Noted, thanks.")])
     lk.emit("speech_created", SpeechCreated(handle))
     lk.emit("speech_created", SpeechCreated(FakeHandle([_msg("s1", "Okay.")]), source="say"))  # not a generation
+    discarded = FakeHandle([], interrupted=True, scheduled=False)  # a preemptive generation LiveKit threw away
+    lk.emit("speech_created", SpeechCreated(discarded))
+    discarded.finish()
     handle.finish()
     return [("function_calls_started",), ("llm_turn_ended", "Let me note that.", False),
             ("add_line", "agent", "Let me note that."),
