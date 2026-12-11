@@ -8,6 +8,7 @@ from pipecat.services.llm_service import LLMService
 from pipecat.services.ollama.llm import OLLamaLLMService
 
 from order_agent.config import Settings, require_google_key
+from order_agent.heads.shared.gemini_probe import llm_http_options  # noqa: F401  moved there (both heads use it)
 from order_agent.heads.voice.failover import GivesUpOnFailure
 
 
@@ -37,18 +38,6 @@ def _groq(settings: Settings, system_prompt: str, cls=GroqLLMService, max_tokens
     # The opening and nudge messages use the "developer" role; send them as "user" messages.
     llm.supports_developer_role = False
     return llm
-
-
-def llm_http_options() -> dict:
-    """google-genai HTTP options: retry 429/503 with exponential backoff (2 s, 4 s)."""
-    return {
-        "retry_options": {
-            "attempts": 3,
-            "initial_delay": 2.0,
-            "exp_base": 2.0,
-            "http_status_codes": [429, 503],
-        }
-    }
 
 
 def groq_reasoning_effort(model: str) -> str:

@@ -38,6 +38,9 @@ wheels are re-checked by a linux x86_64 resolution in tasks.md (Stage 1 dependen
   plan_order + several add_item rounds (Pipecat has no cap); option defaults in `voice/turn.py:129-300`
   (endpointing 0.5/3.0 s, interruption min 0.5 s, false-interruption resume after 2.0 s, preemptive LLM on).
   `close_on_disconnect` (`voice/room_io/types.py:128`).
+- **Correction (2026-12-11, T044)**: with the audio turn detector (a streaming detector) LiveKit fills unset
+  endpointing keys from its streaming defaults, min 0.3 s / max 2.5 s (`voice/turn.py:157-162,324-328`); 0.5/3.0 s
+  apply with VAD alone. We keep LiveKit's defaults (not overridden); SC-003 runs will show whether that needs tuning.
 
 ## R3. Our framework-free tools as LiveKit tools
 

@@ -1,4 +1,5 @@
-"""The Gemini availability probe used to choose a model before the call starts."""
+"""The Gemini availability probe used to choose a model before the call starts, and the HTTP retry options both
+heads give Gemini."""
 
 import asyncio
 
@@ -7,6 +8,18 @@ from loguru import logger
 from order_agent.config import Settings, require_google_key
 
 PROBE_TIMEOUT_SECS = 10.0
+
+
+def llm_http_options() -> dict:
+    """google-genai HTTP options: retry 429/503 with exponential backoff (2 s, 4 s)."""
+    return {
+        "retry_options": {
+            "attempts": 3,
+            "initial_delay": 2.0,
+            "exp_base": 2.0,
+            "http_status_codes": [429, 503],
+        }
+    }
 
 
 def make_probe(settings: Settings):

@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 1697 passing |
+| Unit tests | 1702 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -269,7 +269,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/shared/call_slot.py` | Shared head helpers | Guards `POST /start`: one call at a time (409 and "Someone is on a call right now, try again in a minute" while a call runs; the slot is freed however the call ends), and 400 for an invalid call request, before any bot starts |
 | `order_agent/heads/shared/hearing.py` | Shared head helpers | Pure text checks on what Whisper heard: drop an echoed hint, drop silence phantoms, keep segments that are probably speech |
 | `order_agent/heads/shared/clauses.py` | Shared head helpers | `split_clauses`: the pieces of a sentence a TTS speaks in turn |
-| `order_agent/heads/shared/gemini_probe.py` | Shared head helpers | Gemini availability probe run before the call |
+| `order_agent/heads/shared/gemini_probe.py` | Shared head helpers | Gemini availability probe run before the call, and the HTTP retry options (429/503, 2 s then 4 s) both heads give Gemini |
 | `order_agent/heads/voice/pipeline.py` | Voice head | Pipecat pipeline: speech to text, LLM, text to speech |
 | `order_agent/heads/voice/listener.py` | Voice head | Passes eval text turns (RTVI send-text) to the controller as restaurant speech |
 | `order_agent/heads/voice/clause_tts.py` | Voice head | Kokoro TTS that speaks each sentence clause by clause, so the first audio comes sooner |
@@ -291,6 +291,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/livekit/agent.py` | LiveKit head | `JobAgent`: the job's instructions and runtime tools; its `llm_node` passes tool-call chunks through and runs the text sentence by sentence through the speech filter (code-like dropped, phone numbers spelled, job hook, "Okay." rewrite, once-only lines, `agent_spoke`), so a dropped sentence is not spoken, shown or kept in context; each sentence is its own TTS segment; at a step's first tool call it says the job's "Okay." (`session.say`, kept out of the context; `ORDER_AGENT_ACK=off` turns it off) |
 | `order_agent/heads/livekit/bridge.py` | LiveKit head | Maps each AgentSession event to one CallSession call (caller speaking, caller line, agent thinking, session closed); a finished generation is rebuilt step by step from its speech handle (text before each tool round, then the final text, cut to what was played when interrupted); an LLM that fails for good gets the job's unavailable line, a `call_dropped` report and a hang-up |
 | `order_agent/heads/livekit/hooks.py` | LiveKit head | The two things only the channel can do (`inject`: a developer message added to the agent's context, then one LLM run; `hangup`: the result card, then shut down after queued speech, then delete the room), and `ResultSender` (the job's card on the `order-agent.call_result` text stream) |
+| `order_agent/heads/livekit/session_factory.py` | LiveKit head | The call's `AgentSession` from settings: local Whisper and clause-by-clause Kokoro, Gemini through LiveKit's Google plugin (probe-picked model, same retry options), the local v1-mini turn detector (or VAD alone with `ORDER_AGENT_TURN=vad`), VAD interruptions with false-interruption resume, preemptive generation, up to 10 tool steps, no caller-away timer; the speech models are loaded once per process |
 | `order_agent/heads/livekit/page/vendor/` | LiveKit head | The LiveKit page's browser client: livekit-client 2.26.3's own ES module build, vendored unchanged with `LICENSES.txt` (no CDN); the rest of the head arrives in later spec 011 tasks |
 | `order_agent/heads/http_api/app.py` | HTTP head | The FastAPI app: sessions, actions, transcript, report |
 | `order_agent/heads/http_api/schemas.py` | HTTP head | Request and response models |
