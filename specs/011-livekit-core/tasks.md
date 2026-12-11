@@ -378,13 +378,13 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 - [x] T054 [US1] Implement `order_agent/heads/livekit/server.py` and `order_agent/heads/livekit/__main__.py`
   (research R1; `python -m order_agent.heads.livekit dev|start|download-files`).
 
-- [ ] T055 [US1] Write failing static tests in `tests/test_livekit_page.py`
+- [x] T055 [US1] Write failing static tests in `tests/test_livekit_page.py`
   - `test_page_writes_text_with_textcontent_only` (no `innerHTML`), `test_page_registers_transcription_and_call_result_handlers`,
     `test_page_timeouts_30s_connect_20s_agent_join`, `test_page_renders_jobs_generically` (no job id hard-coded),
     `test_microphone_constraints` (echo cancellation, noise suppression, auto gain; research R14),
     `test_busy_and_error_messages_come_from_server`.
 
-- [ ] T056 [US1] Implement the page `order_agent/heads/livekit/page/{index.html,app.js,style.css}`
+- [x] T056 [US1] Implement the page `order_agent/heads/livekit/page/{index.html,app.js,style.css}`
   (contracts/page-agent-messages.md, contracts/page-data.md).
 
 ### Text mode for SC-001
