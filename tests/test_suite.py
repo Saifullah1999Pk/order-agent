@@ -1077,11 +1077,14 @@ class _FakeTextsim:
     started: list[list[str]] = []
     report = None
     judged = True
+    log = b""
 
     def __init__(self, args, cwd=None, env=None, stdout=None, stderr=None):
         type(self).started.append([str(a) for a in args])
         self.env, self.pid, self.returncode = env, 4242, 0
         out = Path(args[args.index("--out") + 1])
+        if stdout is not None:
+            stdout.write(self.log)
         conversation = [{"role": "assistant", "content": "Two chicken biryani, please. Goodbye."}]
         (out / "result.json").write_text(json.dumps({
             "succeeded": self.judged, "reason": "the order was placed", "error": None, "failure_kind": None,
@@ -1104,6 +1107,7 @@ def textsim(monkeypatch):
 
     _FakeTextsim.started = []
     _FakeTextsim.report = make_report()
+    _FakeTextsim.log = b""
     monkeypatch.setattr(run_suite.subprocess, "Popen", _FakeTextsim)
     monkeypatch.setattr(run_suite, "start_bot", lambda *a, **k: pytest.fail("bot.py must not start for --stack livekit"))
     return run_suite
@@ -1137,3 +1141,33 @@ def test_livekit_results_scored_by_check_report_full(textsim, tmp_path, monkeypa
     assert len(seen) == 1 and seen[0].quoted_total_pkr == Decimal("2700")
     assert r.status == "fail" and r.judge_passed is True
     assert r.violations == real(seen[0], happy()).violations and r.violations
+
+
+# What the LiveKit head's bridge logs when Gemini fails for good (the plugin's APIStatusError repr).
+LIVEKIT_429 = (
+    "2026-12-11 15:02:11.123 | ERROR    | order_agent.heads.livekit.bridge:_on_error:146 - The LLM failed for good; "
+    "saying the unavailable line and ending the call: APIStatusError('gemini llm: client error', status_code=429, "
+    "request_id='abc', body='Resource has been exhausted (e.g. check quota). RESOURCE_EXHAUSTED', retryable=True)"
+)
+
+
+def test_bot_log_quota_errors_reads_the_livekit_heads_llm_failure():
+    assert bot_log_quota_errors(LIVEKIT_429) == 1
+    assert bot_log_quota_errors(LIVEKIT_429.replace("status_code=429", "status_code=400")
+                                .replace("RESOURCE_EXHAUSTED", "INVALID_ARGUMENT")) == 0
+    # the same words at INFO, or another line quoting a 429, are not the bot's LLM failing
+    assert bot_log_quota_errors(LIVEKIT_429.replace("| ERROR    |", "| INFO     |")) == 0
+
+
+def test_livekit_bot_429_on_a_dropped_call_is_quota_error(textsim, tmp_path):
+    run_suite = textsim
+    _FakeTextsim.report = make_report(outcome="call_dropped", total=None, quoted=None, items=[])
+    _FakeTextsim.log = (LIVEKIT_429 + "\n").encode("utf-8")
+    r = run_suite.run_attempt("happy_path", 1, happy(), tmp_path, False, stack="livekit")
+    assert r.status == "quota_error", r
+
+
+def test_the_livekit_quota_pattern_follows_the_bridges_own_log_line():
+    """If the bridge's wording changes, the pattern above must change with it."""
+    source = (Path(__file__).resolve().parents[1] / "order_agent" / "heads" / "livekit" / "bridge.py").read_text(encoding="utf-8")
+    assert 'logger.error(f"The LLM failed for good;' in source

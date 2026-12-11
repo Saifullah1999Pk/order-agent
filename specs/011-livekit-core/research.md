@@ -128,7 +128,8 @@ wheels are re-checked by a linux x86_64 resolution in tasks.md (Stage 1 dependen
   `X-Order-Agent-Token` (`ORDER_AGENT_INTERNAL_TOKEN` in `.env`). The web app's reservation wraps the existing
   `CALL_SLOT`: taken when the pass is issued; freed on call-end, if call-start does not arrive within 20 s
   (the page's "agent did not join" time), or by the liveness checks (review 2026-12-11: the room checked every 60 s from 60 s after call-start, two empty
-  answers in a row free it; 30 min ceiling only while LiveKit cannot be asked). `CallSlot` itself is unchanged, so the
+  answers in a row end the call; every call ends 30 min after call-start; ending deletes the room, then frees the
+  slot). `CallSlot` itself is unchanged, so the
   Pipecat `/start` guard sees LiveKit calls as busy and vice versa (FR-008).
 - **Rationale**: works the same against the local dev server and Cloud, offline, with no public endpoint. Decision 3
   of the spec already names a local callback.

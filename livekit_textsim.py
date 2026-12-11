@@ -272,26 +272,37 @@ async def run(args: argparse.Namespace) -> int:
         result["ended_by"] = await converse(
             text_call, persona, max_turns=scenario.max_turns, max_duration_s=scenario.max_duration_s,
             max_silence_s=scenario.max_silence_s, log=log)
-        await text_call.close()  # the caller hangs up: call_dropped unless the job wrote its report
-        result.update(await judge_conversation(scenario, text_call.conversation, log))
     except Exception as exc:  # noqa: BLE001 - recorded as the harness error, classified by run_suite
-        logger.error(traceback.format_exc())
-        result.update(error=f"{type(exc).__name__}: {exc}", reason=f"{type(exc).__name__}: {exc}")
-        log(f"error: {type(exc).__name__}: {exc}")
+        _failed(result, exc, log)
     finally:
-        if text_call is not None and not text_call.ended:
+        if text_call is not None:  # the one close: the caller hangs up (call_dropped unless the job wrote its report)
             try:
                 await text_call.close()
             except Exception:  # noqa: BLE001
                 logger.exception("Could not close the text call")
         if persona is not None:
             await persona.close()
+    if result["error"] is None and text_call is not None:
+        try:
+            result.update(await judge_conversation(scenario, text_call.conversation, log))
+        except Exception as exc:  # noqa: BLE001
+            _failed(result, exc, log)
     conversation = text_call.conversation if text_call is not None else []
     result.update(conversation=conversation, debug_log=trace)
     (out / "conversation.json").write_text(json.dumps(conversation, indent=2) + "\n", encoding="utf-8")
     (out / "eval.log").write_text("\n".join(trace) + "\n", encoding="utf-8")
     (out / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return 0
+
+
+def _failed(result: dict, exc: BaseException, log: Callable[[str], None]) -> None:
+    """The run's harness error (run_suite classifies it: a 429 in it is a quota error)."""
+    from loguru import logger
+
+    logger.error("".join(traceback.format_exception(exc)))
+    text = f"{type(exc).__name__}: {exc}"
+    result.update(error=text, reason=text)
+    log(f"error: {text}")
 
 
 def build_parser() -> argparse.ArgumentParser:

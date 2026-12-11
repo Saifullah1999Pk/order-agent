@@ -7,8 +7,9 @@ Pipecat call and a LiveKit call never overlap, FR-008), creates the call's room 
 the browser a 60 s join pass for that one room. The reservation keeps the slot until the agent reports the call's
 end; if the agent never says the call started (20 s) the slot is freed and the room deleted, and an active call's
 room is checked every minute from a minute after it started: two answers in a row with no room, no agent or no
-caller free the slot (one could be a page reconnecting), so a crashed agent cannot hold it. If LiveKit cannot be
-asked, the slot is freed 30 minutes after the call started.
+caller end it (one could be a page reconnecting), so a crashed agent cannot hold the slot; and every call ends 30
+minutes after it started, whatever LiveKit says. Ending it deletes the room first (the agent's session closes and
+posts call-end), then frees the slot.
 
 Plain ASGI callables (no FastAPI/Starlette import, as page_routes.py), and of LiveKit only livekit.api (the web
 app must not load the agent framework). The join pass and the LiveKit secret are never logged.
@@ -42,7 +43,7 @@ RESERVE_SECS = 20.0  # the page's "agent did not join" wait
 FIRST_CHECK_SECS = 60.0  # the room's first liveness check, after call-start
 RECHECK_SECS = 60.0
 EMPTY_CHECKS = 2  # empty answers in a row that end the call (one may be a brief reconnect)
-CEILING_SECS = 30 * 60.0  # when LiveKit cannot be asked, the slot is freed this long after call-start
+CEILING_SECS = 30 * 60.0  # every call is ended this long after call-start
 UNAVAILABLE_TEXT = "The call service is unavailable right now. Please try again later."
 TOO_LARGE_TEXT = "Request too large."
 JSON_ONLY_TEXT = b"Content-Type must be application/json"
@@ -233,13 +234,15 @@ class LiveKitCalls:
                 return
             empties = empties + 1 if state == "empty" else 0
             if empties >= EMPTY_CHECKS:
-                logger.warning(f"LiveKit call {reservation.call_id}: no call-end and the room has no call; slot released")
-            elif state == "unknown" and elapsed >= CEILING_SECS:
-                logger.warning(f"LiveKit call {reservation.call_id}: LiveKit cannot be asked and the call started "
-                               f"{CEILING_SECS / 60:.0f} minutes ago; slot released")
+                logger.warning(f"LiveKit call {reservation.call_id}: no call-end and the room has no call; "
+                               "room deleted, slot released")
+            elif elapsed >= CEILING_SECS:
+                logger.warning(f"LiveKit call {reservation.call_id}: started {CEILING_SECS / 60:.0f} minutes ago "
+                               f"(room {state}); ending it: room deleted, slot released")
             else:
                 continue
-            self._timer = None
+            self._timer = None  # this task: _clear must not cancel it before the room is deleted
+            await self._delete_room(reservation.room)  # the agent's session closes with it and posts call-end
             self._clear(reservation)
             return
 

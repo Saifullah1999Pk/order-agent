@@ -40,7 +40,9 @@ clears the reservation.
 
 - Reserved for 20 s without call-start → release, delete room (the page shows "The agent did not join...").
 - Active → from 60 s after call-start, check `list_participants` every 60 s; two answers in a row with the room
-  gone, no agent or no caller in it → release (one alone may be a page reconnecting). An answer with both resets
-  the count.
-- Active and LiveKit cannot be asked (error, unreachable) → keep the slot; release 30 min after call-start if it
-  still cannot be asked (a call LiveKit reports in use keeps the slot however long it runs).
+  gone, no agent or no caller in it → end the call (one alone may be a page reconnecting). An answer with both
+  resets the count; an answer LiveKit cannot give (error, unreachable) keeps the call.
+- Active for 30 min after call-start → end the call, whatever LiveKit says (review 2026-12-11: no call holds the
+  shared slot longer).
+- Ending the call: delete the room first (the agent's session closes and posts call-end, which is then ignored),
+  then release the slot; a failed delete still releases it.

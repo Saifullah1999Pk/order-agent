@@ -159,3 +159,106 @@ async def test_textsim_pipecat_persona_replies_through_its_own_pipeline(monkeypa
     assert reply.text == "Biryani is 900 rupees." and reply.end_call is None
     assert fake.contexts[0][-1] == {"role": "user", "content": "How much is the biryani?"}
     assert "Bilal at Karachi Kitchen." in persona.persona.instruction
+
+
+async def test_text_session_uses_the_live_heads_llm_connection_options(tmp_path, monkeypatch):
+    """Review I-1: no LiveKit LLM retries on top of google-genai's, and the same 6 s per request, as a live call."""
+    from order_agent.heads.livekit.session_factory import LLM_CONN_OPTIONS
+
+    written_reports(monkeypatch)
+
+    tc = TextCall(CallSession(FakeJob(), reports_dir=tmp_path, now=NOW), ScriptedLLM([]))
+    await tc.start()
+    try:
+        opts = tc.session.conn_options.llm_conn_options
+        assert opts.max_retry == 0 and opts.timeout == LLM_CONN_OPTIONS.timeout == 6.0
+    finally:
+        await tc.close()
+
+
+async def test_okay_then_the_reply_keep_the_order_things_happened_in(tmp_path, monkeypatch):
+    """Review minor: the "Okay." (a say() during the tool round) and the reply after it, with the tool call, come out
+    as Pipecat's harness records the same events in the order they happened."""
+    written_reports(monkeypatch)
+    session = CallSession(FakeJob(ack="Okay."), reports_dir=tmp_path, now=NOW)
+    fake = ScriptedLLM([
+        (0, [text("Let me note that."), call("set_price", {"price": 500})]),
+        (0.2, [text("Great, noted.")]),  # the follow-up arrives after the "Okay." has been said
+    ])
+    tc = TextCall(session, fake, acknowledge=True)
+    await tc.start()
+    tc.send("Biryani is 500 rupees.")
+    turn = await tc.next_turn(timeout=5)
+    assert turn.text == "Let me note that. Okay. Great, noted."
+    assert turn.tool_calls == [("set_price", {"price": 500})]
+    await tc.close()
+
+    expected = EvalConversation()
+    expected.add_user_message("Biryani is 500 rupees.")
+    expected.add_assistant_message("Let me note that.")
+    expected.add_tool_call("set_price", {"price": 500})
+    expected.add_assistant_message("Okay.")
+    expected.add_assistant_message("Great, noted.")
+    expected.end_bot_turn()
+    assert tc.conversation == expected.messages
+
+
+async def test_textsim_closes_the_text_call_once(tmp_path, monkeypatch):
+    """Review minor: run() closes the text call in one place, however the run ends."""
+    import argparse
+
+    import livekit_textsim
+
+    closes = []
+
+    class FakeTextCall:
+        ended = False
+        conversation: list = []
+        session = None
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def start(self):
+            pass
+
+        async def close(self):
+            closes.append(True)
+            self.ended = True
+
+    class FakePersona:
+        def __init__(self, *args):
+            pass
+
+        async def start(self):
+            pass
+
+        async def close(self):
+            pass
+
+    async def fake_converse(*args, **kwargs):
+        return "end_call"
+
+    async def fake_judge(*args):
+        return {"succeeded": True, "reason": "ok", "error": None, "failure_kind": None, "metrics": []}
+
+    async def fake_model(settings):
+        return "gemini-test"
+
+    from types import SimpleNamespace
+
+    scenario = SimpleNamespace(max_turns=3, max_duration_s=10, max_silence_s=5, metrics=[])
+    monkeypatch.setattr("pipecat.evals.scenario.EvalScenarioFile.load", lambda path: [scenario])
+    monkeypatch.setattr("order_agent.evaltools.eval_config.apply_eval_configs", lambda sc, sim, judge: sc)
+    monkeypatch.setattr("order_agent.heads.livekit.textmode.TextCall", FakeTextCall)
+    monkeypatch.setattr("order_agent.heads.livekit.session_factory.choose_model", fake_model)
+    monkeypatch.setattr("order_agent.heads.livekit.session_factory.build_llm", lambda settings, model: object())
+    monkeypatch.setattr(livekit_textsim, "PipecatPersona", FakePersona)
+    monkeypatch.setattr(livekit_textsim, "converse", fake_converse)
+    monkeypatch.setattr(livekit_textsim, "judge_conversation", fake_judge)
+    monkeypatch.setattr(livekit_textsim, "_log_llm_usage", lambda session: None)
+    monkeypatch.setenv("ORDER_BRIEF", "evals/briefs/happy_path.yaml")
+    args = argparse.Namespace(scenario="x.yaml", out=str(tmp_path), simulator=None, judge=None)
+    assert await livekit_textsim.run(args) == 0
+    assert closes == [True]
+    assert json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))["succeeded"] is True

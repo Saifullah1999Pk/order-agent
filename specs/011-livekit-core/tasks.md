@@ -420,6 +420,11 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
     spending quota, reproduce offline by extending `test_gemini_thought_signature_chunks_pass_through` with the saved
     request shape, fix, then rerun. Record the outcome in `specs/011-livekit-core/research.md` O2.
 
+- [x] T062a [US1] (batch 7 review) A bot-side Gemini 429/503 on `--stack livekit` is `quota_error`, as on Pipecat:
+  `order_agent/evaltools/suite.py` `bot_log_quota_errors` also reads the LiveKit bridge's "The LLM failed for good"
+  error line; Pipecat scoring unchanged (its bot never logs that line). Tests in `tests/test_suite.py`
+  (`test_bot_log_quota_errors_reads_the_livekit_heads_llm_failure`, `test_livekit_bot_429_on_a_dropped_call_is_quota_error`).
+
 - [ ] T063 [US1] [QUOTA] SC-001: `uv run python run_suite.py --stack livekit --attempts 1` (all 15)
   - `evals/results/<run>/summary.md` has the Pipecat columns; every scenario right by hand, with the same results as
     T017; simulator/quota faults labelled. Commit the scrubbed results.

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,7 +31,7 @@ from order_agent.controller.session import CallSession
 from order_agent.heads.livekit.agent import JobAgent
 from order_agent.heads.livekit.bridge import SessionBridge
 from order_agent.heads.livekit.hooks import LiveKitHooks
-from order_agent.heads.livekit.session_factory import MAX_TOOL_STEPS
+from order_agent.heads.livekit.session_factory import llm_session_options
 
 
 @dataclass
@@ -42,17 +43,21 @@ class BotTurn:
 
 
 class _Said(io.TextOutput):
-    """What the agent says, as the caller would hear it (the session's transcription output)."""
+    """What the agent says, as the caller would hear it (the session's transcription output): each finished segment
+    goes to ``on_segment`` as it ends, so it takes its place among the call's other events."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_segment: Callable[[str], None]) -> None:
         super().__init__(label="textmode", next_in_chain=None)
         self._parts: list[str] = []
+        self._on_segment = on_segment
 
     async def capture_text(self, text: str) -> None:
         self._parts.append(text)
 
     def flush(self) -> None:
-        self._parts.append(" ")
+        segment = self.take()
+        if segment:
+            self._on_segment(segment)
 
     def take(self) -> str:
         said, self._parts = " ".join("".join(self._parts).split()), []
@@ -70,18 +75,16 @@ def _arguments(raw: Any) -> dict:
 
 
 class TextCall:
-    def __init__(self, call: CallSession, llm: Any, *, acknowledge: bool = False,
-                 max_tool_steps: int = MAX_TOOL_STEPS) -> None:
+    def __init__(self, call: CallSession, llm: Any, *, acknowledge: bool = False) -> None:
         self.call = call
         self._llm = llm
         self._acknowledge = acknowledge
-        self._max_tool_steps = max_tool_steps
         self._session: AgentSession | None = None
-        self._said = _Said()
+        self._said = _Said(self._agent_said)
         self._turns: asyncio.Queue[BotTurn | None] = asyncio.Queue()
-        self._messages: list[dict] = []
-        self._bot_said: list[str] = []  # the agent's current conversation turn
-        self._turn_said: list[str] = []  # what it said since the last turn handed out
+        # The call's events in the order they happened: ("user", text), ("tool", name, arguments), ("agent", text).
+        self._events: list[tuple] = []
+        self._turn_said: list[str] = []  # what the agent said since the last turn handed out
         self._turn_calls: list[tuple[str, dict]] = []
         self._closed = asyncio.Event()
 
@@ -89,12 +92,13 @@ class TextCall:
 
     async def start(self) -> None:
         """Start the session and open the call (the job's opening timer starts, as when a caller joins)."""
-        session = AgentSession(llm=self._llm, max_tool_steps=self._max_tool_steps, user_away_timeout=None)
+        session = AgentSession(llm=self._llm, **llm_session_options())  # the live call's options (no LiveKit retries)
         agent = JobAgent(self.call, acknowledge=self._acknowledge)
         hooks = LiveKitHooks(session, agent)
         bridge = SessionBridge(self.call, text_mode=True, hangup=hooks.hangup)
         bridge.attach(session)
         session.on("speech_created", self._on_speech_created)
+        session.on("function_tools_executed", self._on_tools_executed)
         session.on("close", self._on_close)
         self.call.attach_hooks(hooks)
         self._session = session
@@ -112,11 +116,12 @@ class TextCall:
 
     async def close(self) -> None:
         """The caller hangs up: the session closes (the bridge then writes call_dropped unless a report exists)."""
-        if self._session is not None and not self.ended:
+        if self._session is None:
+            return  # never started: no call to end
+        if not self.ended:
             await self._session.aclose()
         await asyncio.wait_for(self._closed.wait(), timeout=30)
         await self.call.drop()  # the bridge's own drop runs in the background; this one waits for the write
-        self._end_bot_turn()
 
     # --- the conversation
 
@@ -124,9 +129,8 @@ class TextCall:
         """A caller line: the agent replies in the background; ``next_turn`` gives the reply."""
         if self._session is None or self.ended:
             return
-        self._end_bot_turn()
         if line.strip():
-            self._messages.append({"role": "user", "content": line.strip()})
+            self._events.append(("user", line.strip()))
         try:
             self._session.generate_reply(user_input=line)
         except RuntimeError:
@@ -143,15 +147,31 @@ class TextCall:
 
     @property
     def conversation(self) -> list[dict]:
-        """The call so far in Pipecat's conversation-file format (the turn in progress included)."""
-        pending = " ".join(self._bot_said)
-        return list(self._messages) + ([{"role": "assistant", "content": pending}] if pending else [])
+        """The call so far in Pipecat's conversation-file format (the turn in progress included), built from the events
+        in order as Pipecat's EvalConversation builds it: a tool call where it happened, what the agent said between
+        two caller lines as one message."""
+        messages: list[dict] = []
+        said: list[str] = []
 
-    def _end_bot_turn(self) -> None:
-        text = " ".join(self._bot_said)
-        self._bot_said.clear()
-        if text:
-            self._messages.append({"role": "assistant", "content": text})
+        def end_turn() -> None:
+            if said:
+                messages.append({"role": "assistant", "content": " ".join(said)})
+                said.clear()
+
+        for event in self._events:
+            if event[0] == "user":
+                end_turn()
+                messages.append({"role": "user", "content": event[1]})
+            elif event[0] == "tool":
+                messages.append({"role": "tool_call", "name": event[1], "arguments": event[2], "cancelled": False})
+            else:
+                said.append(event[1])
+        end_turn()
+        return messages
+
+    def _agent_said(self, text: str) -> None:
+        self._events.append(("agent", text))
+        self._turn_said.append(text)
 
     # --- session events
 
@@ -159,18 +179,18 @@ class TextCall:
         source = ev.source
         ev.speech_handle.add_done_callback(lambda handle: self._on_speech_done(handle, source))
 
+    def _on_tools_executed(self, ev: Any) -> None:
+        for fc in ev.function_calls:
+            call = (fc.name, _arguments(fc.arguments))
+            self._events.append(("tool", *call))
+            self._turn_calls.append(call)
+
     def _on_speech_done(self, handle: Any, source: str) -> None:
         if not getattr(handle, "scheduled", True):
             return  # never played
-        calls = [(item.name, _arguments(item.arguments)) for item in handle.chat_items
-                 if getattr(item, "type", None) == "function_call"]
-        for name, arguments in calls:
-            self._messages.append({"role": "tool_call", "name": name, "arguments": arguments, "cancelled": False})
-        said = self._said.take()
-        if said:
-            self._bot_said.append(said)
-            self._turn_said.append(said)
-        self._turn_calls += calls
+        rest = self._said.take()  # a segment that never got its flush
+        if rest:
+            self._agent_said(rest)
         if source == "say" and not self.ended:
             return  # a fixed line joins the reply that follows it
         text = " ".join(self._turn_said)
@@ -179,8 +199,8 @@ class TextCall:
             self._turn_said, self._turn_calls = [], []
 
     def _on_close(self, _ev: Any) -> None:
-        said = self._said.take()
-        if said:
-            self._bot_said.append(said)
+        rest = self._said.take()
+        if rest:
+            self._agent_said(rest)
         self._closed.set()
         self._turns.put_nowait(None)

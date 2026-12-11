@@ -274,9 +274,20 @@ _BOT_LLM_ERROR = re.compile(
 )
 
 
+# The same on the LiveKit head (run_suite --stack livekit): its event bridge logs the LLM failing for good with the
+# Google plugin's APIStatusError, e.g. "... | ERROR | ...bridge:_on_error:146 - The LLM failed for good; ...:
+# APIStatusError('gemini llm: client error', status_code=429, ..., body='... RESOURCE_EXHAUSTED', ...)".
+# Pipecat's bot never logs this line, so Pipecat runs are scored as before.
+_LIVEKIT_LLM_ERROR = re.compile(
+    r"\| ERROR\s.*The LLM failed for good\b.*"
+    r"(?:status_code=(?:429|503)\b|RESOURCE_EXHAUSTED|UNAVAILABLE)"
+)
+
+
 def bot_log_quota_errors(bot_log: str) -> int:
-    """How many lines in the bot's log show its LLM service failing with 429/503/quota errors."""
-    return sum(1 for line in strip_ansi(bot_log).splitlines() if _BOT_LLM_ERROR.search(line))
+    """How many lines in the bot's log show its LLM service failing with 429/503/quota errors (either head)."""
+    return sum(1 for line in strip_ansi(bot_log).splitlines()
+               if _BOT_LLM_ERROR.search(line) or _LIVEKIT_LLM_ERROR.search(line))
 
 
 # Violations that are only a consequence of the call being cut off before any order was confirmed.

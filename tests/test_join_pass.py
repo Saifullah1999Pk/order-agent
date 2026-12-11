@@ -267,15 +267,34 @@ async def test_a_brief_reconnect_does_not_free_the_slot():
     assert not rig.slot.busy
 
 
-async def test_a_call_in_use_keeps_the_slot_past_the_ceiling():
+def _record_slot_at_delete(rig: Rig) -> list:
+    """Whether the slot was still held each time the room was deleted (the room goes first, then the slot)."""
+    seen = []
+    delete_room = rig.lk.room.delete_room
+
+    async def recording(req):
+        seen.append(rig.slot.busy)
+        return await delete_room(req)
+
+    rig.lk.room.delete_room = recording
+    return seen
+
+
+async def test_the_30_minute_ceiling_ends_any_call_room_first():
+    """Review I-2: at 30 min after call-start the call ends whatever LiveKit says: the room is deleted (the agent's
+    session closes and posts call-end), then the slot is freed."""
+    assert CEILING_SECS == 30 * 60
     rig = Rig()
-    await _active(rig, ["caller-x", "agent-y"])
-    await rig.clock.advance(CEILING_SECS + 15 * 60)
-    assert rig.slot.busy
+    data = await _active(rig, ["caller-x", "agent-y"])  # LiveKit says the call is still on
+    seen = _record_slot_at_delete(rig)
+    await rig.clock.advance(CEILING_SECS - 60)
+    assert rig.slot.busy and rig.lk.calls("delete_room") == []
+    await rig.clock.advance(60)
+    assert not rig.slot.busy and rig.calls.reservation is None
+    assert [r.room for r in rig.lk.calls("delete_room")] == [data["room"]] and seen == [True]
 
 
 async def test_livekit_unreachable_keeps_the_slot_until_the_30_minute_ceiling():
-    assert CEILING_SECS == 30 * 60
     rig = Rig()
     await _active(rig, ["caller-x", "agent-y"])
     rig.lk.fail["list_participants"] = OSError("down")
@@ -283,6 +302,23 @@ async def test_livekit_unreachable_keeps_the_slot_until_the_30_minute_ceiling():
     assert rig.slot.busy  # unknown is not empty
     await rig.clock.advance(60)
     assert not rig.slot.busy and rig.calls.reservation is None
+
+
+async def test_two_empty_checks_delete_the_room_before_freeing_the_slot():
+    rig = Rig()
+    data = await _active(rig, ["agent-y"])
+    seen = _record_slot_at_delete(rig)
+    await rig.clock.advance(FIRST_CHECK_SECS + RECHECK_SECS)
+    assert not rig.slot.busy
+    assert [r.room for r in rig.lk.calls("delete_room")] == [data["room"]] and seen == [True]
+
+
+async def test_a_failed_room_delete_at_the_ceiling_still_frees_the_slot():
+    rig = Rig()
+    await _active(rig, ["caller-x", "agent-y"])
+    rig.lk.fail["delete_room"] = OSError("down")
+    await rig.clock.advance(CEILING_SECS)
+    assert not rig.slot.busy
 
 
 async def test_a_call_end_stops_the_checks():

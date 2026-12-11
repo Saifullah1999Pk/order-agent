@@ -76,6 +76,16 @@ def build_llm(settings: Settings, model: str) -> google.LLM:
                       http_options=genai_types.HttpOptions(**genai_http_options()))
 
 
+def llm_session_options() -> dict:
+    """The AgentSession options every call shares, live or in text mode: the tool-step cap, no caller-away timer,
+    and the LLM connection options (no LiveKit retries, 6 s per request)."""
+    return {
+        "max_tool_steps": MAX_TOOL_STEPS,
+        "user_away_timeout": None,
+        "conn_options": SessionConnectOptions(llm_conn_options=LLM_CONN_OPTIONS),
+    }
+
+
 def build_session(settings: Settings, job: Job, *, models: SpeechModels, llm: Any) -> AgentSession:
     return AgentSession(
         stt=whisper_for_job(job, models.whisper),
@@ -83,9 +93,7 @@ def build_session(settings: Settings, job: Job, *, models: SpeechModels, llm: An
         llm=llm,
         tts=clause_tts(KokoroTTS(kokoro=models.kokoro)),
         turn_handling=turn_handling(settings),
-        max_tool_steps=MAX_TOOL_STEPS,
-        user_away_timeout=None,
-        conn_options=SessionConnectOptions(llm_conn_options=LLM_CONN_OPTIONS),
+        **llm_session_options(),
     )
 
 

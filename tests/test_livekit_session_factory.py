@@ -90,6 +90,9 @@ async def test_livekit_does_not_retry_the_llm_on_top_of_google_genai():
     opts = _session(Settings()).conn_options.llm_conn_options
     assert opts.max_retry == 0  # google-genai's own retries are the only ones
     assert opts.timeout == LLM_TIMEOUT_SECS == 6.0  # what each request is sent with: the test below
+    # A failing LLM costs at most about 14 s of silence before the unavailable line: two 6 s tries and the backoff.
+    worst = GENAI_ATTEMPTS * LLM_TIMEOUT_SECS + llm_http_options()["retry_options"]["initial_delay"]
+    assert worst <= 14.0
 
 
 async def test_each_gemini_request_is_sent_with_a_6000_ms_timeout():
