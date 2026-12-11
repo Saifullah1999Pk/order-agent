@@ -342,7 +342,7 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 
 - [x] T048 [P] [US1] Implement `order_agent/heads/livekit/callbacks.py`.
 
-- [ ] T049 [US1] Write failing tests `tests/test_join_pass.py` (fake LiveKit API, fake clock)
+- [x] T049 [US1] Write failing tests `tests/test_join_pass.py` (fake LiveKit API, fake clock)
   - `test_join_returns_pass_and_creates_room_then_dispatch` (side-effect order of contracts/join-pass.md),
     `test_token_grants_one_room_ttl_60_and_no_data_publish` (decode with a test secret),
     `test_busy_when_pipecat_call_active` and `test_pipecat_start_busy_when_livekit_reserved` (FR-008, one shared
@@ -351,7 +351,7 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
     minutes used up), `test_reservation_expires_after_20s_and_deletes_room`, `test_15min_cap_checks_participants`,
     `test_dispatch_metadata_carries_call_request` (FR-013 SIP path).
 
-- [ ] T050 [US1] Implement the join pass and reservation in `order_agent/heads/livekit/web.py`
+- [x] T050 [US1] Implement the join pass and reservation in `order_agent/heads/livekit/web.py`
   - `JoinPass` per data-model.md `JoinPass.url`, `JoinPass.token`, `JoinPass.room`, `JoinPass.call_id`;
     `CallReservation` per `CallReservation.call_id`, `CallReservation.room`, `CallReservation.job_id`,
     `CallReservation.state`, `CallReservation.reserved_at`, `CallReservation.started_at`; plain ASGI, imports only

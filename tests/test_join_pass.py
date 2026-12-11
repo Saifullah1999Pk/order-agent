@@ -1,0 +1,286 @@
+"""The LiveKit join pass and call reservation (spec 011, contracts/join-pass.md, data-model.md JoinPass and
+CallReservation, research R7/R9). Fake LiveKit API and fake clock: no network, no waiting."""
+
+import json
+from datetime import datetime
+from pathlib import Path
+
+import jwt
+import pytest
+from livekit import api
+
+from livekit_web_fakes import TEST_KEY, TEST_SECRET, TEST_URL, FakeClock, FakeLiveKitApi, asgi, settle
+from order_agent.config import Settings
+from order_agent.heads.shared.call_slot import BUSY_TEXT, BusyStartMiddleware, CallSlot
+from order_agent.heads.livekit.web import (
+    AGENT_NAME,
+    CAP_SECS,
+    RESERVE_SECS,
+    UNAVAILABLE_TEXT,
+    JoinApi,
+    LiveKitCalls,
+)
+from order_agent.jobs.registry import JobRegistry
+
+ROOT = Path(__file__).resolve().parent.parent
+RESTAURANTS = ROOT / "restaurants"
+
+
+def _noon() -> datetime:
+    return datetime(2026, 12, 9, 12, 0)  # Karachi clock: the files' default deliver_by is not too soon
+
+
+def _settings(**overrides) -> Settings:
+    values = dict(livekit_url=TEST_URL, livekit_api_key=TEST_KEY, livekit_api_secret=TEST_SECRET,
+                  internal_token="unit-test-internal")
+    values.update(overrides)
+    return Settings(**values)
+
+
+class Rig:
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.slot = CallSlot()
+        self.lk = FakeLiveKitApi()
+        self.clock = FakeClock()
+        self.registry = JobRegistry(RESTAURANTS)
+        settings = settings or _settings()
+        self.calls = LiveKitCalls(lambda: settings, self.registry, slot=self.slot, api_factory=self.lk.factory,
+                                  clock=_noon, sleep=self.clock.sleep)
+        self.join_api = JoinApi(self.calls)
+
+    def request(self, **overrides) -> dict:
+        page = self.registry.page_data(_noon())[0]
+        choice = page["choices"][0]["id"]
+        body = {"job_id": page["job_id"], "choice_id": choice, "fields": dict(page["defaults"][choice])}
+        body.update(overrides)
+        return body
+
+    async def join(self, body=None, raw: bytes | None = None, chunk: int | None = None):
+        data = raw if raw is not None else json.dumps(body if body is not None else self.request()).encode()
+        return await asgi(self.join_api, "POST", "/api/livekit/join", data,
+                          {"content-type": "application/json"}, chunk=chunk)
+
+
+async def test_join_returns_pass_and_creates_room_then_dispatch():
+    rig = Rig()
+    response = await rig.join()
+    assert response.status == 200
+    data = response.json()
+    assert set(data) == {"url", "token", "room", "call_id"}
+    assert data["url"] == TEST_URL
+    assert data["room"] == "call-" + data["call_id"]
+    assert rig.slot.busy
+
+    steps = [entry[0] for entry in rig.lk.log if entry[0] != "open"]
+    assert steps == ["create_room", "create_dispatch"]  # contracts/join-pass.md side effects, in order
+    room_req = rig.lk.calls("create_room")[0]
+    assert (room_req.name, room_req.empty_timeout, room_req.max_participants) == (data["room"], 30, 2)
+    dispatch = rig.lk.calls("create_dispatch")[0]
+    assert (dispatch.agent_name, dispatch.room) == (AGENT_NAME, data["room"]) == ("order-agent", data["room"])
+
+    reservation = rig.calls.reservation
+    assert (reservation.call_id, reservation.room, reservation.state) == (data["call_id"], data["room"], "reserved")
+    assert reservation.job_id == "restaurant_order"
+    assert reservation.reserved_at is not None and reservation.started_at is None
+    assert response.headers["cache-control"] == "no-store"
+
+
+async def test_token_grants_one_room_ttl_60_and_no_data_publish():
+    rig = Rig()
+    data = (await rig.join()).json()
+    claims = jwt.decode(data["token"], TEST_SECRET, algorithms=["HS256"])
+    assert claims["iss"] == TEST_KEY
+    assert claims["sub"] == "caller-" + data["call_id"]
+    assert claims["name"] == "Caller"
+    assert claims["exp"] - claims["nbf"] == 60
+    assert claims["video"] == {"roomJoin": True, "room": data["room"], "canPublish": True, "canSubscribe": True,
+                               "canPublishData": False}
+    assert "roomConfig" not in claims  # no agent dispatch in the token (research R1/R7)
+    assert TEST_SECRET not in json.dumps(data)
+
+
+async def test_busy_when_pipecat_call_active():
+    rig = Rig()
+    assert rig.slot.try_acquire()  # a Pipecat call holds the shared slot (run_in_slot)
+    response = await rig.join()
+    assert response.status == 409
+    assert response.json() == {"error": "busy", "message": BUSY_TEXT}
+    assert rig.lk.log == []  # no room, no dispatch
+    assert rig.slot.busy  # still the Pipecat call's
+
+
+async def test_pipecat_start_busy_when_livekit_reserved():
+    rig = Rig()
+    assert (await rig.join()).status == 200
+    inner_called = []
+
+    async def runner_app(scope, receive, send):
+        inner_called.append(scope["path"])
+
+    guard = BusyStartMiddleware(runner_app, slot=rig.slot, restaurants_dir=RESTAURANTS, clock=_noon)
+    response = await asgi(guard, "POST", "/start", b"{}")
+    assert response.status == 409
+    assert response.json()["message"] == BUSY_TEXT
+    assert inner_called == []
+
+
+def test_the_default_slot_is_the_pipecat_one():
+    from order_agent.heads.shared.call_slot import CALL_SLOT
+    from order_agent.heads.voice.call_slot import CALL_SLOT as VOICE_SLOT
+
+    calls = LiveKitCalls(lambda: _settings(), JobRegistry(RESTAURANTS))
+    assert calls.slot is CALL_SLOT is VOICE_SLOT  # FR-008: one slot across both stacks
+
+
+@pytest.mark.parametrize("raw, words", [
+    (b"not json", "JSON"),
+    (b"[1, 2]", "job_id"),
+    (json.dumps({"choice_id": "x"}).encode(), "job_id"),
+    (json.dumps({"job_id": "nope", "choice_id": "x", "fields": {}}).encode(), "unknown job"),
+])
+async def test_bad_request_messages(raw, words):
+    rig = Rig()
+    response = await rig.join(raw=raw)
+    assert response.status == 400
+    data = response.json()
+    assert data["error"] == "bad_request" and words in data["message"]
+    assert not rig.slot.busy and rig.lk.log == []
+
+
+async def test_bad_request_messages_for_the_job_fields():
+    rig = Rig()
+    for body in (
+        rig.request(choice_id="no_such_restaurant"),
+        rig.request(fields={**rig.request()["fields"], "budget_pkr": "-5"}),
+        rig.request(fields={**rig.request()["fields"], "deliver_by": "12:05"}),  # too soon for the restaurant
+    ):
+        response = await rig.join(body)
+        assert response.status == 400, body
+        assert response.json()["error"] == "bad_request" and response.json()["message"]
+    assert not rig.slot.busy and rig.lk.log == []
+
+
+async def test_body_over_16k_is_413():
+    rig = Rig()
+    response = await rig.join(raw=b"{" + b" " * (16 * 1024 + 10) + b"}", chunk=4096)
+    assert response.status == 413
+    assert response.json() == {"error": "bad_request", "message": "Request too large."}
+    assert not rig.slot.busy and rig.lk.log == []
+
+
+@pytest.mark.parametrize("case", ["unconfigured", "unreachable", "quota", "dispatch_fails"])
+async def test_unconfigured_unreachable_or_quota_refused_is_503_and_releases_slot(case):
+    rig = Rig(_settings(livekit_api_secret=None) if case == "unconfigured" else None)
+    if case == "unreachable":
+        rig.lk.fail["create_room"] = OSError("connection refused")
+    elif case == "quota":
+        rig.lk.fail["create_room"] = api.ServerError(api.ServerErrorCode.RESOURCE_EXHAUSTED, "quota", status=429)
+    elif case == "dispatch_fails":
+        rig.lk.fail["create_dispatch"] = api.ServerError(api.ServerErrorCode.UNAVAILABLE, "down", status=503)
+    response = await rig.join()
+    assert response.status == 503
+    assert response.json() == {"error": "unavailable", "message": UNAVAILABLE_TEXT}
+    assert not rig.slot.busy and rig.calls.reservation is None
+    if case == "unconfigured":
+        assert rig.lk.log == []
+    else:
+        assert len(rig.lk.calls("delete_room")) == 1  # any failure in 2-3 deletes the room
+        assert rig.lk.closed >= 1
+    assert (await rig.join()).status == 503  # nothing left stuck: the same answer again, not 409
+
+
+async def test_a_failed_room_delete_still_releases_the_slot():
+    rig = Rig()
+    rig.lk.fail["create_dispatch"] = OSError("down")
+    rig.lk.fail["delete_room"] = OSError("down")
+    assert (await rig.join()).status == 503
+    assert not rig.slot.busy
+
+
+async def test_reservation_expires_after_20s_and_deletes_room():
+    rig = Rig()
+    data = (await rig.join()).json()
+    assert RESERVE_SECS == 20
+    await rig.clock.advance(19.5)
+    assert rig.slot.busy and rig.calls.reservation is not None
+    await rig.clock.advance(0.5)
+    assert not rig.slot.busy and rig.calls.reservation is None
+    assert [r.room for r in rig.lk.calls("delete_room")] == [data["room"]]
+    assert rig.calls.call_started(data["call_id"], data["room"], "restaurant_order") is False  # too late
+
+
+async def test_call_start_in_time_stops_the_expiry():
+    rig = Rig()
+    data = (await rig.join()).json()
+    await rig.clock.advance(5)
+    assert rig.calls.call_started(data["call_id"], data["room"], "restaurant_order") is True
+    reservation = rig.calls.reservation
+    assert reservation.state == "active" and reservation.started_at is not None
+    await rig.clock.advance(RESERVE_SECS + 5)
+    assert rig.slot.busy and rig.lk.calls("delete_room") == []
+
+
+async def test_15min_cap_checks_participants():
+    rig = Rig()
+    data = (await rig.join()).json()
+    assert rig.calls.call_started(data["call_id"], data["room"], "restaurant_order")
+    assert CAP_SECS == 15 * 60
+    rig.lk.participants = ["caller-x", "agent-y"]  # still on the call
+    await rig.clock.advance(CAP_SECS)
+    assert [r.room for r in rig.lk.calls("list_participants")] == [data["room"]]
+    assert rig.slot.busy
+    rig.lk.participants = []  # everyone left but no call-end came (agent crashed)
+    await rig.clock.advance(60)
+    assert not rig.slot.busy and rig.calls.reservation is None
+
+
+async def test_15min_cap_releases_when_only_the_agent_is_left():
+    rig = Rig()
+    data = (await rig.join()).json()
+    rig.calls.call_started(data["call_id"], data["room"], "restaurant_order")
+    rig.lk.participants = ["agent-AJ_1"]  # the caller is gone; an agent stuck alone in the room is no call
+    await rig.clock.advance(CAP_SECS)
+    assert not rig.slot.busy
+
+
+async def test_15min_cap_releases_when_the_room_is_gone():
+    rig = Rig()
+    data = (await rig.join()).json()
+    rig.calls.call_started(data["call_id"], data["room"], "restaurant_order")
+    rig.lk.participants = None  # not_found
+    await rig.clock.advance(CAP_SECS)
+    assert not rig.slot.busy
+
+
+async def test_15min_cap_keeps_the_slot_while_livekit_cannot_be_asked():
+    rig = Rig()
+    data = (await rig.join()).json()
+    rig.calls.call_started(data["call_id"], data["room"], "restaurant_order")
+    rig.lk.fail["list_participants"] = OSError("down")
+    await rig.clock.advance(CAP_SECS)
+    assert rig.slot.busy  # unknown is not empty: asked again a minute later
+    del rig.lk.fail["list_participants"]
+    rig.lk.participants = []
+    await rig.clock.advance(60)
+    assert not rig.slot.busy
+
+
+async def test_dispatch_metadata_carries_call_request():
+    rig = Rig()
+    body = rig.request(fields={**rig.request()["fields"], "avoid": ["  beef "], "budget_pkr": "2500"})
+    data = (await rig.join(body)).json()
+    metadata = json.loads(rig.lk.calls("create_dispatch")[0].metadata)
+    assert set(metadata) == {"call_id", "job_id", "choice_id", "fields"}
+    assert metadata["call_id"] == data["call_id"]
+    assert metadata["job_id"] == "restaurant_order" and metadata["choice_id"] == body["choice_id"]
+    parsed = rig.registry.parse_request(body, _noon())  # the validated request, as the agent will re-read it
+    assert metadata["fields"] == parsed.fields
+    again = rig.registry.parse_request({k: metadata[k] for k in ("job_id", "choice_id", "fields")}, _noon())
+    assert again == parsed
+
+
+async def test_join_is_post_only():
+    rig = Rig()
+    response = await asgi(rig.join_api, "GET", "/api/livekit/join")
+    assert response.status == 405
+    await settle()
