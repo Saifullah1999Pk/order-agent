@@ -368,14 +368,14 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 - [x] T052 [US1] Implement the internal callbacks, `/livekit` page route and `/api/livekit/jobs` in
   `order_agent/heads/livekit/web.py`, and register them on the runner app in `bot.py`.
 
-- [ ] T053 [US1] Write failing tests `tests/test_livekit_server.py`
+- [x] T053 [US1] Write failing tests `tests/test_livekit_server.py`
   - `test_on_request_posts_call_start_then_accepts`, `test_on_request_rejects_when_not_current`,
     `test_entrypoint_reads_job_and_request_from_dispatch_metadata` (FR-013: a SIP dispatch rule could set the same
     metadata), `test_shutdown_callback_posts_call_end_with_report_file_name`,
     `test_caller_disconnect_writes_call_dropped` (edge case), `test_server_options` (`agent_name="order-agent"`,
     `num_idle_processes=1`, `setup_fnc` preloads Whisper, Kokoro, VAD and the turn detector once).
 
-- [ ] T054 [US1] Implement `order_agent/heads/livekit/server.py` and `order_agent/heads/livekit/__main__.py`
+- [x] T054 [US1] Implement `order_agent/heads/livekit/server.py` and `order_agent/heads/livekit/__main__.py`
   (research R1; `python -m order_agent.heads.livekit dev|start|download-files`).
 
 - [ ] T055 [US1] Write failing static tests in `tests/test_livekit_page.py`
