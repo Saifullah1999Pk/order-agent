@@ -402,7 +402,7 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 - [x] T059 [US1] Gate B, unit: `uv run pytest -q` all green (no network); `uv run python replay_calls.py --base main`
   still `0 act differently` (Pipecat path untouched).
 
-- [ ] T060 [US1] Write the dev-server smoke tests `tests/live/test_livekit_devserver.py` (skipped unless `RUN_LIVE=1`;
+- [x] T060 [US1] Write the dev-server smoke tests `tests/live/test_livekit_devserver.py` (skipped unless `RUN_LIVE=1`;
   a `livekit.rtc` participant, no browser)
   - `test_agent_joins_and_opens_call`, `test_caller_audio_is_transcribed` (publishes a restaurant line synthesised
     by Kokoro at test start, no committed audio), `test_disconnect_writes_call_dropped_and_frees_slot`,
