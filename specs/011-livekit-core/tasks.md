@@ -272,11 +272,11 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 - [x] T032 [P] [US1] Implement `order_agent/heads/livekit/__init__.py` and `order_agent/heads/livekit/tools.py`
   (contracts/job-interface.md "Tool binding"; research R3).
 
-- [ ] T033 [P] [US1] Write failing tests `tests/test_livekit_local_stt.py` (fake faster-whisper model)
+- [x] T033 [P] [US1] Write failing tests `tests/test_livekit_local_stt.py` (fake faster-whisper model)
   - `test_capabilities_non_streaming`, `test_drops_hint_echo_and_whisper_phantom` (FR-012),
     `test_uses_job_stt_hint_as_prompt`, `test_model_loaded_once_per_process`.
 
-- [ ] T034 [P] [US1] Implement `order_agent/heads/livekit/local_stt.py` (`WhisperSTT`, research R11) using
+- [x] T034 [P] [US1] Implement `order_agent/heads/livekit/local_stt.py` (`WhisperSTT`, research R11) using
   `heads/shared/hearing.py`.
 
 - [ ] T035 [P] [US1] Write failing tests `tests/test_livekit_local_tts.py` (fake Kokoro stream)
