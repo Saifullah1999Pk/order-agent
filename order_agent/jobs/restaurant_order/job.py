@@ -19,7 +19,7 @@ from order_agent.jobs.restaurant_order.dispatcher import ToolDispatcher
 from order_agent.jobs.restaurant_order.hint import stt_hint
 from order_agent.jobs.restaurant_order.lines import MISMATCH_END, NO_PRICES_END, ORDER_END, OVER_BUDGET_END, goodbye_lines
 from order_agent.jobs.restaurant_order.prompt import build_system_prompt
-from order_agent.jobs.restaurant_order.result import call_result_message
+from order_agent.jobs.restaurant_order.result import result_message
 from order_agent.jobs.restaurant_order.toolspecs import PLAN_ORDER_SPEC, TOOL_SPECS
 from order_agent.model.brief import OrderBrief
 from order_agent.model.matching import normalise
@@ -194,4 +194,5 @@ class RestaurantOrderJob(Job):
         return reason
 
     def result_message(self, report: CallReport) -> dict:
-        return call_result_message(report)
+        """The LiveKit page's result card (the Pipecat page keeps its own card, heads/voice/hooks.py)."""
+        return result_message(report, self.job_id)

@@ -240,12 +240,12 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 - [x] T026 [P] [US1] Add the LiveKit, callback and turn settings to `order_agent/config.py` (FR-007: hosted vs local
   dev server is only `LIVEKIT_URL`/key/secret).
 
-- [ ] T027 [US1] Write failing tests `tests/test_jobs_restaurant_result.py`
+- [x] T027 [US1] Write failing tests `tests/test_jobs_restaurant_result.py`
   - `test_result_message_matches_page_agent_contract` (keys `type`, `job_id`, `outcome`, `title`, `reason`, `lines`,
     `summary`; every amount a `str`; contracts/page-agent-messages.md), `test_not_ordered_and_dropped_cards`,
     `test_pipecat_call_result_message_unchanged` (characterization of `heads/voice/hooks.call_result_message`).
 
-- [ ] T028 [US1] Implement `order_agent/jobs/restaurant_order/result.py` and `RestaurantOrderJob.result_message`
+- [x] T028 [US1] Implement `order_agent/jobs/restaurant_order/result.py` and `RestaurantOrderJob.result_message`
   per data-model.md `Job.result_message`; the Pipecat card stays as it is.
 
 - [ ] T029 [US1] Write failing tests `tests/test_jobs_registry.py`

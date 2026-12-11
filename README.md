@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 1637 passing |
+| Unit tests | 1640 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -257,7 +257,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/jobs/restaurant_order/job.py` | Restaurant job | `RestaurantOrderJob`: the restaurant call's words, tool checks (incl. the same-turn repeat guard), "Okay." policy, goodbye lines and report |
 | `order_agent/jobs/restaurant_order/lines.py` | Restaurant job | The goodbye lines (each said at most once), the outcome each ends the call with, and the speech filter with them (`SpokenTextGuard`, one callback per line) |
 | `order_agent/jobs/restaurant_order/hint.py` | Restaurant job | The local Whisper prompt (item names) |
-| `order_agent/jobs/restaurant_order/result.py` | Restaurant job | The page's `call_result` card built from the call report |
+| `order_agent/jobs/restaurant_order/result.py` | Restaurant job | The two `call_result` cards built from the call report: the Pipecat page's (`call_result_message`, unchanged) and the LiveKit page's generic card (`result_message`: title, lines, summary; amounts as strings) |
 | `order_agent/jobs/restaurant_order/dispatcher.py` | Restaurant job | Framework-free tool dispatch over the rules engine |
 | `order_agent/jobs/restaurant_order/toolspecs.py` | Restaurant job | The tool definitions the LLM sees |
 | `order_agent/jobs/restaurant_order/prompt.py` | Restaurant job | The agent's instructions, built from the brief |
