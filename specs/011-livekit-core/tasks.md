@@ -306,7 +306,7 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
     Fallback 2: acknowledgement off on LiveKit (`ORDER_AGENT_ACK=off` default for this head; scored runs keep it off
     anyway). Record the outcome in `specs/011-livekit-core/research.md` O1.
 
-- [ ] T041 [US1] Write failing tests `tests/test_livekit_bridge.py` and `tests/test_livekit_hooks.py`
+- [x] T041 [US1] Write failing tests `tests/test_livekit_bridge.py` and `tests/test_livekit_hooks.py`
   - Bridge: `test_events_map_to_call_session` (one case per row of the contracts/job-interface.md table),
     `test_tool_only_step_then_empty_followup_is_nudged`, `test_interrupted_reply_recorded_as_played`
     (barge-in edge case: LiveKit's truncated assistant message, `interrupted=True`),
@@ -315,7 +315,7 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
   - Hooks: `test_inject_appends_developer_message_and_generates_reply`,
     `test_hangup_sends_result_then_drains_then_deletes_room` (order; each step attempted even if one fails).
 
-- [ ] T042 [US1] Implement `order_agent/heads/livekit/bridge.py` and `order_agent/heads/livekit/hooks.py`
+- [x] T042 [US1] Implement `order_agent/heads/livekit/bridge.py` and `order_agent/heads/livekit/hooks.py`
   (pure event translation, no conversation state; research R4/R5).
 
 - [ ] T043 [US1] Write failing tests `tests/test_livekit_session_factory.py`
