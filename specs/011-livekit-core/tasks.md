@@ -335,12 +335,12 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 
 ### LiveKit head: web app parts, callbacks, server, page
 
-- [ ] T047 [P] [US1] Write failing tests (client side) in `tests/test_callbacks.py`
+- [x] T047 [P] [US1] Write failing tests (client side) in `tests/test_callbacks.py`
   - `test_call_start_accepts_on_200`, `test_call_start_rejects_on_409_or_unreachable_or_5xx`,
     `test_call_end_retries_three_times_then_gives_up`, `test_token_header_sent`, `test_timeout_is_3s`
     (contracts/agent-callbacks.md; in-memory HTTP fake).
 
-- [ ] T048 [P] [US1] Implement `order_agent/heads/livekit/callbacks.py`.
+- [x] T048 [P] [US1] Implement `order_agent/heads/livekit/callbacks.py`.
 
 - [ ] T049 [US1] Write failing tests `tests/test_join_pass.py` (fake LiveKit API, fake clock)
   - `test_join_returns_pass_and_creates_room_then_dispatch` (side-effect order of contracts/join-pass.md),
