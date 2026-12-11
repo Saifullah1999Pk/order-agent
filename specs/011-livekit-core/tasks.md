@@ -327,11 +327,11 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 - [x] T044 [US1] Implement `order_agent/heads/livekit/session_factory.py` (AgentSession from Settings; research R2,
   R6, R12; Gemini probe from `heads/shared/gemini_probe.py`).
 
-- [ ] T045 [P] [US1] Write failing tests `tests/test_livekit_latency.py`
+- [x] T045 [P] [US1] Write failing tests `tests/test_livekit_latency.py`
   - `test_turn_latency_line_parsed_by_turn_latencies` (same `Turn latency: {e2e:.2f}s` format as
     `heads/voice/latency.py`), `test_part_line_has_four_stages` (EOU, STT, LLM TTFT, TTS TTFB; FR-009).
 
-- [ ] T046 [P] [US1] Implement `order_agent/heads/livekit/latency.py` (research R15).
+- [x] T046 [P] [US1] Implement `order_agent/heads/livekit/latency.py` (research R15).
 
 ### LiveKit head: web app parts, callbacks, server, page
 
