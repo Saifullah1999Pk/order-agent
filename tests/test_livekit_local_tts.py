@@ -94,20 +94,49 @@ async def test_cancelled_synthesis_closes_the_kokoro_stream():
 
             return chunks()
 
-    stream = KokoroTTS(kokoro=SlowKokoro()).synthesize("A long sentence.")
+    stream = KokoroTTS(kokoro=SlowKokoro()).synthesize("A long sentence.")  # its _run starts at once
+    await asyncio.wait_for(started.wait(), 2)
+    await stream.aclose()  # cancels _run and waits for it to return
+    # Right away, with no event-loop turn in between: without aclosing the generator's finally would only run
+    # later, when the loop's async-generator finalizer gets to it.
+    assert closed == [True]
 
-    async def read():
-        async for _ev in stream:
+
+async def test_a_run_that_stops_between_chunks_closes_the_kokoro_stream_at_once():
+    """The generator is parked at a yield when _run stops (here the emitter fails; LiveKit's own cancellation lands
+    in the generator's await instead and closes it anyway): aclosing must close it before _run returns."""
+    import asyncio
+
+    closed = []
+
+    class ChunkyKokoro:
+        def create_stream(self, text, **kwargs):
+            async def chunks():
+                try:
+                    for _ in range(3):
+                        yield np.zeros(4, dtype=np.float32), SAMPLE_RATE
+                finally:
+                    closed.append(True)
+
+            return chunks()
+
+    class FailingEmitter:
+        def initialize(self, **kwargs):
             pass
 
-    task = asyncio.ensure_future(read())
-    await asyncio.wait_for(started.wait(), 2)
-    await stream.aclose()
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
-    for _ in range(20):
-        await asyncio.sleep(0)
-    assert closed == [True]
+        def push(self, data):
+            raise RuntimeError("the output went away")
+
+        def flush(self):
+            pass
+
+    stream = KokoroTTS(kokoro=ChunkyKokoro()).synthesize("A long sentence.")
+    await stream.aclose()  # its own run, started at once, is not the one under test
+    closed.clear()
+    run = asyncio.ensure_future(stream._run(FailingEmitter()))
+    await asyncio.gather(run, return_exceptions=True)
+    assert isinstance(run.exception(), RuntimeError)
+    assert closed == [True]  # no event-loop turn since _run returned
 
 
 def test_model_download_is_written_under_a_temp_name_then_renamed(tmp_path, monkeypatch):

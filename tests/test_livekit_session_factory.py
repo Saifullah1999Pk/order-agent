@@ -89,9 +89,37 @@ async def test_gemini_llm_uses_pick_model_and_retry_options():
 async def test_livekit_does_not_retry_the_llm_on_top_of_google_genai():
     opts = _session(Settings()).conn_options.llm_conn_options
     assert opts.max_retry == 0  # google-genai's own retries are the only ones
-    assert opts.timeout == LLM_TIMEOUT_SECS == 6.0
-    worst = GENAI_ATTEMPTS * LLM_TIMEOUT_SECS + llm_http_options()["retry_options"]["initial_delay"]
-    assert worst <= 14.0
+    assert opts.timeout == LLM_TIMEOUT_SECS == 6.0  # what each request is sent with: the test below
+
+
+async def test_each_gemini_request_is_sent_with_a_6000_ms_timeout():
+    """Review M5: the timeout google-genai actually gets on a request (the plugin turns conn_options into it)."""
+    from types import SimpleNamespace
+
+    from livekit.agents import llm as lk_llm
+
+    sent = []
+
+    async def generate_content_stream(*, model, contents, config):
+        sent.append(config)
+        raise RuntimeError("stop after the request is built")
+
+    gemini = build_llm(Settings(google_api_key="test-key"), "gemini-3.5-flash-lite")
+    gemini._client = SimpleNamespace(vertexai=False, aio=SimpleNamespace(models=SimpleNamespace(
+        generate_content_stream=generate_content_stream)))
+    ctx = lk_llm.ChatContext()
+    ctx.add_message(role="user", content="Hello")
+    stream = gemini.chat(chat_ctx=ctx, conn_options=_session(Settings()).conn_options.llm_conn_options)
+    try:
+        async for _chunk in stream:
+            pass
+    except Exception:
+        pass
+    finally:
+        await stream.aclose()
+    assert len(sent) == 1  # no LiveKit retry
+    assert sent[0].http_options.timeout == 6000
+    assert sent[0].http_options.retry_options.attempts == GENAI_ATTEMPTS
 
 
 async def test_whisper_and_kokoro_by_default(monkeypatch):

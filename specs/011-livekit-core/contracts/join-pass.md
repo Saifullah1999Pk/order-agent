@@ -10,7 +10,8 @@ auth on the server). Plain ASGI callable in `heads/livekit/web.py` (no FastAPI i
  "fields": {"what": "...", "budget_pkr": "2500", "avoid": ["chicken"], "deliver_by": "22:30"}}
 ```
 
-Body limit 16 KiB (as `/start`). `fields` is job-specific; the registry's `parse_request` validates it.
+Sent with `Content-Type: application/json` (a charset parameter is fine); anything else is refused before the body
+is read, so a page on another site cannot post it without a CORS preflight. Body limit 16 KiB (as `/start`). `fields` is job-specific; the registry's `parse_request` validates it.
 
 ## Responses
 
@@ -20,6 +21,7 @@ Body limit 16 KiB (as `/start`). `fields` is job-specific; the registry's `parse
 | 400 | `{"error": "bad_request", "message": "<plain text>"}` | invalid JSON, unknown job/choice, invalid fields, deliver-by too soon |
 | 409 | `{"error": "busy", "message": "Someone is on a call right now, try again in a minute"}` | `CALL_SLOT` busy (either stack) |
 | 413 | `{"error": "bad_request", "message": "Request too large."}` | body over the limit |
+| 415 | `Content-Type must be application/json` (plain text) | not sent as `application/json` |
 | 503 | `{"error": "unavailable", "message": "The call service is unavailable right now. Please try again later."}` | LiveKit not configured, unreachable, or quota refused (slot released) |
 
 ## Token

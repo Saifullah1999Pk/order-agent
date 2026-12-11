@@ -74,7 +74,7 @@ async def _send_json(send, status: int, data: dict) -> None:
 MAX_START_BODY = 16 * 1024  # a call request is a restaurant id and a short goal; nothing near this
 
 
-async def _read_body(receive) -> bytes | None:
+async def read_body(receive) -> bytes | None:
     """The request body; None once it passes MAX_START_BODY (read no further)."""
     chunks, size = [], 0
     while True:
@@ -125,7 +125,7 @@ class BusyStartMiddleware:
         if self.slot.busy:
             await _send_json(send, 409, {"error": "busy", "message": BUSY_TEXT})
             return
-        raw = await _read_body(receive)
+        raw = await read_body(receive)
         if raw is None:
             await _send_json(send, 413, {"error": "bad_request", "message": "Request too large."})
             return

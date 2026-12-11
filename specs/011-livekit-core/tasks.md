@@ -646,6 +646,10 @@ behind the same login. Scripts stay in `../oracle-tools/` beside the repo (never
 - [ ] T106 [SAIF] Decide with Saif whether the Pipecat page becomes secondary (spec Assumptions: only after SC-001,
   SC-002 and SC-003 are met). No code change unless he agrees.
 
+- Follow-up (batch 6 review, 2026-12-11): `order_agent/heads/livekit/server.py` `run()` uses `livekit.agents.cli.run_app`,
+  which livekit-agents 1.9.1 marks deprecated ("the rich Python CLI"); move to its replacement before upgrading
+  livekit-agents.
+
 ---
 
 ## Dependencies and execution order

@@ -312,3 +312,45 @@ async def test_join_is_post_only():
     response = await asgi(rig.join_api, "GET", "/api/livekit/join")
     assert response.status == 405
     await settle()
+
+
+@pytest.mark.parametrize("content_type", [None, "text/plain", "application/x-www-form-urlencoded",
+                                          "multipart/form-data; boundary=x"])
+async def test_join_needs_a_json_content_type(content_type):
+    """Review M1: only application/json (which a cross-site page cannot send without a CORS preflight)."""
+    rig = Rig()
+    headers = {"content-type": content_type} if content_type else {}
+    response = await asgi(rig.join_api, "POST", "/api/livekit/join", json.dumps(rig.request()).encode(), headers)
+    assert response.status == 415
+    assert response.headers["content-type"].startswith("text/plain")
+    assert not rig.slot.busy and rig.lk.calls("create_room") == []
+
+
+async def test_join_takes_json_with_a_charset():
+    rig = Rig()
+    response = await asgi(rig.join_api, "POST", "/api/livekit/join", json.dumps(rig.request()).encode(),
+                          {"content-type": "application/json; charset=utf-8"})
+    assert response.status == 200
+
+
+async def test_two_overlapping_joins_second_gets_409():
+    """Review M6: the second request arrives while the first is still creating the room."""
+    import asyncio
+
+    rig = Rig()
+    gate = asyncio.Event()
+    create_room = rig.lk.room.create_room
+
+    async def slow_create_room(req):
+        await gate.wait()
+        return await create_room(req)
+
+    rig.lk.room.create_room = slow_create_room
+    first = asyncio.ensure_future(rig.join())
+    await settle()
+    assert rig.slot.busy  # taken before LiveKit is asked
+    second = await rig.join()
+    assert (second.status, second.json()["error"], second.json()["message"]) == (409, "busy", BUSY_TEXT)
+    gate.set()
+    assert (await first).status == 200
+    assert len(rig.lk.calls("create_room")) == 1

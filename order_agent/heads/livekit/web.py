@@ -31,7 +31,7 @@ from loguru import logger
 
 from order_agent.config import Settings, load_settings
 from order_agent.heads.shared.call_request import karachi_now
-from order_agent.heads.shared.call_slot import BUSY_TEXT, CALL_SLOT, CallSlot, _read_body
+from order_agent.heads.shared.call_slot import BUSY_TEXT, CALL_SLOT, CallSlot, read_body
 from order_agent.jobs.registry import CallRequest, JobRegistry
 
 AGENT_NAME = "order-agent"  # the agent server's explicit-dispatch name (server.py)
@@ -45,6 +45,7 @@ EMPTY_CHECKS = 2  # empty answers in a row that end the call (one may be a brief
 CEILING_SECS = 30 * 60.0  # when LiveKit cannot be asked, the slot is freed this long after call-start
 UNAVAILABLE_TEXT = "The call service is unavailable right now. Please try again later."
 TOO_LARGE_TEXT = "Request too large."
+JSON_ONLY_TEXT = b"Content-Type must be application/json"
 
 
 @dataclass(frozen=True)
@@ -122,6 +123,10 @@ class LiveKitCalls:
 
     def settings(self) -> Settings:
         return self._settings()
+
+    def karachi_now(self) -> datetime:
+        """The clock the job's own checks use (a deliver-by too soon)."""
+        return self._clock()
 
     # --- the join pass
 
@@ -308,7 +313,9 @@ async def _respond_json(scope, send, status: int, data: Any, cache: bytes = b"no
 
 
 class JoinApi:
-    """POST /api/livekit/join -> 200 JoinPass, or 400/409/413/503 {"error", "message"} (contracts/join-pass.md)."""
+    """POST /api/livekit/join -> 200 JoinPass, or 400/409/413/503 {"error", "message"} (contracts/join-pass.md);
+    415 (plain text) unless the body is sent as application/json, which a page on another site cannot do without a
+    CORS preflight the app never answers."""
 
     def __init__(self, calls: LiveKitCalls) -> None:
         self.calls = calls
@@ -318,10 +325,14 @@ class JoinApi:
             await _respond(scope, send, 405, "text/plain; charset=utf-8", b"Method not allowed",
                            extra=[(b"allow", b"POST")])
             return
+        content_type = (_header(scope, b"content-type") or b"").split(b";")[0].strip().lower()
+        if content_type != b"application/json":
+            await _respond(scope, send, 415, "text/plain; charset=utf-8", JSON_ONLY_TEXT)
+            return
         if self.calls.slot.busy:  # before reading the body, as the Pipecat /start guard
             await _respond_json(scope, send, 409, {"error": "busy", "message": BUSY_TEXT})
             return
-        raw = await _read_body(receive)
+        raw = await read_body(receive)
         if raw is None:
             await _respond_json(scope, send, 413, {"error": "bad_request", "message": TOO_LARGE_TEXT})
             return
@@ -370,7 +381,7 @@ class _Internal:
             logger.warning(f"Internal LiveKit callback refused on {scope.get('path', '')}")
             await _respond_json(scope, send, 403, {"error": "forbidden"})
             return
-        raw = await _read_body(receive)
+        raw = await read_body(receive)
         try:
             body = json.loads(raw) if raw else {}
         except ValueError:
@@ -442,7 +453,7 @@ class JobsApi:
 
     async def __call__(self, scope, receive, send) -> None:
         try:
-            jobs = self.calls.registry.page_data(self.calls._clock())
+            jobs = self.calls.registry.page_data(self.calls.karachi_now())
         except (ValueError, OSError) as exc:
             logger.error(f"Jobs not loaded: {exc}")
             await _respond_json(scope, send, 500,
