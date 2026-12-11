@@ -63,6 +63,21 @@ async def test_call_start_rejects_on_409_or_unreachable_or_5xx(answer):
     assert len(http.requests) == 1  # no retries for call-start
 
 
+@pytest.mark.parametrize("answer, status", [(200, 200), (409, 409), (500, 500), (OSError("unreachable"), None),
+                                            ("hang", None)])
+async def test_call_start_status_tells_a_clear_refusal_from_no_answer(answer, status):
+    """Review I1: the server frees the slot after anything but 200 or a clear 409, so it needs the status."""
+    http = FakeHttp(answer)
+    assert await _client(http, timeout=0.01).call_start_status("c1", "call-c1", "restaurant_order") == status
+
+
+async def test_call_end_is_not_retried_on_403():
+    """Review M3: a refused token stays refused; retrying only delays the log line."""
+    http = FakeHttp(403, 200)
+    assert await _client(http).call_end("c1", "call-c1", "no_report", "") is False
+    assert len(http.requests) == 1
+
+
 async def test_call_start_without_a_token_is_refused_without_a_request():
     http = FakeHttp(200)
     assert await WebAppCallbacks(BASE, None, post=http).call_start("c1", "call-c1", "restaurant_order") is False

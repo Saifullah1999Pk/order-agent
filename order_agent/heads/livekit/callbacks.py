@@ -4,7 +4,8 @@ stacks (spec 011 Decision 3, research R9, contracts/agent-callbacks.md).
 Both processes run on one machine: the agent posts straight to the app (ORDER_AGENT_WEB_URL, not through the proxy)
 with the shared secret ORDER_AGENT_INTERNAL_TOKEN in the X-Order-Agent-Token header. Each request has 3 s. A
 call-start is tried once (the agent rejects the job unless the app answers 200); a call-end is retried 3 times,
-since a lost one would keep the slot until the app's 15 min safety check. The token is never logged.
+since a lost one would keep the slot until the app's safety check, but not after a 403 (a refused token stays
+refused). The token is never logged.
 """
 
 from __future__ import annotations
@@ -64,10 +65,15 @@ class WebAppCallbacks:
 
     async def call_start(self, call_id: str, room: str, job_id: str) -> bool:
         """True only when the app answers 200 (this call holds the slot); the agent then accepts the job."""
+        return await self.call_start_status(call_id, room, job_id) == 200
+
+    async def call_start_status(self, call_id: str, room: str, job_id: str) -> int | None:
+        """The app's answer to call-start: 200 (this call holds the slot), 409 (another call does), another status,
+        or None when it did not answer in time or could not be reached (the app may still have made it active)."""
         status = await self._send(CALL_START_PATH, {"call_id": call_id, "room": room, "job_id": job_id})
         if status != 200:
             logger.warning(f"Call start refused by the web app (status {status}); the job is rejected")
-        return status == 200
+        return status
 
     async def call_end(self, call_id: str, room: str, outcome: str, report: str) -> bool:
         """Tells the app the call is over (it frees the slot); False if every try failed."""
@@ -77,8 +83,12 @@ class WebAppCallbacks:
             if attempt:
                 await self._sleep(delay)
                 delay *= 2
-            if await self._send(CALL_END_PATH, body) == 200:
+            status = await self._send(CALL_END_PATH, body)
+            if status == 200:
                 return True
+            if status == 403:
+                logger.error("The web app refused the call end (403: check ORDER_AGENT_INTERNAL_TOKEN); not retried")
+                return False
         logger.error(f"The web app did not take the call end after {1 + self._retries} tries; "
                      "its safety check will free the slot")
         return False

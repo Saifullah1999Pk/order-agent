@@ -118,33 +118,60 @@ class CallServer:
 
     async def on_request(self, req: Any) -> None:
         """Accept the job only when the metadata is a valid call request and the web app says it is the current
-        call (call-start 200); otherwise reject it, so no call starts."""
+        call (call-start 200); otherwise reject it, so no call starts. Once call-start was answered with anything
+        but a clear 409 (another call), the app may hold the slot for this call: if the job is then not run (the
+        accept fails, or it is rejected) call-end is posted at once, so the slot is not held until the app's safety
+        net frees it."""
         try:
             call_id, request = read_dispatch(req.job.metadata, self.registry)
         except ValueError as exc:
             logger.warning(f"Job request rejected: {exc}")
             await req.reject()
             return
-        if await self.callbacks.call_start(call_id, req.room.name, request.job_id):
-            await req.accept(name="Agent")
-        else:
+        room = req.room.name
+        status = await self.callbacks.call_start_status(call_id, room, request.job_id)
+        if status == 200:
+            try:
+                await req.accept(name="Agent")
+            except Exception:
+                logger.exception("The job could not be accepted; freeing the call's slot")
+                await self._free(call_id, room)
+            return
+        try:
             await req.reject()
+        except Exception:
+            logger.exception("The job could not be rejected")
+        if status != 409:
+            await self._free(call_id, room)
+
+    async def _free(self, call_id: str, room: str) -> None:
+        try:
+            await self.callbacks.call_end(call_id, room, "no_report", "")
+        except Exception:
+            logger.exception("Could not post call-end")
 
     async def entrypoint(self, ctx: Any) -> None:
         room = ctx.room.name
         try:
             call_id, request = read_dispatch(ctx.job.metadata, self.registry)
-            job = self.registry.create(request, self._clock(), None)
         except ValueError as exc:
             logger.error(f"Call not started: {exc}")
             ctx.shutdown(reason="bad call request")
             return
-        call = CallSession(job, reports_dir=self.settings.reports_dir, now=self._clock())
+        calls: list[CallSession] = []
 
         async def ended() -> None:
-            await self._ended(call, call_id, room)
+            await self._ended(calls[0] if calls else None, call_id, room)
 
-        ctx.add_shutdown_callback(ended)
+        ctx.add_shutdown_callback(ended)  # before the job is built: however the job ends, call-end is posted
+        try:
+            job = self.registry.create(request, self._clock(), None)
+            call = CallSession(job, reports_dir=self.settings.reports_dir, now=self._clock())
+        except Exception:
+            logger.exception("Call not started: the job could not be built")
+            ctx.shutdown(reason="bad call request")
+            return
+        calls.append(call)
         logger.info(f"LiveKit call {call_id} starting ({request.job_id})")
         try:
             await self._start_session(ctx, call, self.settings)
@@ -152,7 +179,10 @@ class CallServer:
             logger.exception("The call could not be started")
             ctx.shutdown(reason="call setup failed")
 
-    async def _ended(self, call: CallSession, call_id: str, room: str) -> None:
+    async def _ended(self, call: CallSession | None, call_id: str, room: str) -> None:
+        if call is None:  # the job was never built
+            await self.callbacks.call_end(call_id, room, "no_report", "")
+            return
         try:
             await call.drop()  # a call_dropped report unless the call already wrote one
         except Exception:

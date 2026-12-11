@@ -29,13 +29,13 @@ def _metadata(**overrides) -> str:
 
 
 class FakeCallbacks:
-    def __init__(self, start_ok: bool = True) -> None:
-        self.start_ok = start_ok
+    def __init__(self, start_ok: bool = True, start_status: int | None = None) -> None:
+        self.start_status = start_status if start_status is not None else (200 if start_ok else 409)
         self.log: list[tuple] = []
 
-    async def call_start(self, call_id, room, job_id):
+    async def call_start_status(self, call_id, room, job_id):
         self.log.append(("call_start", call_id, room, job_id))
-        return self.start_ok
+        return None if self.start_status == 0 else self.start_status  # 0: no answer (timed out, unreachable)
 
     async def call_end(self, call_id, room, outcome, report):
         self.log.append(("call_end", call_id, room, outcome, report))
@@ -48,8 +48,12 @@ class FakeRequest:
         self.room = SimpleNamespace(name=room)
         self.log = log if log is not None else []
 
+    accept_error: Exception | None = None
+
     async def accept(self, **kwargs):
         self.log.append(("accept", kwargs))
+        if self.accept_error is not None:
+            raise self.accept_error
 
     async def reject(self, **kwargs):
         self.log.append(("reject", kwargs))
@@ -75,8 +79,8 @@ class FakeCtx:
 
 
 class Rig:
-    def __init__(self, tmp_path, start_ok: bool = True) -> None:
-        self.callbacks = FakeCallbacks(start_ok)
+    def __init__(self, tmp_path, start_ok: bool = True, start_status: int | None = None) -> None:
+        self.callbacks = FakeCallbacks(start_ok, start_status)
         self.started: list = []
 
         async def start_session(ctx, call, settings):
@@ -111,6 +115,41 @@ async def test_on_request_rejects_bad_metadata_without_call_start(tmp_path, meta
     request = FakeRequest(metadata, log=rig.callbacks.log)
     await rig.server.on_request(request)
     assert [entry[0] for entry in rig.callbacks.log] == ["reject"]
+
+
+async def test_accept_failure_after_call_start_posts_call_end(tmp_path):
+    """Review I1 (a): the app made the call active; the job never runs, so the slot must be freed now."""
+    rig = Rig(tmp_path)
+    request = FakeRequest(_metadata(), log=rig.callbacks.log)
+    request.accept_error = RuntimeError("worker gone")
+    await rig.server.on_request(request)
+    assert [entry[0] for entry in rig.callbacks.log] == ["call_start", "accept", "call_end"]
+    assert rig.callbacks.log[-1] == ("call_end", "c-1", "call-c-1", "no_report", "")
+
+
+@pytest.mark.parametrize("status", [0, 500, 403])
+async def test_call_start_without_a_clear_answer_rejects_and_posts_call_end(tmp_path, status):
+    """Review I1 (b): a call-start that timed out (0: no answer) or failed may still have made the call active in
+    the app; the agent rejects the job and frees the slot. Only a clear 409 (another call) posts nothing."""
+    rig = Rig(tmp_path, start_status=status)
+    await rig.server.on_request(FakeRequest(_metadata(), log=rig.callbacks.log))
+    assert [entry[0] for entry in rig.callbacks.log] == ["call_start", "reject", "call_end"]
+    assert rig.callbacks.log[-1] == ("call_end", "c-1", "call-c-1", "no_report", "")
+
+
+async def test_job_that_cannot_be_built_still_posts_call_end(tmp_path, monkeypatch):
+    """Review I1 (c): the call-end callback is registered before the job is built, so any failure frees the slot."""
+    rig = Rig(tmp_path)
+
+    def broken(*_args):
+        raise RuntimeError("menu file unreadable")
+
+    monkeypatch.setattr(rig.server.registry, "create", broken)
+    ctx = FakeCtx(_metadata())
+    await rig.server.entrypoint(ctx)
+    assert rig.started == [] and ctx.shutdowns
+    await ctx.run_shutdown()
+    assert rig.callbacks.log[-1] == ("call_end", "c-1", "call-c-1", "no_report", "")
 
 
 def test_read_dispatch_does_not_refuse_a_deliver_by_checked_moments_ago():
