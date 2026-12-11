@@ -257,3 +257,12 @@ O5 (added by analysis G1): which free alternative TTS provider proves FR-006's v
 | O2 | Gemini 3.5 flash-lite tool calling through the LiveKit plugin (thought signatures, developer role) not yet run live | SC-001 risk | First Stage 1 text-mode scenario (`happy_path`) before the 15-scenario run; fallback model as today |
 | O3 | v1-mini turn detector accuracy and CPU time on Pakistani English and the 4-vCPU x86 (AMD EPYC) server | SC-003 risk | Measured in Saif's live calls; `ORDER_AGENT_TURN=vad` fallback |
 | O4 | Whether Cloud signup asks for a card | Saif's action; Build plan hard-caps usage, so no surprise bill | Saif signs up when Stage 1 offline tests pass; sets a usage alert if a card is asked |
+
+**O1 outcome (2026-12-11, T039-T040): first choice kept.** `session.say("Okay.", add_to_chat_ctx=False)` from the first
+tool call of a generation step plays before the follow-up reply, both when the follow-up LLM answer is late (0.3 s)
+and when it is immediate (`tests/test_livekit_agent.py::test_okay_plays_before_follow_up_reply`, text-mode
+`AgentSession` with a scripted LLM). Why it holds: `say()` queues its speech at normal priority while the step runs
+(`livekit-agents: voice/agent_activity.py:1904`), and the reply to the tool results re-queues the same speech handle at
+the same priority only after the tools finish (`voice/agent_activity.py:4628-4630`); the speech queue is ordered by
+priority, then time (`voice/agent_activity.py:2209-2213`). The "Okay." is not in the chat context or the transcript,
+and `ORDER_AGENT_ACK=off` disables it (the policy is not asked), as on the Pipecat head. `with_filler` was not needed.

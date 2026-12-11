@@ -1,13 +1,15 @@
 """JobAgent: the job's instructions and tools on LiveKit, and the spoken-text filter in its llm_node (spec 011 T037,
 plan "Key design points", contracts/job-interface.md guarantee 5). Text-mode AgentSession, scripted fake LLM."""
 
+import pytest
 from livekit.agents import AgentSession
 from livekit.agents.llm import ChatChunk, ChoiceDelta, FunctionToolCall
 from livekit.agents.types import FlushSentinel
 
 from livekit_fakes import NOW, FakeJob, RecordingHooks, ScriptedLLM, TextCapture, call, settle, text, written_reports
 from order_agent.controller.session import CallSession
-from order_agent.heads.livekit.agent import JobAgent
+from order_agent.config import Settings
+from order_agent.heads.livekit.agent import JobAgent, build_agent
 
 
 def _call(tmp_path, job=None, hooks=None) -> CallSession:
@@ -119,4 +121,54 @@ async def test_agent_spoke_called_per_sentence(tmp_path):
     lk, _agent, _fake, _shown = await _start(s, [(0, [text("Hello there. How "), text("are you?")])])
     await lk.run(user_input="Hi.")
     assert [t for t, spoken in job.said_lines if spoken] == ["Hello there.", "How are you?"]
+    await lk.aclose()
+
+
+# --- open item O1: the "Okay." while a turn's tools run (spec 011 T039, research R16)
+
+class CountingJob(FakeJob):
+    def __init__(self, ack):
+        super().__init__(ack=ack)
+        self.ack_asks: list[list[str]] = []
+
+    def acknowledgement(self, tools, call_over):
+        self.ack_asks.append(list(tools))
+        return super().acknowledgement(tools, call_over)
+
+
+_PRICE_TURN = [(0, [call("set_price", {"price": 500})]), (0.3, [text("Great, noted.")])]  # follow-up arrives late
+
+
+@pytest.mark.parametrize("delay", [0.3, 0.0])
+async def test_okay_plays_before_follow_up_reply(tmp_path, delay):
+    job = CountingJob(ack="Okay.")
+    turn = [_PRICE_TURN[0], (delay, _PRICE_TURN[1][1])]
+    lk, _agent, _fake, shown = await _start(_call(tmp_path, job), turn)
+    await lk.run(user_input="Biryani is 500 rupees.")
+    assert [seg.strip() for seg in shown.segments()] == ["Okay.", "Great, noted."]
+    assert job.ack_asks == [["set_price"]]  # asked once, with the step's tool names
+    await lk.aclose()
+
+
+async def test_okay_not_added_to_chat_ctx(tmp_path):
+    lk, _agent, fake, _shown = await _start(_call(tmp_path, CountingJob(ack="Okay.")), list(_PRICE_TURN))
+    await lk.run(user_input="Biryani is 500 rupees.")
+    assert _assistant_texts(lk) == ["Great, noted."]
+    assert all("Okay." not in str(item) for item in fake.requests[1][0].items)  # the follow-up request
+    await lk.aclose()
+
+
+async def test_ack_off_setting_disables_okay(tmp_path):
+    job = CountingJob(ack="Okay.")
+    call_session = _call(tmp_path, job)
+    agent = build_agent(call_session, Settings(acknowledge="off"))
+    fake = ScriptedLLM(list(_PRICE_TURN))
+    lk = AgentSession(llm=fake, max_tool_steps=10)
+    await lk.start(agent)
+    shown = TextCapture()
+    lk.output.transcription = shown
+    await lk.run(user_input="Biryani is 500 rupees.")
+    assert [seg.strip() for seg in shown.segments()] == ["Great, noted."]
+    assert job.ack_asks == []  # the policy is not even asked, as on the Pipecat head with ORDER_AGENT_ACK=off
+    assert build_agent(call_session, Settings())._acknowledge is True  # on by default, like the Pipecat head
     await lk.aclose()

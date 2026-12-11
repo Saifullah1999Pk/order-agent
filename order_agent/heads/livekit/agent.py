@@ -17,6 +17,7 @@ from livekit import blingfire
 from livekit.agents import Agent, ModelSettings, RunContext, llm
 from livekit.agents.types import FlushSentinel
 
+from order_agent.config import Settings
 from order_agent.controller.session import CallSession
 from order_agent.controller.speech import SpokenTextGuard
 from order_agent.heads.livekit.tools import JobTools
@@ -65,13 +66,23 @@ class JobAgent(Agent):
     # --- tools
 
     def _on_tool_call(self, name: str, ctx: RunContext) -> None:
-        """Before each tool call: the first of a generation step reports the step's tool calls to the session."""
+        """Before each tool call: the first of a generation step reports the step's tool calls to the session and
+        says the job's "Okay." if its policy gives one (open item O1, research R16).
+
+        The "Okay." is a say() kept out of the chat context. It is queued while this step runs; the reply that
+        follows the tool results is queued only after the tools finish, so the "Okay." plays first, while the
+        follow-up LLM request is still running (tested in test_livekit_agent.py)."""
         handle = ctx.speech_handle
         key = (handle.id, handle.num_steps)
         if key == self._step_key:
             return
         self._step_key = key
         self._call.function_calls_started()
+        if not self._acknowledge:
+            return
+        words = self._call.acknowledgement(self._step_calls or [name])
+        if words:
+            ctx.session.say(words, add_to_chat_ctx=False)
 
     def _sync_tools(self, tools: list[llm.Tool]) -> None:
         """A step after a tool round sees tools the round added (update_tools only reaches the next turn)."""
@@ -118,3 +129,8 @@ class JobAgent(Agent):
         if kept.strip():
             yield kept if first else f" {kept}"
             yield FlushSentinel()
+
+
+def build_agent(call: CallSession, settings: Settings) -> JobAgent:
+    """The call's agent; the "Okay." follows ORDER_AGENT_ACK as on the Pipecat head (on unless set to off)."""
+    return JobAgent(call, acknowledge=settings.acknowledge == "on")

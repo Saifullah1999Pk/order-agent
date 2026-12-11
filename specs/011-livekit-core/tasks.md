@@ -296,11 +296,11 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 - [x] T038 [US1] Implement `order_agent/heads/livekit/agent.py` (`JobAgent`: instructions, runtime tools,
   `llm_node` spoken-text wrapper; plan "Key design points").
 
-- [ ] T039 [US1] Write failing tests for open item O1 in `tests/test_livekit_agent.py`
+- [x] T039 [US1] Write failing tests for open item O1 in `tests/test_livekit_agent.py`
   - `test_okay_plays_before_follow_up_reply` (scripted LLM whose follow-up after a price tool is delayed; the speech
     order is "Okay." then the reply), `test_okay_not_added_to_chat_ctx`, `test_ack_off_setting_disables_okay`.
 
-- [ ] T040 [US1] Implement the "Okay." acknowledgement on LiveKit in `order_agent/heads/livekit/agent.py`
+- [x] T040 [US1] Implement the "Okay." acknowledgement on LiveKit in `order_agent/heads/livekit/agent.py`
   - First choice: `session.say(text, add_to_chat_ctx=False)` from the first tool of a turn, policy from
     `Job.acknowledgement` (data-model.md). Fallback 1 if T039's order test fails: `RunContext.with_filler(delay=0)`.
     Fallback 2: acknowledgement off on LiveKit (`ORDER_AGENT_ACK=off` default for this head; scored runs keep it off
