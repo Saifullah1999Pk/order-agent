@@ -1,0 +1,122 @@
+"""JobAgent: the job's instructions and tools on LiveKit, and the spoken-text filter in its llm_node (spec 011 T037,
+plan "Key design points", contracts/job-interface.md guarantee 5). Text-mode AgentSession, scripted fake LLM."""
+
+from livekit.agents import AgentSession
+from livekit.agents.llm import ChatChunk, ChoiceDelta, FunctionToolCall
+from livekit.agents.types import FlushSentinel
+
+from livekit_fakes import NOW, FakeJob, RecordingHooks, ScriptedLLM, TextCapture, call, settle, text, written_reports
+from order_agent.controller.session import CallSession
+from order_agent.heads.livekit.agent import JobAgent
+
+
+def _call(tmp_path, job=None, hooks=None) -> CallSession:
+    return CallSession(job or FakeJob(), reports_dir=tmp_path, now=NOW, hooks=hooks or RecordingHooks())
+
+
+async def _start(call_session: CallSession, scripts, *, acknowledge: bool = True):
+    fake = ScriptedLLM(scripts)
+    agent = JobAgent(call_session, acknowledge=acknowledge)
+    lk = AgentSession(llm=fake, max_tool_steps=10)
+    await lk.start(agent)
+    shown = TextCapture()
+    lk.output.transcription = shown
+    return lk, agent, fake, shown
+
+
+def _assistant_texts(lk: AgentSession) -> list[str]:
+    return [i.text_content for i in lk.history.items if i.type == "message" and i.role == "assistant"]
+
+
+async def _source(chunks):
+    for chunk in chunks:
+        yield chunk
+
+
+async def test_llm_node_filters_each_sentence(tmp_path, monkeypatch):
+    written_reports(monkeypatch)
+    s = _call(tmp_path)
+    lk, _agent, _fake, shown = await _start(s, [(0, [
+        text("Hello the"), text("re. See set_fees.py "), text("for that. Call me at 0300-1234567. Good"),
+        text("bye now. Goodbye now."),
+    ])])
+    await lk.run(user_input="Hi.")
+    assert [seg.strip() for seg in shown.segments()] == [  # one TTS segment per sentence
+        "Hello there.", "Call me at 0 3 0 0, 1 2 3 4 5 6 7.", "Goodbye now."]
+    assert _assistant_texts(lk) == ["Hello there. Call me at 0 3 0 0, 1 2 3 4 5 6 7. Goodbye now."]
+    await lk.aclose()
+
+
+async def test_dropped_sentence_not_spoken_not_in_transcript_not_in_context(tmp_path):
+    job = FakeJob()
+    s = _call(tmp_path, job)
+    lk, _agent, fake, shown = await _start(s, [
+        (0, [text("Sure. The tool said RuntimeError: over budget. Anything else?")]),
+        (0, [text("Okay.")]),
+    ])
+    await lk.run(user_input="Hi.")
+    await lk.run(user_input="No.")
+    assert "RuntimeError" not in shown.text  # not spoken and not on the page
+    assert _assistant_texts(lk)[0] == "Sure. Anything else?"  # the assistant message, i.e. the context
+    assert all("RuntimeError" not in str(item) for item in fake.requests[1][0].items)
+    assert ("Sure.", True) in job.said_lines and all("RuntimeError" not in t for t, _ in job.said_lines)
+    await lk.aclose()
+
+
+async def test_tool_call_chunks_pass_through_unchanged(tmp_path):
+    agent = JobAgent(_call(tmp_path))
+    tool_chunk = call("set_price", {"price": 900})
+    usage_only = ChatChunk(id="u", delta=None)
+    out = [c async for c in agent.spoken_stream(_source([text("One mo"), tool_chunk, usage_only, text("ment.")]))]
+    assert out[0] is tool_chunk and out[1] is usage_only
+    assert len(out) == 4 and out[2] == "One moment." and isinstance(out[3], FlushSentinel)  # the sentence, then its end
+
+
+async def test_once_line_end_ends_call(tmp_path, monkeypatch):
+    reports = written_reports(monkeypatch)
+    hooks = RecordingHooks()
+    s = _call(tmp_path, hooks=hooks)
+    lk, _agent, _fake, _shown = await _start(s, [(0, [text("Thanks for your time. Goodbye now.")])])
+    await lk.run(user_input="That's all.")
+    await settle()
+    assert [(r.outcome, r.reason) for r in reports] == [("done", "said goodbye")]
+    assert hooks.log == [("hangup",)]
+    await lk.aclose()
+
+
+async def test_gemini_thought_signature_chunks_pass_through(tmp_path):
+    """Offline half of open item O2: chunks shaped as the Google plugin sends them for Gemini 3 (a function call with
+    provider extras, a text part carrying a thought signature) and a developer-role message survive the wrapper."""
+    agent = JobAgent(_call(tmp_path))
+    signed_call = ChatChunk(id="g", delta=ChoiceDelta(role="assistant", tool_calls=[FunctionToolCall(
+        name="set_price", arguments='{"price": 900}', call_id="function_call_1",
+        extra={"google": {"thought_signature": "c2lnbmF0dXJl"}})]))
+    signed_text = ChatChunk(id="g", delta=ChoiceDelta(role="assistant", content="Noted. ",
+                                                       extra={"google": {"thought_signature": "dGV4dA=="}}))
+    out = [c async for c in agent.spoken_stream(_source([signed_text, signed_call]))]
+    assert signed_call in out and next(c for c in out if c is signed_call).delta.tool_calls[0].extra == {
+        "google": {"thought_signature": "c2lnbmF0dXJl"}}
+    extras = [c for c in out if isinstance(c, ChatChunk) and c.delta and c.delta.extra]
+    assert [c.delta.extra for c in extras] == [{"google": {"thought_signature": "dGV4dA=="}}]
+    assert extras[0].delta.content is None  # the text itself goes on filtered, as a sentence
+    assert "Noted." in out
+
+    s = _call(tmp_path)
+    lk, agent, fake, _shown = await _start(s, [(0, [text("Hello.")])])
+    ctx = agent.chat_ctx.copy()
+    ctx.add_message(role="developer", content="Nobody has spoken yet. Open the call.")
+    await agent.update_chat_ctx(ctx)
+    lk.generate_reply()
+    await settle(60)
+    roles = [(i.role, i.text_content) for i in fake.requests[0][0].items if i.type == "message"]
+    assert ("developer", "Nobody has spoken yet. Open the call.") in roles
+    await lk.aclose()
+
+
+async def test_agent_spoke_called_per_sentence(tmp_path):
+    job = FakeJob()
+    s = _call(tmp_path, job)
+    lk, _agent, _fake, _shown = await _start(s, [(0, [text("Hello there. How "), text("are you?")])])
+    await lk.run(user_input="Hi.")
+    assert [t for t, spoken in job.said_lines if spoken] == ["Hello there.", "How are you?"]
+    await lk.aclose()

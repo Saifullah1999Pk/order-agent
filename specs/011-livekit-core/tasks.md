@@ -286,14 +286,14 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 - [x] T036 [P] [US1] Implement `order_agent/heads/livekit/local_tts.py` (`KokoroTTS` + clause tokenizer for
   `tts.StreamAdapter`, research R11/R16) using `heads/shared/clauses.py`.
 
-- [ ] T037 [US1] Write failing tests `tests/test_livekit_agent.py` (text-mode `AgentSession`, scripted fake LLM)
+- [x] T037 [US1] Write failing tests `tests/test_livekit_agent.py` (text-mode `AgentSession`, scripted fake LLM)
   - `test_llm_node_filters_each_sentence` (code-like dropped, phone digits spelled, once-lines once),
     `test_dropped_sentence_not_spoken_not_in_transcript_not_in_context` (guarantee 5),
     `test_tool_call_chunks_pass_through_unchanged`, `test_once_line_end_ends_call`,
     `test_gemini_thought_signature_chunks_pass_through` (offline half of open item O2: a recorded-shape chunk with
     thought signatures and a developer-role message survives the wrapper), `test_agent_spoke_called_per_sentence`.
 
-- [ ] T038 [US1] Implement `order_agent/heads/livekit/agent.py` (`JobAgent`: instructions, runtime tools,
+- [x] T038 [US1] Implement `order_agent/heads/livekit/agent.py` (`JobAgent`: instructions, runtime tools,
   `llm_node` spoken-text wrapper; plan "Key design points").
 
 - [ ] T039 [US1] Write failing tests for open item O1 in `tests/test_livekit_agent.py`
