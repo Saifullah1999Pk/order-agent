@@ -10,6 +10,8 @@ from order_agent.heads.livekit import session_factory
 from order_agent.heads.livekit.local_stt import WhisperSTT
 from order_agent.heads.livekit.local_tts import ClauseTokenizer, KokoroTTS
 from order_agent.heads.livekit.session_factory import (
+    GENAI_ATTEMPTS,
+    LLM_TIMEOUT_SECS,
     MAX_TOOL_STEPS,
     SpeechModels,
     build_llm,
@@ -77,8 +79,19 @@ async def test_gemini_llm_uses_pick_model_and_retry_options():
     assert isinstance(gemini, google.LLM) and gemini.model == "gemini-2.5-flash"
     retry = gemini._opts.http_options.retry_options
     expected = llm_http_options()["retry_options"]
+    # Batch 5 review: on LiveKit google-genai tries twice (not 3 times) and LiveKit itself does not retry, so a
+    # failing request costs at most about 14 s of silence; the backoff and the retried statuses are the same.
     assert (retry.attempts, retry.initial_delay, retry.exp_base, retry.http_status_codes) == (
-        expected["attempts"], expected["initial_delay"], expected["exp_base"], expected["http_status_codes"])
+        GENAI_ATTEMPTS, expected["initial_delay"], expected["exp_base"], expected["http_status_codes"])
+    assert GENAI_ATTEMPTS == 2
+
+
+async def test_livekit_does_not_retry_the_llm_on_top_of_google_genai():
+    opts = _session(Settings()).conn_options.llm_conn_options
+    assert opts.max_retry == 0  # google-genai's own retries are the only ones
+    assert opts.timeout == LLM_TIMEOUT_SECS == 6.0
+    worst = GENAI_ATTEMPTS * LLM_TIMEOUT_SECS + llm_http_options()["retry_options"]["initial_delay"]
+    assert worst <= 14.0
 
 
 async def test_whisper_and_kokoro_by_default(monkeypatch):

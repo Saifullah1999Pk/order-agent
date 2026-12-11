@@ -7,7 +7,9 @@ alone with ORDER_AGENT_TURN=vad (open item O3's fallback); endpointing keeps Liv
 audio turn detector, 0.5/3.0 s with VAD alone). Interruptions use VAD with false-interruption resume;
 preemptive LLM generation is on (both free and local). LiveKit's caller-away timer is off: our own opening timer and
 empty-reply nudges drive silence (R4). Up to 10 tool steps per turn (LiveKit's default of 3 would cut a plan plus
-several add rounds; Pipecat has no cap).
+several add rounds; Pipecat has no cap). LiveKit does not retry the LLM itself (google-genai's own retries, two
+tries here, are the only ones) and each request has 6 s, so a failing LLM costs at most about 14 s of silence
+before the bridge's unavailable line, instead of LiveKit's 3 retries stacked on google-genai's.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from google.genai import types as genai_types
-from livekit.agents import AgentSession, inference
+from livekit.agents import APIConnectOptions, AgentSession, SessionConnectOptions, inference
 from livekit.agents.voice import room_io
 from livekit.agents.voice.turn import TurnHandlingOptions
 from livekit.plugins import google, silero
@@ -29,6 +31,16 @@ from order_agent.heads.livekit.local_tts import KokoroTTS, clause_tts, load_koko
 from order_agent.heads.shared.gemini_probe import llm_http_options, make_probe
 
 MAX_TOOL_STEPS = 10
+LLM_TIMEOUT_SECS = 6.0
+GENAI_ATTEMPTS = 2
+LLM_CONN_OPTIONS = APIConnectOptions(max_retry=0, timeout=LLM_TIMEOUT_SECS)
+
+
+def genai_http_options() -> dict:
+    """The shared google-genai retry options with two tries instead of three (LiveKit head only)."""
+    options = llm_http_options()
+    options["retry_options"] = {**options["retry_options"], "attempts": GENAI_ATTEMPTS}
+    return options
 
 
 @dataclass
@@ -61,7 +73,7 @@ async def choose_model(settings: Settings, probe: Callable[[str], Awaitable[bool
 
 def build_llm(settings: Settings, model: str) -> google.LLM:
     return google.LLM(model=model, api_key=require_google_key(settings),
-                      http_options=genai_types.HttpOptions(**llm_http_options()))
+                      http_options=genai_types.HttpOptions(**genai_http_options()))
 
 
 def build_session(settings: Settings, job: Job, *, models: SpeechModels, llm: Any) -> AgentSession:
@@ -73,6 +85,7 @@ def build_session(settings: Settings, job: Job, *, models: SpeechModels, llm: An
         turn_handling=turn_handling(settings),
         max_tool_steps=MAX_TOOL_STEPS,
         user_away_timeout=None,
+        conn_options=SessionConnectOptions(llm_conn_options=LLM_CONN_OPTIONS),
     )
 
 
