@@ -14,7 +14,9 @@ from order_agent.config import Settings
 from order_agent.heads.shared.call_slot import BUSY_TEXT, BusyStartMiddleware, CallSlot
 from order_agent.heads.livekit.web import (
     AGENT_NAME,
-    CAP_SECS,
+    CEILING_SECS,
+    FIRST_CHECK_SECS,
+    RECHECK_SECS,
     RESERVE_SECS,
     UNAVAILABLE_TEXT,
     JoinApi,
@@ -220,49 +222,75 @@ async def test_call_start_in_time_stops_the_expiry():
     assert rig.slot.busy and rig.lk.calls("delete_room") == []
 
 
-async def test_15min_cap_checks_participants():
-    rig = Rig()
+async def _active(rig: Rig, participants) -> dict:
     data = (await rig.join()).json()
     assert rig.calls.call_started(data["call_id"], data["room"], "restaurant_order")
-    assert CAP_SECS == 15 * 60
-    rig.lk.participants = ["caller-x", "agent-y"]  # still on the call
-    await rig.clock.advance(CAP_SECS)
+    rig.lk.participants = participants
+    return data
+
+
+async def test_liveness_first_check_a_minute_after_the_call_starts():
+    """Review I2: the room is checked from about 60 s after call-start, then every 60 s."""
+    assert (FIRST_CHECK_SECS, RECHECK_SECS) == (60, 60)
+    rig = Rig()
+    data = await _active(rig, ["caller-x", "agent-y"])
+    await rig.clock.advance(59)
+    assert rig.lk.calls("list_participants") == []
+    await rig.clock.advance(1)
     assert [r.room for r in rig.lk.calls("list_participants")] == [data["room"]]
+    await rig.clock.advance(60)
+    assert len(rig.lk.calls("list_participants")) == 2 and rig.slot.busy
+
+
+@pytest.mark.parametrize("participants", [[], ["agent-AJ_1"], ["caller-x"], None],
+                         ids=["empty", "agent-alone", "no-agent", "room-gone"])
+async def test_two_empty_checks_in_a_row_free_the_slot(participants):
+    """No caller, no agent, or no room: the call is over though no call-end came (a crashed agent)."""
+    rig = Rig()
+    await _active(rig, participants)
+    await rig.clock.advance(FIRST_CHECK_SECS)
+    assert rig.slot.busy  # one empty answer is not enough (review M2)
+    await rig.clock.advance(RECHECK_SECS)
+    assert not rig.slot.busy and rig.calls.reservation is None
+
+
+async def test_a_brief_reconnect_does_not_free_the_slot():
+    rig = Rig()
+    await _active(rig, ["agent-y"])  # the caller's page is reconnecting
+    await rig.clock.advance(FIRST_CHECK_SECS)
+    rig.lk.participants = ["caller-x", "agent-y"]  # back
+    await rig.clock.advance(RECHECK_SECS)
+    rig.lk.participants = ["agent-y"]
+    await rig.clock.advance(RECHECK_SECS)
+    assert rig.slot.busy  # empty, in use, empty: never two in a row
+    await rig.clock.advance(RECHECK_SECS)
+    assert not rig.slot.busy
+
+
+async def test_a_call_in_use_keeps_the_slot_past_the_ceiling():
+    rig = Rig()
+    await _active(rig, ["caller-x", "agent-y"])
+    await rig.clock.advance(CEILING_SECS + 15 * 60)
     assert rig.slot.busy
-    rig.lk.participants = []  # everyone left but no call-end came (agent crashed)
+
+
+async def test_livekit_unreachable_keeps_the_slot_until_the_30_minute_ceiling():
+    assert CEILING_SECS == 30 * 60
+    rig = Rig()
+    await _active(rig, ["caller-x", "agent-y"])
+    rig.lk.fail["list_participants"] = OSError("down")
+    await rig.clock.advance(CEILING_SECS - 60)
+    assert rig.slot.busy  # unknown is not empty
     await rig.clock.advance(60)
     assert not rig.slot.busy and rig.calls.reservation is None
 
 
-async def test_15min_cap_releases_when_only_the_agent_is_left():
+async def test_a_call_end_stops_the_checks():
     rig = Rig()
-    data = (await rig.join()).json()
-    rig.calls.call_started(data["call_id"], data["room"], "restaurant_order")
-    rig.lk.participants = ["agent-AJ_1"]  # the caller is gone; an agent stuck alone in the room is no call
-    await rig.clock.advance(CAP_SECS)
-    assert not rig.slot.busy
-
-
-async def test_15min_cap_releases_when_the_room_is_gone():
-    rig = Rig()
-    data = (await rig.join()).json()
-    rig.calls.call_started(data["call_id"], data["room"], "restaurant_order")
-    rig.lk.participants = None  # not_found
-    await rig.clock.advance(CAP_SECS)
-    assert not rig.slot.busy
-
-
-async def test_15min_cap_keeps_the_slot_while_livekit_cannot_be_asked():
-    rig = Rig()
-    data = (await rig.join()).json()
-    rig.calls.call_started(data["call_id"], data["room"], "restaurant_order")
-    rig.lk.fail["list_participants"] = OSError("down")
-    await rig.clock.advance(CAP_SECS)
-    assert rig.slot.busy  # unknown is not empty: asked again a minute later
-    del rig.lk.fail["list_participants"]
-    rig.lk.participants = []
-    await rig.clock.advance(60)
-    assert not rig.slot.busy
+    data = await _active(rig, ["caller-x", "agent-y"])
+    assert rig.calls.call_ended(data["call_id"], data["room"])
+    await rig.clock.advance(10 * 60)
+    assert rig.lk.calls("list_participants") == []
 
 
 async def test_dispatch_metadata_carries_call_request():

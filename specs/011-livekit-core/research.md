@@ -127,14 +127,15 @@ wheels are re-checked by a linux x86_64 resolution in tasks.md (Stage 1 dependen
   (from a shutdown callback, always) to `http://127.0.0.1:<port>/internal/livekit/...` with header
   `X-Order-Agent-Token` (`ORDER_AGENT_INTERNAL_TOKEN` in `.env`). The web app's reservation wraps the existing
   `CALL_SLOT`: taken when the pass is issued; freed on call-end, if call-start does not arrive within 20 s
-  (the page's "agent did not join" time), or after a 15 min safety cap. `CallSlot` itself is unchanged, so the
+  (the page's "agent did not join" time), or by the liveness checks (review 2026-12-11: the room checked every 60 s from 60 s after call-start, two empty
+  answers in a row free it; 30 min ceiling only while LiveKit cannot be asked). `CallSlot` itself is unchanged, so the
   Pipecat `/start` guard sees LiveKit calls as busy and vice versa (FR-008).
 - **Rationale**: works the same against the local dev server and Cloud, offline, with no public endpoint. Decision 3
   of the spec already names a local callback.
 - **Alternatives**: LiveKit webhooks (`room_finished`, `participant_left`) via `WebhookReceiver`
   (`livekit-api: webhook.py:8`) — rejected: Cloud must reach a public HTTPS route that bypasses the login, and the
-  local dev server needs separate webhook config; polling `list_participants` (kept only as a check before the
-  15 min cap frees a slot).
+  local dev server needs separate webhook config; polling `list_participants` (kept as the safety net's liveness check behind
+  call-end).
 
 ## R10. Text-only mode and SC-001 on the new stack
 

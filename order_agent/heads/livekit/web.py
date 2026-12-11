@@ -5,8 +5,10 @@ CallReservation, research R7/R9).
 POST /api/livekit/join validates the call request with the job registry, takes the one shared CALL_SLOT (so a
 Pipecat call and a LiveKit call never overlap, FR-008), creates the call's room and the agent's dispatch, and hands
 the browser a 60 s join pass for that one room. The reservation keeps the slot until the agent reports the call's
-end; if the agent never says the call started (20 s) the slot is freed and the room deleted, and an active call is
-checked against the room's participants after 15 minutes, so a crashed agent cannot hold the slot for good.
+end; if the agent never says the call started (20 s) the slot is freed and the room deleted, and an active call's
+room is checked every minute from a minute after it started: two answers in a row with no room, no agent or no
+caller free the slot (one could be a page reconnecting), so a crashed agent cannot hold it. If LiveKit cannot be
+asked, the slot is freed 30 minutes after the call started.
 
 Plain ASGI callables (no FastAPI/Starlette import, as page_routes.py), and of LiveKit only livekit.api (the web
 app must not load the agent framework). The join pass and the LiveKit secret are never logged.
@@ -37,8 +39,10 @@ TOKEN_TTL = timedelta(seconds=60)
 ROOM_EMPTY_TIMEOUT_SECS = 30
 ROOM_MAX_PARTICIPANTS = 2  # the caller and the agent
 RESERVE_SECS = 20.0  # the page's "agent did not join" wait
-CAP_SECS = 15 * 60.0
+FIRST_CHECK_SECS = 60.0  # the room's first liveness check, after call-start
 RECHECK_SECS = 60.0
+EMPTY_CHECKS = 2  # empty answers in a row that end the call (one may be a brief reconnect)
+CEILING_SECS = 30 * 60.0  # when LiveKit cannot be asked, the slot is freed this long after call-start
 UNAVAILABLE_TEXT = "The call service is unavailable right now. Please try again later."
 TOO_LARGE_TEXT = "Request too large."
 
@@ -183,7 +187,7 @@ class LiveKitCalls:
         current.state = "active"
         current.started_at = self._now()
         logger.info(f"LiveKit call {call_id} started")
-        self._start_timer(self._cap(current))
+        self._start_timer(self._watch(current))
         return True
 
     def call_ended(self, call_id: str, room: str) -> bool:
@@ -210,35 +214,50 @@ class LiveKitCalls:
             self._clear(reservation)
             await self._delete_room(reservation.room)
 
-    async def _cap(self, reservation: CallReservation) -> None:
-        await self._sleep(CAP_SECS)
-        while self.reservation is reservation:
-            if await self._room_empty(reservation.room):
-                logger.warning(f"LiveKit call {reservation.call_id}: no call-end and no caller in the room; slot released")
-                self._timer = None
-                self._clear(reservation)
+    async def _watch(self, reservation: CallReservation) -> None:
+        """The active call's liveness checks (the safety net behind call-end)."""
+        elapsed, empties, wait = 0.0, 0, FIRST_CHECK_SECS
+        while True:
+            await self._sleep(wait)
+            elapsed += wait
+            wait = RECHECK_SECS
+            if self.reservation is not reservation:
                 return
-            await self._sleep(RECHECK_SECS)
+            state = await self._room_state(reservation.room)
+            if self.reservation is not reservation:
+                return
+            empties = empties + 1 if state == "empty" else 0
+            if empties >= EMPTY_CHECKS:
+                logger.warning(f"LiveKit call {reservation.call_id}: no call-end and the room has no call; slot released")
+            elif state == "unknown" and elapsed >= CEILING_SECS:
+                logger.warning(f"LiveKit call {reservation.call_id}: LiveKit cannot be asked and the call started "
+                               f"{CEILING_SECS / 60:.0f} minutes ago; slot released")
+            else:
+                continue
+            self._timer = None
+            self._clear(reservation)
+            return
 
-    async def _room_empty(self, room: str) -> bool:
-        """True when the room is gone or has no caller in it (an agent left alone is no call); False while in use or
-        when LiveKit cannot be asked."""
+    async def _room_state(self, room: str) -> Literal["in_use", "empty", "unknown"]:
+        """empty: the room is gone, or has no agent or no caller in it; in_use: both are there; unknown: LiveKit
+        cannot be asked."""
         try:
             lk = self._api_factory(self.settings())
         except Exception as exc:
             logger.warning(f"LiveKit not asked about room ({type(exc).__name__})")
-            return False
+            return "unknown"
         try:
             found = await lk.room.list_participants(api.ListParticipantsRequest(room=room))
-            return not any(p.kind != api.ParticipantInfo.Kind.AGENT for p in found.participants)
+            kinds = [p.kind == api.ParticipantInfo.Kind.AGENT for p in found.participants]
+            return "in_use" if any(kinds) and not all(kinds) else "empty"
         except api.ServerError as exc:
             if exc.code == api.ServerErrorCode.NOT_FOUND:
-                return True
+                return "empty"
             logger.warning(f"LiveKit room check failed ({exc.code})")
-            return False
+            return "unknown"
         except Exception as exc:
             logger.warning(f"LiveKit room check failed ({type(exc).__name__})")
-            return False
+            return "unknown"
         finally:
             await lk.aclose()
 

@@ -98,7 +98,7 @@ API (`session`, `brief`, `instructions`, `perform`, `restaurant_spoke`, `*_goodb
 idle --pass issued (slot acquired)--> reserved
 reserved --call-start (matching call_id)--> active
 reserved --20 s without call-start--> idle (slot released, room deleted)
-active --call-end | 15 min cap (room gone)--> idle (slot released)
+active --call-end | two empty room checks in a row (60 s apart, from 60 s) | 30 min with LiveKit unreachable--> idle (slot released)
 ```
 
 ## HelpLineReport (`jobs/help_line/report.py`, Stage 2)
