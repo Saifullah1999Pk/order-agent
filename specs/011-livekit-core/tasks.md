@@ -527,12 +527,12 @@ behind the same login. Scripts stay in `../oracle-tools/` beside the repo (never
   FR-004 as clarified (analysis I2): the caller ends the call by saying goodbye, then the agent says one closing line
   and calls `end_call` (outcome `answered`); a caller who hangs up first gives `call_dropped` with the lookups kept.
 
-- [ ] T079 [US2] Write failing tests `tests/test_help_line_guard.py`
+- [x] T079 [US2] Write failing tests `tests/test_help_line_guard.py`
   - `test_sentence_with_file_price_kept`, `test_sentence_with_unknown_amount_dropped_and_logged`,
     `test_fee_and_minimum_amounts_kept`, `test_sentence_without_amount_kept`, `test_spoken_number_words_checked`
     ("nine hundred rupees" via `model/spoken_numbers.py`).
 
-- [ ] T080 [US2] Implement `order_agent/jobs/help_line/guard.py` (the job's `spoken_text` hook, spec Decision 4).
+- [x] T080 [US2] Implement `order_agent/jobs/help_line/guard.py` (the job's `spoken_text` hook, spec Decision 4).
 
 - [ ] T081 [US2] Write failing tests `tests/test_help_line_job.py`
   - `test_role_answering_and_no_opening`, `test_instructions_ground_answers_in_lookups`, `test_report_shape`,
