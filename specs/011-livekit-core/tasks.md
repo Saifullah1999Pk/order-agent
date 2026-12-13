@@ -510,12 +510,12 @@ behind the same login. Scripts stay in `../oracle-tools/` beside the repo (never
     route `write_report` through the job. Keep the `write_report` call inside `controller/session.py` so existing
     monkeypatches still work. Zero behaviour change for the restaurant job (parity snapshot unchanged).
 
-- [ ] T075 [P] [US2] Write failing tests `tests/test_menu_lookup.py`
+- [x] T075 [P] [US2] Write failing tests `tests/test_menu_lookup.py`
   - `test_lookup_exact_dish_returns_file_price` (malai boti → Decimal from `restaurants/bundu_khan.yaml`),
     `test_lookup_uses_matching_normalise_for_names`, `test_lookup_missing_dish_not_found_and_no_price`,
     `test_lookup_section_lists_items` ("What BBQ do you have?"), `test_file_amounts_include_fee_and_minimum`.
 
-- [ ] T076 [P] [US2] Implement `order_agent/model/menu_lookup.py` (pure; results per data-model.md `Lookup.query`,
+- [x] T076 [P] [US2] Implement `order_agent/model/menu_lookup.py` (pure; results per data-model.md `Lookup.query`,
   `Lookup.found`, `Lookup.item`, `Lookup.price_pkr`).
 
 - [ ] T077 [US2] Write failing tests `tests/test_help_line_tools.py`
