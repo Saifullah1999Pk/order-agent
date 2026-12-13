@@ -212,6 +212,8 @@ def _closed(state: str, what: str) -> ToolResult:
 # Menu mode (a goal instead of a fixed list): the cart tools wait for an accepted plan_order.
 PLAN_FIRST = "Refused: Make a plan first: ask what they have, then call plan_order."
 FIXED_ORDER = "Refused: Your order is already fixed by your brief."
+SAME_PLAN_REFUSAL = ("You got this same refusal before. Ask the restaurant to confirm the exact dish name, then plan with the "
+                     "name they say.")
 MENU_OVER_BUDGET = "Refused: That is over your budget"  # how a menu-mode over-budget refusal starts (_replan_text)
 # Live call 20261210-121424: a corrected price over budget said to re-plan, and the agent gave up instead.
 REPLAN_BEFORE_GIVING_UP = ("Refused: call plan_order again with cheaper items the restaurant offered before giving up; "
@@ -244,6 +246,7 @@ class OrderSession:
         self._quote_conflict_noted = False  # an over-budget price next to a total within budget: asked once (2026-12-04)
         self._menu = HeardMenu()  # menu mode: the dishes the restaurant offered or affirmed (fed by hear / agent_said)
         self._planned = False  # menu mode: plan_order has been accepted, so brief.wanted is the plan
+        self._last_plan_refusal: str | None = None  # menu mode: the previous plan_order's refusal, for the loop guard
         self._replan_refused = False  # menu mode: ending over budget without a re-plan was refused (once per call)
         self._price_asks: list[tuple[int, frozenset[str]]] = []  # menu mode: (restaurant lines heard, words) per price question
         self._price_unclear: dict[frozenset[str], set[int]] = {}  # menu mode: item -> restaurant replies its price was unclear in
@@ -858,8 +861,11 @@ class OrderSession:
                                minimum=self.minimum_order_pkr,
                                unknown=self._unknown_charges() if self._listen else None,  # live calls: prices and fees first
                                give_up=END_OVER_BUDGET, unclear=self._unclear_price)
+        repeated, self._last_plan_refusal = refusal is not None and refusal == self._last_plan_refusal, refusal
         if refusal:
-            return ToolResult(False, refusal)
+            # The same refusal twice in a row: the agent is looping (scored run 20261213-161822 menu_sold_out_replan:
+            # one refusal 13 times, until the LLM failed for good).
+            return ToolResult(False, refusal + (f" {SAME_PLAN_REFUSAL}" if repeated else ""))
         before = {normalise(ln.item): ln.quantity for ln in self.brief.wanted}  # the previous plan, if any
         was_line = {id(item): normalise(item.line_item) for item in self.items}
         self.brief = self.brief.model_copy(update={"wanted": [

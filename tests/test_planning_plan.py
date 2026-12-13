@@ -352,3 +352,23 @@ def test_menu_avoid_whole_word_still_hits(make_brief):
 def test_fixed_mode_avoid_is_whole_words_only(make_brief):
     brief = make_brief(wanted=[WantedLine(item="walnut brownie", quantity=1)], never=["nuts"])
     assert OrderSession(brief, NOW).add_item("walnut brownie", 1, Decimal("400")).ok
+
+
+SAME_REFUSAL = ("You got this same refusal before. Ask the restaurant to confirm the exact dish name, then plan with the "
+                "name they say.")
+
+
+def test_same_refusal_twice_in_a_row_says_to_confirm_the_name(make_brief):
+    s = _menu_session(make_brief)
+    first = s.plan_order([PlanLine("chicken tikka", 1)])
+    assert not first.ok and SAME_REFUSAL not in first.message
+    second = s.plan_order([PlanLine("chicken tikka", 1)])
+    assert not second.ok and second.message == first.message + " " + SAME_REFUSAL
+    other = s.plan_order([PlanLine("mutton karahi", 1)])
+    assert not other.ok and SAME_REFUSAL not in other.message
+
+
+def test_same_refusal_note_not_in_fixed_mode(brief):
+    s = OrderSession(brief, NOW)
+    first = s.plan_order([PlanLine("naan", 1)])
+    assert s.plan_order([PlanLine("naan", 1)]).message == first.message
