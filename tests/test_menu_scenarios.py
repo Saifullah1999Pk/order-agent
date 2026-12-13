@@ -327,4 +327,4 @@ def test_bundu_khan_judges_know_a_half_karahi_feeds_two():
 
     for name in ("menu_bundu_khan", "menu_sold_out_replan"):
         text = Path(f"evals/scenarios/{name}.yaml").read_text(encoding="utf-8")
-        assert "a half karahi feeds 2 people; a full karahi feeds 4" in text
+        assert "a karahi is not required; if a karahi is ordered, a half karahi feeds 2 people and a full karahi feeds 4" in text
