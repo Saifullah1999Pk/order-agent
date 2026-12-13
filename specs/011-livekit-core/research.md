@@ -271,3 +271,6 @@ and when it is immediate (`tests/test_livekit_agent.py::test_okay_plays_before_f
 the same priority only after the tools finish (`voice/agent_activity.py:4628-4630`); the speech queue is ordered by
 priority, then time (`voice/agent_activity.py:2209-2213`). The "Okay." is not in the chat context or the transcript,
 and `ORDER_AGENT_ACK=off` disables it (the policy is not asked), as on the Pipecat head. `with_filler` was not needed.
+
+
+**O2 outcome (2026-12-13):** resolved. `run_suite.py --stack livekit --only happy_path` (evals/results/20261213-161542) called add_item, set_fees, set_minimum_order and confirm_order through LiveKit's Google plugin with gemini-3.5-flash-lite and placed the order at the quoted total; no fallback model needed.

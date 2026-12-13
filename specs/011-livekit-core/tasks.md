@@ -413,7 +413,7 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
     `uv run python -m order_agent.heads.livekit dev`; `RUN_LIVE=1 uv run pytest tests/live/test_livekit_devserver.py -q`
     all pass; open `http://localhost:7860/livekit` and confirm the page loads, joins and plays the opening line.
 
-- [ ] T062 [US1] [QUOTA] Open item O2: one text-mode scenario first:
+- [x] T062 [US1] [QUOTA] Open item O2: one text-mode scenario first (2026-12-13, evals/results/20261213-161542: tool calling works through the LiveKit Google plugin; ordered at the quoted 2100; scored restaurant_error because the simulator said no delivery fee against its menu's 150):
   `uv run python run_suite.py --stack livekit --only happy_path --attempts 1`
   - Pass → T063. Fail on tool calling (thought signatures, developer role): switch to the fallback model
     `gemini-2.5-flash` through the existing `pick_model` probe/fallback and rerun once; if that fails too, stop
