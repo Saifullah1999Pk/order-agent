@@ -518,11 +518,11 @@ behind the same login. Scripts stay in `../oracle-tools/` beside the repo (never
 - [x] T076 [P] [US2] Implement `order_agent/model/menu_lookup.py` (pure; results per data-model.md `Lookup.query`,
   `Lookup.found`, `Lookup.item`, `Lookup.price_pkr`).
 
-- [ ] T077 [US2] Write failing tests `tests/test_help_line_tools.py`
+- [x] T077 [US2] Write failing tests `tests/test_help_line_tools.py`
   - `test_lookup_menu_spec_schema`, `test_dispatch_lookup_records_lookup`, `test_dispatch_unknown_tool_is_refusal`,
     `test_dispatch_never_raises_on_bad_args`, `test_end_call_after_goodbye_sets_end_answered`.
 
-- [ ] T078 [US2] Implement `order_agent/jobs/help_line/{__init__,tools}.py` (`lookup_menu` and `end_call` specs and
+- [x] T078 [US2] Implement `order_agent/jobs/help_line/{__init__,tools}.py` (`lookup_menu` and `end_call` specs and
   dispatch; `ToolOutcome.end` per data-model.md `ToolOutcome.end` with outcome `answered`; `Lookup.at` set per lookup).
   FR-004 as clarified (analysis I2): the caller ends the call by saying goodbye, then the agent says one closing line
   and calls `end_call` (outcome `answered`); a caller who hangs up first gives `call_dropped` with the lookups kept.
