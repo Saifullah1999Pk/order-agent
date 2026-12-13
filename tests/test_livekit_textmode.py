@@ -262,3 +262,53 @@ async def test_textsim_closes_the_text_call_once(tmp_path, monkeypatch):
     assert await livekit_textsim.run(args) == 0
     assert closes == [True]
     assert json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))["succeeded"] is True
+
+
+async def test_scripted_caller_lines_mode(tmp_path, monkeypatch):
+    """T084: the harness plays fixed caller lines for a chosen job and choice (no persona, no judge), then the job's
+    report is written into --out with conversation.json, eval.log and result.json."""
+    import argparse
+
+    import pytest
+
+    import livekit_textsim
+    from order_agent.config import Settings
+    from order_agent.jobs.help_line.report import HelpLineReport
+
+    fake = ScriptedLLM([
+        (0, [call("lookup_menu", {"query": "BBQ"})]), (0, [text("We have chicken tikka and malai boti.")]),
+        (0, [call("lookup_menu", {"query": "malai boti"})]), (0, [text("Malai boti is 790 rupees.")]),
+        (0, [call("lookup_menu", {"query": "sushi"})]), (0, [text("Sorry, sushi is not on the menu.")]),
+        (0, [text("Thank you for calling Bundu Khan. Goodbye."), call("end_call", {"reason": "the caller said goodbye"})]),
+    ])
+
+    async def fake_model(settings):
+        return "gemini-test"
+
+    monkeypatch.setattr("order_agent.config.load_settings", lambda: Settings())
+    monkeypatch.setattr("order_agent.heads.livekit.session_factory.choose_model", fake_model)
+    monkeypatch.setattr("order_agent.heads.livekit.session_factory.build_llm", lambda settings, model: fake)
+    lines = "What BBQ do you have?|How much is the malai boti?|Do you have sushi?|Thanks, bye"
+    args = livekit_textsim.build_parser().parse_args(
+        ["--job", "help_line", "--choice", "bundu_khan", "--caller-lines", lines, "--out", str(tmp_path)])
+    assert await livekit_textsim.run(args) == 0
+
+    [path] = sorted(tmp_path.glob("[0-9]*-[0-9]*.json"))
+    report = HelpLineReport.model_validate_json(path.read_text(encoding="utf-8"))
+    assert report.outcome == "answered" and report.restaurant_id == "bundu_khan"
+    assert [lk.query for lk in report.lookups] == ["BBQ", "malai boti", "sushi"]
+    result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+    assert (result["job"], result["choice"], result["ended_by"]) == ("help_line", "bundu_khan", "bot")
+    assert (result["outcome"], result["report"], result["error"]) == ("answered", path.name, None)
+    conversation = json.loads((tmp_path / "conversation.json").read_text(encoding="utf-8"))
+    assert [m["content"] for m in conversation if m["role"] == "user"] == lines.split("|")
+    log = (tmp_path / "eval.log").read_text(encoding="utf-8")
+    assert "caller: 'What BBQ do you have?'" in log and "bot: 'Malai boti is 790 rupees.'" in log
+
+    parser = livekit_textsim.build_parser()
+    for bad in (["--out", "x"], ["--caller-lines", "Hi", "--out", "x"], ["--scenario", "s.yaml"],
+                ["--scenario", "s.yaml", "--caller-lines", "Hi", "--choice", "bundu_khan", "--out", "x"]):
+        with pytest.raises(SystemExit):
+            parser.parse_args(bad)
+    assert isinstance(parser.parse_args(["--scenario", "s.yaml", "--out", "x"]), argparse.Namespace)
+    assert parser.parse_args(["--job", "help_line", "--choice", "bundu_khan", "--caller-lines", "Hi"]).out is None

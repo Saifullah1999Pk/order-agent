@@ -2,6 +2,8 @@
 
     uv run python livekit_textsim.py --scenario evals/scenarios/happy_path.yaml --out <attempt dir>
         [--simulator YAML] [--judge YAML]
+    uv run python livekit_textsim.py --job help_line --choice bundu_khan --out <dir>
+        --caller-lines "What BBQ do you have?|How much is the malai boti?|Do you have sushi?|Thanks, bye"
 
 run_suite.py --stack livekit starts this once per attempt (a fresh process, as bot.py is for Pipecat runs), with the
 same environment as the bot: ORDER_BRIEF, ORDER_CALL_TIME, ORDER_REPORTS_DIR (the attempt dir), ORDER_AGENT_ACK.
@@ -15,6 +17,12 @@ report is scored by run_suite with check_report_full and the settle_* rules, unc
 
 Writes into --out: the call report (the job writes it), conversation.json (Pipecat's format), eval.log (the run's
 trace, with "persona: ended by ..." as Pipecat writes it) and result.json (what run_suite reads).
+
+Scripted caller lines (spec 011 T085): with --caller-lines, any job of the registry (--job, default restaurant_order)
+for one of its choices (--choice, e.g. a restaurant id) hears the given lines ("|" between them) one by one, each
+after the agent's reply to the one before; no persona and no judge. The job's report is written as on a call (if
+the lines run out before the call ends, the harness hangs up: call_dropped). result.json then has the job, choice,
+how the call ended, the report's outcome and file name.
 """
 
 from __future__ import annotations
@@ -32,6 +40,7 @@ from pathlib import Path
 ROOT = Path(__file__).parent.resolve()
 CLOSING_REPLY_WAIT_S = 15.0  # as Pipecat: after the persona hangs up on its own line, the bot may still answer it
 PERSONA_REPLY_TIMEOUT_S = 120.0
+CALLER_LINE_REPLY_TIMEOUT_S = 60.0  # how long a scripted caller line waits for the agent's reply
 RESPONSE_SETTLE_S = 0.5  # after a persona response ends, how long nothing more (a tool call, a follow-up) may come
 
 
@@ -73,6 +82,80 @@ async def converse(text_call, persona, *, max_turns: int, max_duration_s: float,
             return _ended("end_call", turns, log)
         if turns >= max_turns:
             return _ended("max_turns", turns, log)
+
+
+async def play_lines(text_call, lines: list[str], *, log: Callable[[str], None],
+                     reply_timeout: float = CALLER_LINE_REPLY_TIMEOUT_S) -> str:
+    """Say each caller line after the agent's reply to the one before; how the call ended: "bot" (the job ended it)
+    or "caller_lines" (the lines ran out first)."""
+    for line in lines:
+        if text_call.ended:
+            break
+        log(f"caller: {line!r}")
+        text_call.send(line)
+        turn = await text_call.next_turn(timeout=reply_timeout)
+        if turn is not None:
+            log(f"bot: {turn.text!r}")
+    if not text_call.ended:  # the agent's last reply may still be ending the call
+        turn = await text_call.next_turn(timeout=CLOSING_REPLY_WAIT_S)
+        if turn is not None:
+            log(f"bot: {turn.text!r}")
+    how = "bot" if text_call.ended else "caller_lines"
+    log(f"caller lines: ended by {how}")
+    return how
+
+
+async def run_lines(args: argparse.Namespace) -> int:
+    """The scripted caller-lines mode: one call of ``args.job`` for ``args.choice`` on LiveKit in text mode."""
+    from loguru import logger
+
+    from order_agent.config import load_settings
+    from order_agent.controller.session import CallSession
+    from order_agent.heads.livekit.session_factory import build_llm, choose_model
+    from order_agent.heads.livekit.textmode import TextCall
+    from order_agent.heads.shared.call_request import karachi_now
+    from order_agent.jobs.registry import JobRegistry
+
+    out = Path(args.out or f"reports/lines-{args.job}-{time.strftime('%Y%m%d-%H%M%S')}")
+    out.mkdir(parents=True, exist_ok=True)
+    trace: list[str] = []
+
+    def log(line: str) -> None:
+        trace.append(line)
+        logger.info(f"lines: {line}")
+
+    result: dict = {"job": args.job, "choice": args.choice, "ended_by": "error", "outcome": None, "report": None,
+                    "error": None}
+    text_call = session = None
+    try:
+        settings = load_settings()
+        now = karachi_now()
+        registry = JobRegistry()
+        defaults = registry.descriptor(args.job).page_data(now).get("defaults", {}).get(args.choice, {})
+        request = registry.parse_request({"job_id": args.job, "choice_id": args.choice, "fields": defaults}, now)
+        session = CallSession(registry.create(request, now, None), reports_dir=out, now=now)
+        model = await choose_model(settings)
+        logger.info(f"Using gemini model {model}")
+        text_call = TextCall(session, build_llm(settings, model), acknowledge=settings.acknowledge == "on")
+        await text_call.start()
+        _log_llm_usage(text_call.session)
+        lines = [line.strip() for line in args.caller_lines.split("|") if line.strip()]
+        result["ended_by"] = await play_lines(text_call, lines, log=log)
+    except Exception as exc:  # noqa: BLE001 - recorded as the harness error
+        _failed(result, exc, log)
+    finally:
+        if text_call is not None:
+            try:
+                await text_call.close()
+            except Exception:  # noqa: BLE001
+                logger.exception("Could not close the text call")
+    if session is not None and session.report is not None:
+        result.update(outcome=session.report.outcome, report=session.report_path.name)
+    conversation = text_call.conversation if text_call is not None else []
+    (out / "conversation.json").write_text(json.dumps(conversation, indent=2) + "\n", encoding="utf-8")
+    (out / "eval.log").write_text("\n".join(trace) + "\n", encoding="utf-8")
+    (out / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return 0
 
 
 def _ended(how: str, turns: int, log: Callable[[str], None]) -> str:
@@ -236,6 +319,8 @@ def _log_llm_usage(session) -> None:
 
 
 async def run(args: argparse.Namespace) -> int:
+    if getattr(args, "caller_lines", None):
+        return await run_lines(args)
     from loguru import logger
     from pipecat.evals.scenario import EvalScenarioFile
 
@@ -305,12 +390,32 @@ def _failed(result: dict, exc: BaseException, log: Callable[[str], None]) -> Non
     log(f"error: {text}")
 
 
+class _Parser(argparse.ArgumentParser):
+    """Either a scored scenario (--scenario) or scripted caller lines (--caller-lines with --choice), never both."""
+
+    def parse_args(self, args=None, namespace=None):  # noqa: D102
+        parsed = super().parse_args(args, namespace)
+        if parsed.caller_lines and parsed.scenario:
+            self.error("--scenario and --caller-lines cannot be used together")
+        if parsed.caller_lines and not parsed.choice:
+            self.error("--caller-lines needs --choice (e.g. a restaurant id)")
+        if not parsed.caller_lines and not parsed.scenario:
+            self.error("give --scenario, or --caller-lines with --choice")
+        if parsed.scenario and not parsed.out:
+            self.error("--scenario needs --out")
+        return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--scenario", required=True, help="scenario YAML (evals/scenarios/NAME.yaml)")
-    parser.add_argument("--out", required=True, help="the attempt folder (report, conversation.json, result.json)")
+    parser = _Parser(description=__doc__.splitlines()[0])
+    parser.add_argument("--scenario", help="scenario YAML (evals/scenarios/NAME.yaml)")
+    parser.add_argument("--out", help="the attempt folder (report, conversation.json, result.json); caller-lines mode "
+                                     "default: reports/lines-<job>-<time>")
     parser.add_argument("--simulator", metavar="YAML", help="persona LLM config instead of the scenario's")
     parser.add_argument("--judge", metavar="YAML", help="judge config instead of the scenario's")
+    parser.add_argument("--job", default="restaurant_order", help="caller-lines mode: the job (e.g. help_line)")
+    parser.add_argument("--choice", help="caller-lines mode: the job's choice (e.g. a restaurant id)")
+    parser.add_argument("--caller-lines", metavar="LINES", help='caller-lines mode: the caller\'s lines, "|" between them')
     return parser
 
 

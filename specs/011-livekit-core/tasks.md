@@ -552,10 +552,10 @@ behind the same login. Scripts stay in `../oracle-tools/` beside the repo (never
     `test_invented_price_sentence_blocked_and_not_spoken`. Expected green with no head change; a failure that needs a
     head change is a Stage 1 defect: fix it in its own commit and say plainly in the PR that SC-004 then needed a fix.
 
-- [ ] T084 [US2] Write failing test `tests/test_livekit_textmode.py::test_scripted_caller_lines_mode` (the harness
+- [x] T084 [US2] Write failing test `tests/test_livekit_textmode.py::test_scripted_caller_lines_mode` (the harness
   plays fixed caller lines for a chosen job and choice, then writes the job's report).
 
-- [ ] T085 [US2] Add `--job`, `--choice` and `--caller-lines` to the harness `livekit_textsim.py` (harness, not core)
+- [x] T085 [US2] Add `--job`, `--choice` and `--caller-lines` to the harness `livekit_textsim.py` (harness, not core)
   so the T084 test passes.
 
 - [ ] T086 [US2] SC-004 diff check: `git diff <Stage 1 merge>..HEAD --stat -- order_agent/controller order_agent/heads`

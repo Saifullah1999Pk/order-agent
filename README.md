@@ -354,7 +354,7 @@ The endpoints are described in [specs/001-headless-mvc/contracts/http-api.md](sp
 ```
 bot.py                 entry point: starts the voice agent (wiring only)
 run_suite.py           entry point: eval runner (pass@3, report checks, quota handling, --rescore, --stack livekit)
-livekit_textsim.py     one text-mode attempt on the LiveKit stack (Pipecat's persona and judge), run by run_suite
+livekit_textsim.py     one text-mode attempt on the LiveKit stack (Pipecat's persona and judge), run by run_suite; or any job with scripted caller lines (--job, --choice, --caller-lines)
 replay_calls.py        dev tool: replay saved calls through two versions of the rules (offline)
 replay_noise.py        dev tool: replay saved calls with speech-to-text-like noise (offline)
 turn_test.py           dev tool: single-turn tests against the bot's real LLM (tests/live, RUN_LIVE=1)
