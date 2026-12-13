@@ -558,7 +558,7 @@ behind the same login. Scripts stay in `../oracle-tools/` beside the repo (never
 - [x] T085 [US2] Add `--job`, `--choice` and `--caller-lines` to the harness `livekit_textsim.py` (harness, not core)
   so the T084 test passes.
 
-- [ ] T086 [US2] SC-004 diff check: `git diff <Stage 1 merge>..HEAD --stat -- order_agent/controller order_agent/heads`
+- [x] T086 [US2] SC-004 diff check: `git diff <Stage 1 merge>..HEAD --stat -- order_agent/controller order_agent/heads`
   is empty; the diff has only `order_agent/jobs/help_line/`, `order_agent/model/menu_lookup.py`,
   `order_agent/jobs/registry.py`, `livekit_textsim.py` and tests.
 
