@@ -71,6 +71,11 @@ def _unbracketed(name: str) -> frozenset[str]:
     return normalise(re.sub(r"\([^)]*\)", " ", name))
 
 
+def _without_last_word(name: str) -> frozenset[str]:
+    words = re.sub(r"\([^)]*\)", " ", name).split()
+    return normalise(" ".join(words[:-1]))
+
+
 def _menu_hit(menu: dict, name: str, loose: bool = False):
     """(menu name, value) for a recorded item name, else None. Exact word-set match first. With loose (menu-mode
     briefs only): a recorded name without brackets also matches the one menu item that equals it once the menu
@@ -82,7 +87,12 @@ def _menu_hit(menu: dict, name: str, loose: bool = False):
         return None
     target = normalise(name)
     near = [(k, v) for k, v in menu.items() if target and _unbracketed(k) == target]
-    return near[0] if len(near) == 1 else None
+    if near:
+        return near[0] if len(near) == 1 else None
+    # The restaurant read the menu by section ("Cookies: chocolate chip ..."), so the section noun may be left off
+    # ("chocolate chip" for "chocolate chip cookie"). Only when exactly one menu item is that name plus one word.
+    short = [(k, v) for k, v in menu.items() if target and _without_last_word(k) == target]
+    return short[0] if len(short) == 1 else None
 
 
 def _has_unpriced(report: CallReport) -> bool:
