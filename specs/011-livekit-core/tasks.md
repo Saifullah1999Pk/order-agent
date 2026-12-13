@@ -545,7 +545,7 @@ behind the same login. Scripts stay in `../oracle-tools/` beside the repo (never
     `HelpLineReport.lookups`, `HelpLineReport.blocked_sentences`, `HelpLineReport.transcript`,
     `HelpLineReport.started_at`, `HelpLineReport.ended_at`.
 
-- [ ] T083 [US2] Write tests `tests/test_help_line_livekit.py` (text-mode session, scripted fake LLM, existing head
+- [x] T083 [US2] Write tests `tests/test_help_line_livekit.py` (text-mode session, scripted fake LLM, existing head
   only)
   - `test_caller_speaks_first_and_agent_waits`, `test_price_answer_comes_from_lookup_tool`,
     `test_unknown_dish_is_not_on_menu_without_price`, `test_goodbye_ends_call_and_report_lists_three_lookups`,
