@@ -459,7 +459,7 @@ scored suite (SC-001) and Saif's four scripted live calls (SC-002).
 **Goal**: the new page runs on the Oracle trial server (x86_64, AMD EPYC, VM.Standard.E5.Flex, 4 vCPU, 16 GB)
 behind the same login. Scripts stay in `../oracle-tools/` beside the repo (never committed).
 
-- [ ] T068 [US1] Edit `../oracle-tools/setup.sh` locally (outside the repo)
+- [x] T068 [US1] Edit `../oracle-tools/setup.sh` locally (outside the repo)
   - Fix the header comment (it says Ampere A1/ARM; the server is x86_64 AMD EPYC, VM.Standard.E5.Flex);
     check that `.env` has `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and generate
     `ORDER_AGENT_INTERNAL_TOKEN` if missing (never echo values); add a second systemd unit `order-agent-livekit.service`
@@ -468,7 +468,7 @@ behind the same login. Scripts stay in `../oracle-tools/` beside the repo (never
     Caddy unchanged (`/livekit` and `/api/livekit/*` sit behind the existing login; `/internal/livekit/*` refuses
     proxied requests, contracts/agent-callbacks.md).
 
-- [ ] T069 [US1] Update `../oracle-tools/deployment.md` (x86 trial server instead of Ampere
+- [x] T069 [US1] Update `../oracle-tools/deployment.md` (x86 trial server instead of Ampere
   A1; the second service; the LiveKit variables by name only) and verify: `bash -n setup.sh` passes; no secret value in
   either file; `git status --short` in the repo shows nothing from `oracle-tools/`.
 
