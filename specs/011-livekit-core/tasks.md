@@ -534,12 +534,12 @@ behind the same login. Scripts stay in `../oracle-tools/` beside the repo (never
 
 - [x] T080 [US2] Implement `order_agent/jobs/help_line/guard.py` (the job's `spoken_text` hook, spec Decision 4).
 
-- [ ] T081 [US2] Write failing tests `tests/test_help_line_job.py`
+- [x] T081 [US2] Write failing tests `tests/test_help_line_job.py`
   - `test_role_answering_and_no_opening`, `test_instructions_ground_answers_in_lookups`, `test_report_shape`,
     `test_dropped_report_keeps_lookups`, `test_result_message_lists_lookups_in_contract_shape`,
     `test_registry_lists_help_line_with_empty_fields_and_menu_choices`, `test_help_line_imports_no_framework`.
 
-- [ ] T082 [US2] Implement `order_agent/jobs/help_line/{job,report}.py` and the registry entry in `order_agent/jobs/registry.py`
+- [x] T082 [US2] Implement `order_agent/jobs/help_line/{job,report}.py` and the registry entry in `order_agent/jobs/registry.py`
   - `HelpLineJob` per data-model.md `Job.role` (`answering`), `Job.opening` (`None`), `Job.spoken_text`;
     `HelpLineReport` per `HelpLineReport.outcome`, `HelpLineReport.reason`, `HelpLineReport.restaurant_id`,
     `HelpLineReport.lookups`, `HelpLineReport.blocked_sentences`, `HelpLineReport.transcript`,

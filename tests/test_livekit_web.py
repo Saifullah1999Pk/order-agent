@@ -38,7 +38,7 @@ def test_jobs_api_matches_page_data_contract():
     assert response.headers["content-type"].startswith("application/json")
     jobs = response.json()
     assert jobs == JobRegistry(RESTAURANTS).page_data(_noon())
-    assert [j["job_id"] for j in jobs] == ["restaurant_order"]
+    assert [j["job_id"] for j in jobs] == ["restaurant_order", "help_line"]  # Stage 2 (T082) adds the help line
     for job in jobs:
         assert set(job) == {"job_id", "title", "help", "choices", "fields", "defaults"}
         assert job["choices"]
@@ -55,7 +55,8 @@ def test_jobs_api_matches_page_data_contract():
             assert field["type"] in {"text", "number", "list", "time"}
         for defaults in job["defaults"].values():
             assert set(defaults) == {f["name"] for f in job["fields"]}
-            assert isinstance(defaults["budget_pkr"], str)
+            if job["job_id"] == "restaurant_order":  # Stage 2 (T082): the help line has no fields
+                assert isinstance(defaults["budget_pkr"], str)
 
 
 def test_jobs_api_field_limits_equal_the_server_validators():

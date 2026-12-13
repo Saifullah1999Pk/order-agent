@@ -23,14 +23,14 @@ def _body(**over) -> dict:
 def test_registry_lists_restaurant_order():
     registry = JobRegistry(RESTAURANTS)
     descriptors = registry.descriptors()
-    assert [d.job_id for d in descriptors] == ["restaurant_order"]
+    assert [d.job_id for d in descriptors] == ["restaurant_order", "help_line"]  # Stage 2 (T082) adds the help line
     assert isinstance(descriptors[0], JobDescriptor)
     assert descriptors[0].title == "Order from a restaurant"
     assert registry.descriptor("restaurant_order") is descriptors[0]
 
 
 def test_restaurant_page_data_matches_contract():
-    [entry] = JobRegistry(RESTAURANTS).page_data(NOW)
+    entry = JobRegistry(RESTAURANTS).page_data(NOW)[0]  # Stage 2 (T082) adds the help line after it
     assert set(entry) == {"job_id", "title", "help", "choices", "fields", "defaults"}
     assert (entry["job_id"], entry["title"]) == ("restaurant_order", "Order from a restaurant")
     assert entry["help"] == "You play the restaurant. The agent calls to order."

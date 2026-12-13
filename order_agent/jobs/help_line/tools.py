@@ -12,12 +12,11 @@ from datetime import datetime
 
 from order_agent.controller.tools import ToolOutcome
 from order_agent.controller.toolspecs import ToolSpec
-from order_agent.jobs.help_line.report import Lookup
+from order_agent.jobs.help_line.report import ANSWERED, Lookup
 from order_agent.model.menu_lookup import MenuLookup, lookup
 from order_agent.model.restaurant import Restaurant
 
 MAX_QUERY = 200
-ANSWERED = "answered"
 
 LOOKUP_MENU_SPEC = ToolSpec(
     name="lookup_menu",

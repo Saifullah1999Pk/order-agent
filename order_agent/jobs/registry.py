@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from order_agent.controller.job import Job
+from order_agent.jobs.help_line.job import HelpLineJob
 from order_agent.jobs.restaurant_order.job import RestaurantOrderJob
 from order_agent.jobs.restaurant_order.page import restaurant_for_page
 from order_agent.jobs.restaurant_order.request import menu_request
@@ -119,10 +120,51 @@ class _RestaurantOrder:
         return RestaurantOrderJob(brief_from_restaurant(restaurant, goal, now), restaurant.item_names(), now=now)
 
     def _restaurant(self, restaurant_id: str) -> Restaurant:
-        found = next((r for r in list_restaurants(self.restaurants_dir) if r.id == restaurant_id), None)
-        if found is None:
-            raise ValueError(f"unknown restaurant: {restaurant_id!r}")
-        return found
+        return _find_restaurant(self.restaurants_dir, restaurant_id)
+
+
+def _find_restaurant(restaurants_dir: Path, restaurant_id: str) -> Restaurant:
+    found = next((r for r in list_restaurants(restaurants_dir) if r.id == restaurant_id), None)
+    if found is None:
+        raise ValueError(f"unknown restaurant: {restaurant_id!r}")
+    return found
+
+
+# --- the restaurant help line (spec 011 Stage 2)
+
+HELP_LINE = "help_line"
+HELP_LINE_TITLE = "Restaurant help line"
+HELP_LINE_HELP = "You call the restaurant and ask about its menu. The agent answers from the menu."
+
+
+class _HelpLine:
+    """Pick a restaurant, see its menu, press Call: the same choices as the restaurant job, no fields."""
+
+    def __init__(self, restaurants_dir: Path) -> None:
+        self.restaurants_dir = restaurants_dir
+
+    def page_data(self, now: datetime | None = None) -> dict:
+        choices = [_restaurant_choice(restaurant_for_page(r, now)) for r in list_restaurants(self.restaurants_dir)]
+        return {
+            "job_id": HELP_LINE,
+            "title": HELP_LINE_TITLE,
+            "help": HELP_LINE_HELP,
+            "choices": choices,
+            "fields": [],
+            "defaults": {choice["id"]: {} for choice in choices},
+        }
+
+    def parse_request(self, body: dict, now: datetime | None = None) -> CallRequest:
+        choice_id = body.get("choice_id")
+        if not isinstance(choice_id, str) or not choice_id:
+            raise ValueError("the call request has no choice_id")
+        if body.get("fields") not in (None, {}):
+            raise ValueError("the help line takes no fields")
+        restaurant = _find_restaurant(self.restaurants_dir, choice_id)
+        return CallRequest(job_id=HELP_LINE, choice_id=restaurant.id, fields={})
+
+    def create(self, request: CallRequest, now: datetime, settings_view: Mapping[str, Any] | None = None) -> Job:
+        return HelpLineJob(_find_restaurant(self.restaurants_dir, request.choice_id))
 
 
 # --- the registry
@@ -133,10 +175,15 @@ class JobRegistry:
 
     def __init__(self, restaurants_dir: Path = Path("restaurants")) -> None:
         restaurant = _RestaurantOrder(Path(restaurants_dir))
+        help_line = _HelpLine(Path(restaurants_dir))
         self._descriptors = (
             JobDescriptor(
                 job_id=RESTAURANT_ORDER, title=RESTAURANT_TITLE, help=RESTAURANT_HELP,
                 page_data=restaurant.page_data, parse_request=restaurant.parse_request, create=restaurant.create,
+            ),
+            JobDescriptor(
+                job_id=HELP_LINE, title=HELP_LINE_TITLE, help=HELP_LINE_HELP,
+                page_data=help_line.page_data, parse_request=help_line.parse_request, create=help_line.create,
             ),
         )
 
