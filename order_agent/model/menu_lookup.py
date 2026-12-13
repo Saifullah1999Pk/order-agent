@@ -70,10 +70,12 @@ def lookup(restaurant: Restaurant, query: str) -> MenuLookup:
     return MenuLookup(query=query, found=False, similar=similar)
 
 
-def file_amounts(restaurant: Restaurant) -> set[Decimal]:
-    """Every amount in the restaurant's file: the prices, the delivery fee, tax and minimum order, the delivery
-    minutes."""
+def price_amounts(restaurant: Restaurant) -> set[Decimal]:
+    """Every money amount in the restaurant's file: the prices, the delivery fee, tax and minimum order."""
     amounts = {item.price_pkr for section in restaurant.menu for item in section.items}
-    amounts |= {restaurant.delivery_fee_pkr, restaurant.tax_pkr, restaurant.minimum_order_pkr,
-                Decimal(restaurant.delivery_minutes)}
-    return amounts
+    return amounts | {restaurant.delivery_fee_pkr, restaurant.tax_pkr, restaurant.minimum_order_pkr}
+
+
+def file_amounts(restaurant: Restaurant) -> set[Decimal]:
+    """Every amount in the restaurant's file: the money amounts and the delivery minutes."""
+    return price_amounts(restaurant) | {Decimal(restaurant.delivery_minutes)}

@@ -19,7 +19,6 @@ from order_agent.jobs.help_line.guard import PriceGuard
 from order_agent.jobs.help_line.report import (ANSWERED, DROPPED, HelpLineReport, caller_transcript, result_message,
                                                summarise)
 from order_agent.jobs.help_line.tools import TOOL_SPECS, HelpLineTools
-from order_agent.model.menu_lookup import file_amounts
 from order_agent.model.report import TranscriptLine
 from order_agent.model.restaurant import Restaurant
 
@@ -67,7 +66,7 @@ class HelpLineJob(Job):
         self.restaurant = restaurant
         self.closing_line = CLOSING_LINE.format(name=restaurant.name)
         self.tools = HelpLineTools(restaurant, clock=clock)
-        self.guard = PriceGuard(file_amounts(restaurant))
+        self.guard = PriceGuard.for_restaurant(restaurant)
         self._end_after_line: Callable[[str, str], bool] | None = None
 
     def bind(self, end_after_line: Callable[[str, str], bool]) -> None:

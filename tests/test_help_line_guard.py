@@ -7,13 +7,12 @@ import pytest
 from loguru import logger
 
 from order_agent.jobs.help_line.guard import PriceGuard
-from order_agent.model.menu_lookup import file_amounts
 from order_agent.model.restaurant import load_restaurant
 
 
 @pytest.fixture
 def guard():
-    return PriceGuard(file_amounts(load_restaurant(Path("restaurants/bundu_khan.yaml"))))
+    return PriceGuard.for_restaurant(load_restaurant(Path("restaurants/bundu_khan.yaml")))
 
 
 @pytest.fixture
@@ -69,3 +68,43 @@ def test_spoken_number_words_checked(guard):
     assert guard("Mutton karahi is two thousand four hundred.") == "Mutton karahi is two thousand four hundred."
     assert guard("Mutton karahi is twenty-five hundred.") == ""
     assert guard.blocked == ["Malai boti is nine hundred rupees.", "Mutton karahi is twenty-five hundred."]
+
+
+# --- review fix round (batch 9): each number is judged by its full reading
+
+
+@pytest.mark.parametrize("sentence", [
+    "That's 1.5 thousand.",  # 1500
+    "It's around 2 thousand rupees.",  # 2000
+    "It costs nine zero zero rupees.",  # 900, said digit by digit
+    "The price is 9 0 0 rupees.",  # 900
+    "It's half a thousand rupees.",  # 500
+    "It's 9-hundred.",  # 900
+    "It is nine fifty.",  # 950
+])
+def test_ungrounded_amount_judged_by_its_full_reading(guard, sentence):
+    assert guard(sentence) == ""
+    assert guard.blocked == [sentence]
+
+
+@pytest.mark.parametrize("sentence", [
+    "Malai boti is seven ninety.", "Tax is two fifty.", "Naan is six zero rupees.",
+    "The minimum order is a thousand rupees.", "Malai boti is 7 9 0 rupees.",
+])
+def test_grounded_spoken_forms_kept(guard, sentence):
+    assert guard(sentence) == sentence
+
+
+@pytest.mark.parametrize("sentence", ["It is Rs 5.", "It's ten rupees.", "It is 5 PKR.", "That is rupees 8."])
+def test_no_count_exemption_next_to_currency(guard, sentence):
+    assert guard(sentence) == ""
+
+
+def test_count_away_from_currency_still_kept(guard):
+    assert guard("Two naans are 60 rupees each.") == "Two naans are 60 rupees each."
+
+
+def test_delivery_minutes_only_in_a_sentence_about_minutes(guard):
+    assert guard("It is 45 rupees.") == ""
+    assert guard("Delivery takes about 45 minutes.") == "Delivery takes about 45 minutes."
+    assert guard("Delivery takes about forty-five minutes.") == "Delivery takes about forty-five minutes."

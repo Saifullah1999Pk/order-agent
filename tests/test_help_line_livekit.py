@@ -71,14 +71,14 @@ async def test_price_answer_comes_from_lookup_tool(job, tmp_path):
 
 async def test_unknown_dish_is_not_on_menu_without_price(job, tmp_path):
     tc, fake, session = await _call(job, tmp_path, [
-        (0, [call("lookup_menu", {"query": "chicken biryani"})]),
-        (0, [text("Sorry, chicken biryani is not on our menu.")]),
+        (0, [call("lookup_menu", {"query": "sushi"})]),  # nothing on the menu is like it (review fix round)
+        (0, [text("Sorry, sushi is not on our menu.")]),
     ])
-    tc.send("Do you have chicken biryani? How much is it?")
+    tc.send("Do you have sushi? How much is it?")
     turn = await tc.next_turn(timeout=5)
-    assert turn.text == "Sorry, chicken biryani is not on our menu."
+    assert turn.text == "Sorry, sushi is not on our menu."
     tool_output = _context_text(fake.requests[1][0])
-    assert "Not on the menu: chicken biryani." in tool_output and "give it no price" in tool_output
+    assert "Not on the menu: sushi." in tool_output and "give it no price" in tool_output
     await tc.close()
     [lookup] = _saved(session).lookups
     assert (lookup.found, lookup.item, lookup.price_pkr) == (False, None, None)

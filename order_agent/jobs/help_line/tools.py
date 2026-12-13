@@ -48,9 +48,14 @@ _GOODBYE = re.compile(
 )
 
 
+_QUESTION = re.compile(r"\?|\b(?:what|which|how|where|when|why|who|is\s+there|are\s+there|do\s+you|does|"
+                       r"can\s+you|could\s+you)\b", re.I)
+
+
 def says_goodbye(text: str) -> bool:
-    """Whether the caller's line ends the conversation ("bye", "Allah Hafiz", "that's all")."""
-    return bool(_GOODBYE.search(text))
+    """Whether the caller's line ends the conversation ("bye", "Allah Hafiz", "that's all"); a line with a question in
+    it ("That's it for BBQ? What about drinks?") does not."""
+    return bool(_GOODBYE.search(text)) and not _QUESTION.search(text)
 
 
 def _rs(amount) -> str:
@@ -63,10 +68,11 @@ def _message(found: MenuLookup) -> str:
         return f"On the menu, {found.section}: {dishes}."
     if found.found:
         return f"On the menu: {found.item}, {_rs(found.price_pkr)}."
-    text = (f"Not on the menu: {found.query}. Say plainly that it is not on the menu and give it no price.")
-    if found.similar:
-        text += f" The menu does have: {', '.join(found.similar)} (look one up before giving its price)."
-    return text
+    if found.similar:  # maybe a spelling variant ("seekh kebab"): the agent decides, with the menu's names
+        return (f"No exact match for {found.query}. The menu has: {', '.join(found.similar)}. If the caller meant one "
+                f"of these, look it up and give its price; otherwise say {found.query} is not on the menu, with no "
+                "price.")
+    return f"Not on the menu: {found.query}. Say plainly that it is not on the menu and give it no price."
 
 
 class HelpLineTools:
@@ -78,8 +84,8 @@ class HelpLineTools:
         self._clock = clock
 
     def heard(self, text: str) -> None:
-        if says_goodbye(text):
-            self.goodbye_heard = True
+        """Decided from the caller's latest line only: a question after a goodbye takes it back."""
+        self.goodbye_heard = says_goodbye(text)
 
     async def dispatch(self, tool: str, arguments: Mapping | None) -> ToolOutcome:
         try:

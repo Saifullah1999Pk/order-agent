@@ -78,7 +78,31 @@ def test_goodbye_phrases(tools, line):
     assert tools.goodbye_heard
 
 
-@pytest.mark.parametrize("line", ["Do you have biryani?", "What about the bypass road branch?", "Is that all you have?"])
+@pytest.mark.parametrize("line", ["Do you have biryani?", "What about the bypass road branch?", "Is that all you have?",
+                                  "That's it for BBQ? What about drinks?", "Is there nothing else in BBQ?",
+                                  "That's it for BBQ, what about drinks"])
 def test_not_goodbye(tools, line):
     tools.heard(line)
     assert not tools.goodbye_heard
+
+
+def test_goodbye_decided_from_the_latest_caller_line(tools):
+    tools.heard("Okay, bye.")
+    assert tools.goodbye_heard
+    tools.heard("Oh wait, how much is the naan?")
+    assert not tools.goodbye_heard
+
+
+async def test_spelling_variant_is_no_exact_match_with_the_menus_dishes(tools):
+    out = await tools.dispatch("lookup_menu", {"query": "seekh kebab"})
+    assert out.ok
+    assert out.message.startswith("No exact match for seekh kebab. The menu has: mutton seekh kabab, beef seekh kabab.")
+    assert "If the caller meant one of these, look it up and give its price" in out.message
+    assert "otherwise say seekh kebab is not on the menu" in out.message
+    assert "Not on the menu" not in out.message
+    assert tools.lookups[-1].found is False
+
+
+async def test_nothing_similar_is_plainly_not_on_the_menu(tools):
+    out = await tools.dispatch("lookup_menu", {"query": "sushi"})
+    assert out.message.startswith("Not on the menu: sushi.") and "No exact match" not in out.message
