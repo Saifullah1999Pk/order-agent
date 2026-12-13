@@ -501,11 +501,11 @@ behind the same login. Scripts stay in `../oracle-tools/` beside the repo (never
 **Independent test**: help-line text-mode and live checks pass; the Stage 2 diff touches no core, head or page file
 (SC-004).
 
-- [ ] T075a [US2] Write failing tests that `CallSession.finish()` writes a report for a non-restaurant job
+- [x] T075a [US2] Write failing tests that `CallSession.finish()` writes a report for a non-restaurant job
   - A `FakeJob` whose report type is not `CallReport` gets its report written through a job-supplied summary
     (`tests/test_controller_session_generic_report.py`).
 
-- [ ] T075b [US2] Implement it in `order_agent/controller/session.py` and `jobs/base.py`
+- [x] T075b [US2] Implement it in `order_agent/controller/session.py` and `jobs/base.py`
   - Add a `Job.summary(report) -> str` member (default delegates to today's restaurant summary for restaurant jobs) or
     route `write_report` through the job. Keep the `write_report` call inside `controller/session.py` so existing
     monkeypatches still work. Zero behaviour change for the restaurant job (parity snapshot unchanged).

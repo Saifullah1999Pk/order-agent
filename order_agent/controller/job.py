@@ -81,6 +81,11 @@ class Job(Protocol):
     def once_lines(self) -> tuple[OnceLine, ...]:
         return ()
 
+    def summary(self, report: Any) -> str | None:
+        """The report's one-paragraph text summary; None (the default): the call report's standard summary, as the
+        restaurant job's report is a CallReport. A job with its own report type returns its own."""
+        return None
+
     def acknowledgement(self, tools: list[str], call_over: bool) -> str | None:
         return None
 

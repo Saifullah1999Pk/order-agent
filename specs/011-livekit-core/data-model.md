@@ -26,6 +26,7 @@ What a call is for. Implemented by `RestaurantOrderJob` (Stage 1) and `HelpLineJ
 | `acknowledgement(tools, call_over)` / `after_acknowledgement(text)` | `str \| None` / `str` | optional "Okay." policy (restaurant only; default: none) |
 | `stt_hint()` | `str \| None` | local Whisper prompt (restaurant: today's `stt_hint`) |
 | `build_report(outcome, reason, transcript, started_at, ended_at)` | `JobReport` | pydantic model written as JSON by the session |
+| `summary(report)` | `str \| None` | the report's one-paragraph text summary; default `None` = the call report's standard `summarise` (restaurant). Help line: its own (Stage 2, T075b) |
 | `dropped_reason()` | `str` | reason for a `call_dropped` report (restaurant: today's text incl. confirmed total) |
 | `unavailable_line` | `str` | fixed line spoken (no LLM) when the LLM fails for good mid-call |
 | `result_message(report)` | `dict` | page card, see contracts/page-agent-messages.md |

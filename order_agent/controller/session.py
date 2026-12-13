@@ -118,7 +118,11 @@ class CallSession:
         async with self._lock:
             if self.report_path is None:
                 report = self.job.build_report(outcome, reason, self.transcript, self.started_at, datetime.now())
-                self.report_path = write_report(report, self.reports_dir)
+                summary = self.job.summary(report)  # None: the report's standard summary (restaurant job)
+                if summary is None:
+                    self.report_path = write_report(report, self.reports_dir)
+                else:
+                    self.report_path = write_report(report, self.reports_dir, summary)
                 self.report = report
                 self._nudge_scheduler.cancel()  # nothing fires after the call ended
                 self._opening.cancel()
