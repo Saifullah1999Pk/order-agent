@@ -17,7 +17,7 @@ async def _ask(models, *, hedge=0.1, limit=0.6) -> tuple[str, float]:
     ctx = llm.ChatContext()
     ctx.add_message(role="user", content="Yes.")
     started, text = time.perf_counter(), ""
-    hedged = HedgedLLM(models, hedge_secs=hedge, limit_secs=limit)
+    hedged = HedgedLLM(models, hedge_secs=hedge, limit_secs=limit, retry_secs=0.05)
     async with hedged.chat(chat_ctx=ctx, conn_options=APIConnectOptions(max_retry=0, timeout=limit)) as stream:
         async for chunk in stream:
             text += (chunk.delta.content or "") if chunk.delta else ""
@@ -59,6 +59,39 @@ async def test_a_failed_model_is_replaced_at_once():
     assert text == "Go ahead." and took < 1
 
 
-async def test_it_fails_only_when_every_model_has_failed():
+class _Flaky(ScriptedLLM):
+    """Refuses the first ``failures`` requests, then answers."""
+
+    def __init__(self, failures: int, text: str = "Go ahead.", *, retryable: bool = True) -> None:
+        super().__init__()
+        self.failures, self.text, self.retryable, self.asked = failures, text, retryable, 0
+
+    def chat(self, **kwargs):
+        self.asked += 1
+        if self.asked <= self.failures:
+            raise APIConnectionError("high demand", retryable=self.retryable)
+        self.scripts.append((0, [_say(self.text)]))
+        return super().chat(**kwargs)
+
+
+async def test_models_that_refuse_are_asked_again_for_as_long_as_there_is_time():
+    """2026-12-14 18:02 on the server: both models said "high demand" within 2 s and the call was ended."""
+    first, second = _Flaky(3), _Flaky(99)
+    text, _ = await _ask([first, second], hedge=0.1, limit=2)
+    assert text == "Go ahead." and first.asked == 4
+
+
+async def test_a_request_the_model_can_never_take_is_not_repeated():
+    first, second = _Flaky(99, retryable=False), _Flaky(99, retryable=False)
+    with pytest.raises(APIConnectionError, match="every model failed"):
+        await _ask([first, second], limit=2)
+    assert first.asked == second.asked == 1
+
+
+async def test_it_fails_once_every_model_has_failed_and_time_is_up():
+    started = time.perf_counter()
     with pytest.raises(APIConnectionError, match="every model failed"):
         await _ask([ScriptedLLM([(5, [_say("a")])]), ScriptedLLM([(5, [_say("b")])])], hedge=0.1, limit=0.3)
+    with pytest.raises(APIConnectionError, match="every model failed"):
+        await _ask([_Flaky(99), _Flaky(99)], hedge=0.1, limit=0.3)
+    assert time.perf_counter() - started < 2

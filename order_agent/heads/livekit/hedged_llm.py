@@ -4,7 +4,9 @@ Gemini's free tier is uneven: the same request took 1 to 5 s on both models on 2
 163124 ended on it. LiveKit's FallbackAdapter drops the slow model before it asks the next one, so two slow models in a
 row are a lost call. Here the first model keeps going: the next one is asked as well when nothing has come for
 ``hedge_secs`` (or at once when a model fails), and the first to say something is used. The order is the same for every
-request. Only when every model has failed, or said nothing for ``limit_secs``, does the request fail.
+request. A model that refused for now ("high demand", a rate limit) is asked again every ``retry_secs``: on 2026-12-14
+both models refused within 2 s and were fine moments later. The request fails only when every model has failed, or
+said nothing for ``limit_secs``.
 """
 
 from __future__ import annotations
@@ -21,13 +23,15 @@ _DONE = object()
 
 
 class HedgedLLM(llm.LLM):
-    def __init__(self, models: list[llm.LLM], *, hedge_secs: float, limit_secs: float) -> None:
+    def __init__(self, models: list[llm.LLM], *, hedge_secs: float, limit_secs: float,
+                 retry_secs: float = 1.0) -> None:
         super().__init__()
         if not models:
             raise ValueError("at least one LLM is needed")
         self.models = models
         self.hedge_secs = hedge_secs
         self.limit_secs = limit_secs
+        self.retry_secs = retry_secs
 
     @property
     def model(self) -> str:
@@ -49,63 +53,81 @@ class _HedgedStream(llm.LLMStream):
         self._hedged = hedged
         self._options = options
 
-    async def _ask(self, index: int, out: asyncio.Queue) -> None:
+    async def _ask(self, attempt: int, model: int, out: asyncio.Queue, limit: float) -> None:
         """One model's chunks, then _DONE or its error. Its first words or tool call must come within the limit."""
-        limit = self._hedged.limit_secs
         try:
             async with asyncio.timeout(limit) as waiting:
-                async with self._hedged.models[index].chat(
+                async with self._hedged.models[model].chat(
                     chat_ctx=self._chat_ctx, tools=self._tools,
                     conn_options=APIConnectOptions(max_retry=0, timeout=limit), **self._options,
                 ) as stream:
                     async for chunk in stream:
                         if chunk.has_response():
                             waiting.reschedule(None)
-                        out.put_nowait((index, chunk))
-            out.put_nowait((index, _DONE))
+                        out.put_nowait((attempt, chunk))
+            out.put_nowait((attempt, _DONE))
         except TimeoutError:
-            out.put_nowait((index, APITimeoutError(f"no reply in {limit:g} s")))
+            out.put_nowait((attempt, APITimeoutError(f"no reply in {limit:g} s")))
         except Exception as error:  # noqa: BLE001 - any failure is this model's, the next one is asked
-            out.put_nowait((index, error))
+            out.put_nowait((attempt, error))
 
     async def _run(self) -> None:
-        models = self._hedged.models
+        models, hedge_secs = self._hedged.models, self._hedged.hedge_secs
+        clock = asyncio.get_running_loop().time
+        limit = self._hedged.limit_secs
+        give_up_at = clock() + limit  # no new attempt after this, and none lasts much longer
         out: asyncio.Queue = asyncio.Queue()
+        asked: list[int] = []  # the model of each attempt
+        early: list[list[llm.ChatChunk]] = []  # what each attempt sent before it said anything
         running: dict[int, asyncio.Task] = {}
-        early: dict[int, list[llm.ChatChunk]] = {}
-        errors: list[str] = []
+        again: list[tuple[float, int]] = []  # (when, model): a model that refused is asked again
+        errors: dict[int, str] = {}
         winner: int | None = None
 
-        def ask_next(why: str = "") -> None:
-            index = len(early)
-            early[index] = []
+        def ask(model: int, why: str = "") -> None:
             if why:
-                logger.warning(f"{why}; asking {models[index].model} as well")
-            running[index] = asyncio.create_task(self._ask(index, out))
+                logger.warning(f"{why}; asking {models[model].model}")
+            attempt = len(asked)
+            asked.append(model)
+            early.append([])
+            time_left = min(limit, give_up_at + hedge_secs - clock())
+            running[attempt] = asyncio.create_task(self._ask(attempt, model, out, time_left))
 
-        ask_next()
+        ask(0)
+        next_hedge = clock() + hedge_secs
         try:
             while True:
-                more = winner is None and len(early) < len(models)
+                unasked = len(set(asked)) < len(models)
+                due = [when for when, _ in again] + ([next_hedge] if unasked else [])
                 try:
-                    index, item = await asyncio.wait_for(out.get(), self._hedged.hedge_secs if more else None)
+                    wait = max(0.0, min(due) - clock()) if winner is None and due else None
+                    attempt, item = await asyncio.wait_for(out.get(), wait)
                 except TimeoutError:
-                    ask_next(f"No reply from {models[len(early) - 1].model} in {self._hedged.hedge_secs:g} s")
+                    if unasked and clock() >= next_hedge:
+                        ask(len(set(asked)), f"No reply from {models[asked[-1]].model} in {hedge_secs:g} s")
+                        next_hedge = clock() + hedge_secs
+                    for when, model in [entry for entry in again if clock() >= entry[0]]:
+                        again.remove((when, model))
+                        ask(model, f"{models[model].model} refused before")
                     continue
-                if winner is not None and index != winner:
+                if winner is not None and attempt != winner:
                     continue
                 if isinstance(item, Exception):
                     if winner is not None:
                         raise item  # part of its reply is already out: the other model cannot take over
-                    running.pop(index)
-                    errors.append(f"{models[index].model}: {item!r}"[:200])
-                    if more:
-                        ask_next(f"{models[index].model} failed ({type(item).__name__})")
-                    elif not running:
-                        raise APIConnectionError("every model failed: " + "; ".join(errors))
+                    running.pop(attempt)
+                    model = asked[attempt]
+                    errors[model] = f"{models[model].model}: {item!r}"[:200]
+                    if getattr(item, "retryable", False) and clock() + self._hedged.retry_secs < give_up_at:
+                        again.append((clock() + self._hedged.retry_secs, model))
+                    if unasked:
+                        ask(len(set(asked)), f"{models[model].model} failed ({type(item).__name__})")
+                        next_hedge = clock() + hedge_secs
+                    elif not running and not again:
+                        raise APIConnectionError("every model failed: " + "; ".join(errors.values()))
                     continue
                 if winner is None and (item is _DONE or item.has_response()):
-                    winner = index
+                    winner = attempt
                     for other, task in running.items():
                         if other != winner:
                             task.cancel()
@@ -114,7 +136,7 @@ class _HedgedStream(llm.LLMStream):
                 if item is _DONE:
                     return
                 if winner is None:
-                    early[index].append(item)
+                    early[attempt].append(item)
                 else:
                     self._event_ch.send_nowait(item)
         finally:
