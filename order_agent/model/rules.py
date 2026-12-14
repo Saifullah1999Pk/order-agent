@@ -13,7 +13,7 @@ from typing import Literal
 
 from order_agent.model.brief import OrderBrief, WantedLine
 from order_agent.model.matching import clauses, match_line, mentions_unavailable, normalise  # mentions_unavailable: re-exported
-from order_agent.model.planning import HeardMenu, PlanLine, plan_refusal
+from order_agent.model.planning import HeardMenu, PlanLine, is_hold, plan_refusal
 from order_agent.model.spoken_numbers import amounts_in
 
 
@@ -222,11 +222,27 @@ REPLAN_BEFORE_GIVING_UP = ("Refused: call plan_order again with cheaper items th
 # Live call 20261214-073952: the avoid list was chicken, only chicken dishes had been offered, and the agent said the
 # over-budget goodbye without asking for anything else. What the refusals that point at giving up have in common:
 _LAST_RESORT = "only if nothing they offered"
+# A question about other or cheaper food ("What else do you have?", "any other spicy dishes?"), not "Anything else you
+# need from me?" or "any other charges?".
 _OPTIONS_QUESTION = re.compile(
-    r"\b(?:anything|something|what\s+else|any\s+other|cheaper|less\s+expensive|without"
-    r"|other\s+(?:\w+\s+){0,2}(?:options?|dish(?:es)?|items?|things?))\b", re.I)
+    r"\b(?:cheaper|less\s+expensive|(?:anything|something|what)\s+else|anything|something"
+    r"|other\s+(?:\w+\s+){0,2}(?:options?|dish(?:es)?|items?|things?|food))\b", re.I)
+_NOT_ABOUT_FOOD = re.compile(
+    r"\b(?:need|want|know|help|tell|add|say|ask|from\s+(?:me|us)|charges?|fees?|tax(?:es)?|minimum)\b", re.I)
+# An answer still to come: "One moment.", "Let me check.", "Hmm.", "Okay."
+_FILLER_ANSWER = re.compile(r"\W*(?:(?:um+|uh+|hmm+|okay|ok|sure|yes|yeah|alright|well|so|sir|please|hello|ji|acha)\b\W*)*", re.I)
+MAX_FILLER_ANSWERS = 2
 _GOODBYE_FIRST, _GOODBYE_LAST = OVER_BUDGET_GOODBYE.replace("today. ", "today.|").split("|")
 MAX_OPTIONS_HOLDS = 2  # how often the goodbye, or end_call, is held back for the question: never a loop
+
+
+def _asks_for_options(text: str) -> bool:
+    """Whether one of the questions in the agent's words asks for other or cheaper food."""
+    return any(_OPTIONS_QUESTION.search(q) and not _NOT_ABOUT_FOOD.search(q) for q in re.findall(r"[^.?!]+\?", text))
+
+
+def _no_answer_yet(text: str) -> bool:
+    return is_hold(text) or bool(_FILLER_ANSWER.fullmatch(text))
 
 
 def _same_words(a: str, b: str) -> bool:
@@ -263,6 +279,7 @@ class OrderSession:
         self._replan_refused = False  # menu mode: ending over budget without a re-plan was refused (once per call)
         self._options_asked_at: int | None = None  # menu mode: restaurant lines when the agent asked for other options
         self._options_sent_at: int | None = None  # the same, when its goodbye was last replaced by that question
+        self._filler_answers = 0  # "one moment" after that question: at most MAX_FILLER_ANSWERS
         self._goodbyes_replaced = self._ends_held = 0  # at most MAX_OPTIONS_HOLDS each
         self._goodbye_held = False  # the rest of a replaced goodbye is still to come
         self._price_asks: list[tuple[int, frozenset[str]]] = []  # menu mode: (restaurant lines heard, words) per price question
@@ -317,7 +334,7 @@ class OrderSession:
             if "?" in text and _PRICE_QUESTION.search(text):
                 self._price_asks.append((self._restaurant_lines, normalise(text)))
             if "?" in text and self._options_asked_at is None and (
-                    self.options_question in text or (self._plan_trouble() and _OPTIONS_QUESTION.search(text))):
+                    self.options_question in text or (self._plan_trouble() and _asks_for_options(text))):
                 self._options_asked_at = self._restaurant_lines
         self._agent_lines.append(text)
         if self.state == "confirmed" and text.strip():
@@ -343,6 +360,9 @@ class OrderSession:
         if self.brief.menu_mode:
             self._menu.restaurant_said(text)
         self._heard |= amounts_in(text)
+        if self._options_asked_at == self._restaurant_lines and self._filler_answers < MAX_FILLER_ANSWERS and _no_answer_yet(text):
+            self._filler_answers += 1
+            self._options_asked_at += 1  # the question is still open
         self._restaurant_lines += 1
         self._lines.append(text)
         self._said_none |= none_said_in(text)

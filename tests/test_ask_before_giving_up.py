@@ -181,3 +181,54 @@ async def test_on_pipecat_the_goodbye_is_held_too(tmp_path):
     assert [await guard(t, "sentence") for t in (FIRST, SECOND)] == [ASK, ""] and ended == []
     c.session.hear("No.")
     assert [await guard(t, "sentence") for t in (FIRST, SECOND)] == [FIRST, SECOND] and ended == [1]
+
+
+# --- review round 2, M3: what counts as the question, and as its answer
+
+@pytest.mark.parametrize("question", [
+    "Do you have anything cheaper?", "What else do you have?", "Do you have any other spicy dishes?",
+    "Is there something without chicken?", "Do you have anything else in BBQ?", "Any other options?",
+    "Do you have anything with mutton or beef?", "What other items do you have?", "Anything less expensive?",
+])
+def test_a_question_about_other_food_counts(s, question):
+    _plan(s)
+    s.agent_said(question)
+    s.hear("No, only these.")
+    assert s.end("not_ordered", "over budget").ok
+
+
+@pytest.mark.parametrize("question", [
+    "Is there anything else you need from me?", "Do you need anything else?", "Anything else you want to know?",
+    "Are there any other charges?", "Is there any other fee?", "Can you deliver without tax?",
+    "Do you want anything else from me?", "Is there anything else I should know?",
+])
+def test_other_questions_do_not(s, question):
+    _plan(s)
+    s.agent_said(question)
+    s.hear("No.")
+    assert not s.end("not_ordered", "over budget").ok
+
+
+@pytest.mark.parametrize("filler", ["One moment.", "Let me check.", "Hold on please, one second.", "Hmm.", "Okay."])
+def test_a_filler_does_not_answer_the_question(s, filler):
+    _plan(s)
+    s.agent_said(ASK)
+    s.hear(filler)
+    assert s.waiting_for_options and s.allowed_to_say(FIRST) == ""
+    s.hear("No sir, only these.")
+    assert not s.waiting_for_options and s.allowed_to_say(FIRST) == FIRST
+
+
+def test_fillers_are_bounded(s):
+    _plan(s)
+    s.agent_said(ASK)
+    for _ in range(3):
+        s.hear("One moment.")
+    assert not s.waiting_for_options and s.end("not_ordered", "over budget").ok
+
+
+def test_a_filler_with_an_offer_in_it_is_an_answer(s):
+    _plan(s)
+    s.agent_said(ASK)
+    s.hear("One moment, we have daal for 300.")
+    assert not s.waiting_for_options

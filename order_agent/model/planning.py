@@ -324,6 +324,12 @@ def _has_price(line: str) -> bool:
     return any(a >= 10 for a in amounts_in(" ".join(kept)))
 
 
+def is_hold(line: str) -> bool:
+    """"One second, let me check": the answer comes in a later line."""
+    return (bool(_HOLD.match(line)) and not _has_price(line)
+            and not any(c.denied for c in _pieces(line)))
+
+
 def _dishes(lines: list[str]) -> set[frozenset[str]]:
     """The dishes the agent's lines name: whole items ("Do you have chicken tikka boti?" names chicken tikka boti).
     A one-word item joined to a longer one shares its last word: "chicken and mutton karahi" names chicken karahi."""
@@ -358,8 +364,8 @@ class HeardMenu:
         if not self._asked:
             return
         now = len(self._said)
-        if _HOLD.match(text) and not _has_price(text) and not any(c.denied for c in reply):
-            return  # "one second, let me check": the answer comes in the next line
+        if is_hold(text):
+            return  # the answer comes in the next line
         bare_sold_out = [c for c in reply if _unavailable(c.text) and _names_no_dish(c)]
         yes = bool(_YES.match(text))
         priced = any(not c.denied and _has_price(c.text) for c in reply)
