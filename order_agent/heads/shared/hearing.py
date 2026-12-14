@@ -96,31 +96,55 @@ def is_whisper_phantom(text: str) -> bool:
 
 # Whisper often writes a spoken rupee price as dollars and cents: "six fifty" -> "$6.50", "eighteen forty" -> "18.40"
 # (Saif's live calls 20261214-073542 and 073703). Rupee prices here have no paisa, so one or two digits, a point and
-# exactly two digits are one joined number. Amounts in another unit, times and dotted numbers are left alone.
+# two digits are one joined number, and ".00" adds nothing ("$50.00" is 50). Amounts in another unit, times and dotted
+# numbers are left alone.
+_AMOUNT = re.compile(r"(\$\s?)?(?<![\d:/])(?<!\d[.,])(?<![A-Za-z]-)([1-9]\d?)\.(\d\d)(?![.,:/]?\d|\w|-(?!\d{1,2}\.\d\d\b)\d)")
 _DOLLAR = re.compile(r"\$\s?(?=\d)")
-_JOINED_AMOUNT = re.compile(r"(?<![\d:/])(?<!\d[.,])(?<![A-Za-z]-)([1-9]\d?)\.(\d\d)(?![.,:/]?\d|\w|-(?!\d{1,2}\.\d\d\b)\d)")
 _OTHER_UNIT_AFTER = re.compile(
     r"\s*(?:%|(?:per\s?cent|percent|lit(?:re|er)s?|ltrs?|l|ml|kgs?|kilos?|g|grams?|inch(?:es)?|km|hours?|hrs?|minutes?"
     r"|mins?|stars?|k|hundred|thousand|lakhs?|lacs?|million)\b)", re.I)
-_CLOCK_AFTER = re.compile(
-    r"\s*(?:[ap]\.?\s?m\b|o['\u2019]?\s?clock\b|tonight\b|(?:in\s+the\s+)?(?:morning|afternoon|evening)\b|at\s+night\b)", re.I)
-_CLOCK_BEFORE = re.compile(  # "by 8.15", "we close at 10.30"; not "malai boti is at 7.90"
-    r"\b(?:by|until|till|before|after|since)\s+$"
-    r"|\b(?:open|opens|close|closes|closed|arrives?|reach|reaches|ready|delivered?|come|comes|there|here)\b"
-    r"[^.?!,;\d]{0,20}\b(?:at|around|about)\s+$", re.I)
+_OCLOCK = (r"(?:[ap]\.?\s?m\b|o['’]?\s?clock\b|tonight\b|(?:in\s+the\s+)?(?:morning|afternoon|evening)\b"
+           r"|at\s+night\b)")
+_CLOCK_AFTER = re.compile(r"\s*(?:(?:to|till|until|-|and)\s*\d{1,2}(?:\.\d\d)?\s*)?" + _OCLOCK, re.I)
+_ABOUT = r"(?:about\s+|around\s+)?"
+_CLOCK_BEFORE = re.compile(  # what comes right before a time, whatever else the sentence is about
+    r"\b(?:by|until|till|before|after|since)\s+" + _ABOUT + "$", re.I)
+_TIME_TALK = re.compile(  # "we close at 10.30", "open from 10.30", "it'll be there 8.30", "the time is 8.30"
+    r"\b(?:open|opens|close|closes|closed|arrives?|reach|reaches|ready|deliver(?:s|ed)?|come|comes|coming"
+    r"|(?:be|get)\s+(?:there|here))\b(?:(?!\bfor\b)[^.?!,;\d]){0,20}\b(?:at|around|about|from|between)\s+$"
+    r"|\b(?:open|opens|close|closes|closed|arrives?|(?:be|get)\s+(?:there|here))\s+$"
+    r"|\btime\s+(?:is\s+|now\s+|right\s+)+" + _ABOUT + "$", re.I)
+_MONEY_TALK = re.compile(r"\b(?:total|bill|price|costs?|fees?|charges?|tax|rs|pkr|rupees?|comes?\s+to)\b", re.I)
+_RANGE = re.compile(r"\s*(?:to|till|until|-|and)\s*", re.I)
+
+
+def _is_clock(text: str, match: re.Match, last_clock: int | None) -> bool:
+    """Whether "10.30" is a time here. ``last_clock``: where the time before it in the line ended, if there was one."""
+    if match.group(1) or int(match.group(2)) > 23 or int(match.group(3)) > 59:
+        return False
+    before, after = text[:match.start()], text[match.end():]
+    if _CLOCK_AFTER.match(after) or _CLOCK_BEFORE.search(before):
+        return True
+    if last_clock is not None and _RANGE.fullmatch(text[last_clock:match.start()]):
+        return True  # "from 10.30 to 11.30"
+    clause = re.split(r"[.?!,;](?!\d)", before)[-1]
+    return bool(_TIME_TALK.search(before)) and not _MONEY_TALK.search(clause)
 
 
 def as_rupees(text: str) -> str:
     """A transcript with its rupee amounts as they were said: "$6.50" -> "650", "$2,490" -> "2,490"."""
+    last_clock: int | None = None
 
     def join(match: re.Match) -> str:
-        before, after = text[:match.start()], text[match.end():]
-        if _OTHER_UNIT_AFTER.match(after):
+        nonlocal last_clock
+        if _OTHER_UNIT_AFTER.match(text, match.end()):
             return match.group(0)
-        is_clock = int(match.group(1)) <= 23 and int(match.group(2)) < 60
-        if is_clock and (_CLOCK_AFTER.match(after) or _CLOCK_BEFORE.search(before)):
+        if _is_clock(text, match, last_clock):
+            last_clock = match.end()
             return match.group(0)
-        return match.group(1) + match.group(2)
+        return match.group(2) + (match.group(3) if match.group(3) != "00" else "")
 
-    text = _DOLLAR.sub("", text)
-    return _JOINED_AMOUNT.sub(join, text)
+    read = _DOLLAR.sub("", _AMOUNT.sub(join, text))
+    if read != text:
+        logger.info(f"Amounts read as rupees: {text!r} -> {read!r}")
+    return read
