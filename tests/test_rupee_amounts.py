@@ -76,3 +76,20 @@ async def test_pipecat_groq_path_hears_rupees(monkeypatch):
         monkeypatch.setattr(service, name, nothing, raising=False)
     service._groq_text = service._local_text = answer
     assert [f.text async for f in service.run_stt(b"")] == ["Chicken tikka is 650"]
+
+
+def test_073542_the_plan_is_made_with_the_prices_that_were_said():
+    """The agent planned 6.5 and 14.5, was refused for the minimum, and gave up."""
+    from decimal import Decimal
+
+    from order_agent.model.planning import PlanLine
+    from test_played_facts import menu_job
+
+    s = menu_job().session
+    s.hear(as_rupees("The delivery fee is 150, the tax is 250, the minimum is 1000 rupees."))
+    s.hear(as_rupees(LINE_073542))
+    assert s.set_fees(Decimal(150), Decimal(250)).ok and s.set_minimum_order(Decimal(1000)).ok
+    assert s.plan_order([PlanLine("half chicken karahi", 1, Decimal(1450)), PlanLine("chicken tikka", 1, Decimal(650))]).ok
+    # 073703: the total was refused as "has not said 1840"
+    s.hear(as_rupees("Okay, the total is 18.40."))
+    assert "has not said 1840" not in s.confirm_order(Decimal(1840), 45).message
