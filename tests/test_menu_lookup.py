@@ -63,3 +63,22 @@ def test_file_amounts_include_fee_and_minimum(bundu):
     assert {Decimal("150"), Decimal("250"), Decimal("1000"), Decimal("45")} <= amounts  # fee, tax, minimum, minutes
     assert {item.price_pkr for section in bundu.menu for item in section.items} <= amounts
     assert Decimal("900") not in amounts
+
+
+@pytest.mark.parametrize("query", ["menu", "What's on the menu?", "everything", "what do you have", "the whole menu",
+                                   "all dishes", "food", "menu sections", "What else do you have?"])
+def test_lookup_whole_menu_lists_every_section_with_its_dishes(bundu, query):
+    found = lookup(bundu, query)
+    assert found.found is True and found.item is None and found.section is None and found.price_pkr is None
+    assert [name for name, _ in found.menu] == ["BBQ", "Karahi", "Breads", "Drinks"]
+    assert dict(found.menu)["Drinks"] == ("mint lemonade", "sweet lassi")
+
+
+@pytest.mark.parametrize("query", ["", "the", "price", "how much is", "sushi menu", "something spicy"])
+def test_lookup_whole_menu_only_for_a_whole_menu_question(bundu, query):
+    found = lookup(bundu, query)
+    assert found.found is False and found.menu == ()
+
+
+def test_whats_is_a_filler_word(bundu):
+    assert lookup(bundu, "What's the price of the naan?").item == "naan"

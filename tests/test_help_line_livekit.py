@@ -84,6 +84,20 @@ async def test_unknown_dish_is_not_on_menu_without_price(job, tmp_path):
     assert (lookup.found, lookup.item, lookup.price_pkr) == (False, None, None)
 
 
+async def test_dish_sharing_a_word_with_the_menu_is_said_to_be_off_it_without_price(job, tmp_path):
+    """Chicken biryani is like dishes on the menu only by "chicken": the result still says how to refuse it."""
+    tc, fake, session = await _call(job, tmp_path, [
+        (0, [call("lookup_menu", {"query": "chicken biryani"})]),
+        (0, [text("Sorry, chicken biryani is not on our menu.")]),
+    ])
+    tc.send("Do you have chicken biryani? How much is it?")
+    assert (await tc.next_turn(timeout=5)).text == "Sorry, chicken biryani is not on our menu."
+    assert "otherwise say chicken biryani is not on the menu, with no price" in _context_text(fake.requests[1][0])
+    await tc.close()
+    [lookup] = _saved(session).lookups
+    assert (lookup.found, lookup.item, lookup.price_pkr) == (False, None, None)
+
+
 async def test_goodbye_ends_call_and_report_lists_three_lookups(job, tmp_path):
     tc, fake, session = await _call(job, tmp_path, [
         (0, [call("lookup_menu", {"query": "BBQ"})]),
@@ -92,14 +106,14 @@ async def test_goodbye_ends_call_and_report_lists_three_lookups(job, tmp_path):
         (0, [text("Malai boti is 790 rupees.")]),
         (0, [call("lookup_menu", {"query": "chicken biryani"})]),
         (0, [text("Chicken biryani is not on the menu.")]),
-        (0, [text("You're welcome, goodbye!"), call("end_call", {"reason": "the caller said goodbye"})]),
+        (0, [text("Thank you for calling Bundu Khan. Goodbye."), call("end_call", {"reason": "the caller said goodbye"})]),
     ])
     for line in ("What BBQ do you have?", "How much is the malai boti?", "And chicken biryani?"):
         tc.send(line)
         assert await tc.next_turn(timeout=5) is not None
     tc.send("Okay, thanks. Bye!")
     closing = await tc.next_turn(timeout=5)
-    assert closing is not None and closing.text == "You're welcome, goodbye!"
+    assert closing is not None and closing.text == "Thank you for calling Bundu Khan. Goodbye."
     assert await tc.next_turn(timeout=5) is None and tc.ended  # end_call: report written, then hang up
     await tc.close()
     report = _saved(session)
@@ -137,3 +151,39 @@ async def test_invented_price_sentence_blocked_and_not_spoken(job, tmp_path):
     assert report.blocked_sentences == ["The malai boti is 900 rupees."]
     assert all("900" not in line.text for line in report.transcript)
     assert all("900" not in str(message.get("content", "")) for message in tc.conversation)
+
+
+CLOSING = "Thank you for calling Bundu Khan. Goodbye."
+END = {"reason": "Caller said goodbye."}
+
+
+async def test_silent_end_call_is_refused_and_the_closing_line_is_spoken(job, tmp_path):
+    """Saif's voice call 20261214-071228: Gemini called end_call with no text and the call hung up in silence."""
+    tc, fake, session = await _call(job, tmp_path, [(0, [call("end_call", END)]), (0, [text(CLOSING)])])
+    tc.send("Okay, thanks, bye.")
+    assert (await tc.next_turn(timeout=5)).text == CLOSING
+    assert await tc.next_turn(timeout=5) is None and tc.ended
+    await tc.close()
+    assert f'Say exactly \\"{CLOSING}\\" now' in _context_text(fake.requests[1][0])
+    assert _saved(session).outcome == "answered"
+    # The report is written as the line starts, before the turn ends, so the line is in the conversation, not the report.
+    assert tc.conversation[-1] == {"role": "assistant", "content": CLOSING}
+
+
+async def test_closing_line_and_end_call_again_after_the_refusal(job, tmp_path):
+    tc, _fake, session = await _call(job, tmp_path, [
+        (0, [call("end_call", END)]), (0, [text(CLOSING), call("end_call", END, call_id="call-2")])])
+    tc.send("Okay, thanks, bye.")
+    assert (await tc.next_turn(timeout=5)).text == CLOSING
+    assert await tc.next_turn(timeout=5) is None and tc.ended
+    await tc.close()
+    assert _saved(session).outcome == "answered" and len(list(tmp_path.glob("*.json"))) == 1
+
+
+async def test_stubborn_silent_end_call_still_ends_the_call(job, tmp_path):
+    tc, fake, session = await _call(job, tmp_path, [
+        (0, [call("end_call", END)]), (0, [call("end_call", END, call_id="call-2")])])
+    tc.send("Okay, thanks, bye.")
+    assert await tc.next_turn(timeout=5) is None and tc.ended
+    await tc.close()
+    assert _saved(session).outcome == "answered" and len(fake.requests) == 2

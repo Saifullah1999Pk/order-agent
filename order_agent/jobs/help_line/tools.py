@@ -2,8 +2,10 @@
 
 lookup_menu answers only from the restaurant file (model/menu_lookup.py) and records each lookup with its time.
 end_call is the caller's: it is accepted only after the caller said goodbye (FR-004: the caller ends the call, the
-agent says one closing line and calls end_call) and ends the call as "answered". Dispatch never raises; an unknown
-tool or bad arguments get a plain refusal.
+agent says one closing line and calls end_call) and ends the call as "answered". If the closing line has not been said
+since that goodbye, end_call is refused once, with the line to say (voice call 20261214-071228: Gemini called end_call
+with no words and the call hung up in silence); a second end_call is accepted, so a stubborn LLM cannot loop. Dispatch
+never raises; an unknown tool or bad arguments get a plain refusal.
 """
 
 import re
@@ -12,28 +14,30 @@ from datetime import datetime
 
 from order_agent.controller.tools import ToolOutcome
 from order_agent.controller.toolspecs import ToolSpec
-from order_agent.jobs.help_line.report import ANSWERED, Lookup
+from order_agent.jobs.help_line.report import ANSWERED, WHOLE_MENU, Lookup
 from order_agent.model.menu_lookup import MenuLookup, lookup
 from order_agent.model.restaurant import Restaurant
 
 MAX_QUERY = 200
+CLOSING_LINE = "Thank you for calling {name}. Goodbye."
 
 LOOKUP_MENU_SPEC = ToolSpec(
     name="lookup_menu",
     description=(
         "Look something up in the restaurant's menu file: a dish (gives its price), a menu section (lists its dishes "
-        "and prices), or the delivery fee, tax or minimum order. Call it for every dish or price question before you "
-        "answer; the result is the only source of prices."
+        "and prices), the whole menu ('menu': the sections and their dish names), or the delivery fee, "
+        "tax or minimum order. Call it for every dish or price question before you answer; the result is the only source of prices."
     ),
     properties={"query": {"type": "string",
                           "description": "The dish, section or fee the caller asked about, e.g. 'malai boti', 'BBQ', "
-                                         "'delivery fee'."}},
+                                         "'menu', 'delivery fee'."}},
     required=["query"],
 )
 END_CALL_SPEC = ToolSpec(
     name="end_call",
     description=(
-        "End the call. Only after the caller has said goodbye: say one short closing line, then call this. "
+        "End the call. Only after the caller has said goodbye: say the closing line out loud first, then call "
+        "this. "
         "Never end the call while the caller may still have a question."
     ),
     properties={"reason": {"type": "string", "description": "Why the call ends, in a few words."}},
@@ -62,12 +66,25 @@ def _rs(amount) -> str:
     return f"Rs {amount:f}"
 
 
+def _say_sizes(names: list[str]) -> str:
+    """The instruction to say a bracketed size, as a person would: "chicken karahi (half)" -> "half chicken karahi"."""
+    sized = [m for m in (re.fullmatch(r"\s*(.+?)\s*\(([^)]+)\)\s*", name) for name in names) if m]
+    return f" Say the size: {', '.join(f'"{m[2]} {m[1]}"' for m in sized)}." if sized else ""
+
+
 def _message(found: MenuLookup) -> str:
+    if found.menu:
+        sections = "; ".join(f"{name}: {', '.join(dishes)}" for name, dishes in found.menu)
+        return (f"The menu's sections and their dishes: {sections}. Tell the caller the sections and offer to say more "
+                "about one. Look a section or dish up before giving a price.")
     if found.section is not None:
         dishes = "; ".join(f"{name}, {_rs(price)}" for name, price in found.items)
-        return f"On the menu, {found.section}: {dishes}."
+        count = len(found.items)
+        all_of_them = f" Name all {count} dishes to the caller, not only some." if count > 1 else ""
+        return (f"On the menu, {found.section} has {count} dish{'es' if count != 1 else ''}: {dishes}.{all_of_them}"
+                f"{_say_sizes([name for name, _ in found.items])}")
     if found.found:
-        return f"On the menu: {found.item}, {_rs(found.price_pkr)}."
+        return f"On the menu: {found.item}, {_rs(found.price_pkr)}.{_say_sizes([found.item])}"
     if found.similar:  # maybe a spelling variant ("seekh kebab"): the agent decides, with the menu's names
         return (f"No exact match for {found.query}. The menu has: {', '.join(found.similar)}. If the caller meant one "
                 f"of these, look it up and give its price; otherwise say {found.query} is not on the menu, with no "
@@ -79,13 +96,17 @@ class HelpLineTools:
     def __init__(self, restaurant: Restaurant, *, clock: Callable[[], datetime] = datetime.now) -> None:
         self.restaurant = restaurant
         self.lookups: list[Lookup] = []
+        self.closing_line = CLOSING_LINE.format(name=restaurant.name)
         self.goodbye_heard = False
+        self.closing_said = False  # since the caller's latest line; set by the job when the line has been spoken
         self.ended = False
+        self._closing_asked = False  # end_call was refused once for this goodbye
         self._clock = clock
 
     def heard(self, text: str) -> None:
         """Decided from the caller's latest line only: a question after a goodbye takes it back."""
         self.goodbye_heard = says_goodbye(text)
+        self.closing_said = self._closing_asked = False
 
     async def dispatch(self, tool: str, arguments: Mapping | None) -> ToolOutcome:
         try:
@@ -112,7 +133,7 @@ class HelpLineTools:
             return ToolOutcome(ok=False, message=f"Refused: lookup_menu needs a query, the dish, section or fee asked "
                                                  f"about (1 to {MAX_QUERY} characters).")
         found = lookup(self.restaurant, query)
-        item = found.section if found.section is not None else found.item
+        item = WHOLE_MENU if found.menu else found.section if found.section is not None else found.item
         self.lookups.append(Lookup(query=query, found=found.found, item=item, price_pkr=found.price_pkr,
                                    at=self._clock()))
         return ToolOutcome(ok=True, message=_message(found))
@@ -126,5 +147,9 @@ class HelpLineTools:
         if not self.goodbye_heard:
             return ToolOutcome(ok=False, message="Refused: the caller has not said goodbye. Only the caller ends this "
                                                  "call; keep answering their questions.")
+        if not self.closing_said and not self._closing_asked:
+            self._closing_asked = True
+            return ToolOutcome(ok=False, message=f'Refused: the caller has not heard a goodbye yet. Say exactly '
+                                                 f'"{self.closing_line}" now; the call then ends by itself.')
         self.ended = True
         return ToolOutcome(ok=True, message="Call ended.", run_llm=False, ended=True, end=(ANSWERED, reason))

@@ -123,6 +123,28 @@ async def test_closing_line_ends_the_call_only_after_the_callers_goodbye(job):
     assert not refused.ok and refused.end is None  # already ended by the closing line
 
 
+async def test_end_call_accepted_when_the_closing_line_was_said_but_could_not_end_the_call(job):
+    job.bind(lambda outcome, reason: False)  # nothing to hang up with
+    [line] = job.once_lines()
+    assert line.on_said() is False and not job.tools.closing_said  # before the goodbye it does not count
+    job.heard("Thank you, bye.")
+    assert line.on_said() is False and job.tools.closing_said
+    assert (await job.dispatch("end_call", {"reason": "bye"})).end == ("answered", "bye")
+
+
+async def test_whole_menu_lookup_in_the_card_and_summary(job):
+    await job.dispatch("lookup_menu", {"query": "menu"})
+    report = job.build_report("answered", "bye", [], NOW, AT)
+    assert job.result_message(report)["lines"] == [{"text": "whole menu", "amount_pkr": None}]
+    assert "Looked up 1 thing(s): whole menu." in job.summary(report)
+
+
+def test_instructions_name_every_dish_and_say_the_closing_line_first(job):
+    text = job.instructions()
+    assert "name every dish" in text and "size" in text
+    assert "before you call end_call" in text
+
+
 def test_registry_lists_help_line_with_empty_fields_and_menu_choices():
     registry = JobRegistry(RESTAURANTS)
     assert [d.job_id for d in registry.descriptors()] == ["restaurant_order", "help_line"]

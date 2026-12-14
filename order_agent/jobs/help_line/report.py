@@ -14,12 +14,13 @@ from order_agent.model.report import TranscriptLine
 
 ANSWERED = "answered"
 DROPPED = "call_dropped"
+WHOLE_MENU = "whole menu"  # Lookup.item when the caller asked what is on the menu
 TITLES = {ANSWERED: "Questions answered", DROPPED: "The call ended early"}
 
 
 class Lookup(BaseModel):
-    """One lookup_menu call: what was asked, whether the file has it, the dish, section or fee found (a section has
-    no price) and its price."""
+    """One lookup_menu call: what was asked, whether the file has it, the dish, section or fee found (a section and
+    the whole menu have no price) and its price."""
 
     query: str
     found: bool
@@ -54,19 +55,21 @@ def _rs(amount: Decimal) -> str:
     return f"Rs {amount:f}"
 
 
-def _line(lookup: Lookup) -> str:
-    """One lookup as the card and the summary show it."""
-    if not lookup.found:
-        return f"{lookup.query}: not on the menu"
-    if lookup.price_pkr is None:
+def _found_name(lookup: Lookup) -> str:
+    if lookup.price_pkr is None and lookup.item != WHOLE_MENU:
         return f"{lookup.item} (menu section)"
     return str(lookup.item)
+
+
+def _line(lookup: Lookup) -> str:
+    """One lookup as the card shows it."""
+    return _found_name(lookup) if lookup.found else f"{lookup.query}: not on the menu"
 
 
 def summarise(report: HelpLineReport, restaurant_name: str) -> str:
     asked = "; ".join(
         f"{lk.query} (not on the menu)" if not lk.found
-        else f"{lk.item} ({_rs(lk.price_pkr)})" if lk.price_pkr is not None else f"{lk.item} (menu section)"
+        else f"{lk.item} ({_rs(lk.price_pkr)})" if lk.price_pkr is not None else _found_name(lk)
         for lk in report.lookups
     )
     how = "the caller said goodbye" if report.outcome == ANSWERED else "the caller hung up first"

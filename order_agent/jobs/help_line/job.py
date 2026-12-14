@@ -4,7 +4,7 @@ The answering role: no opening (the caller speaks first); the agent answers only
 the lookup_menu tool (tools.py), and the spoken-price guard (guard.py) drops any sentence with an amount the file does
 not hold. The caller ends the call: after their goodbye the agent says the closing line and calls end_call (outcome
 "answered"); the closing line itself also ends the call in code, as the restaurant job's goodbye lines do, in case the
-LLM forgets end_call. A caller who hangs up first gives a call_dropped report with the lookups kept (FR-004).
+LLM forgets end_call, and an end_call without it is refused once (tools.py). A caller who hangs up first gives a call_dropped report with the lookups kept (FR-004).
 """
 
 import re
@@ -18,11 +18,10 @@ from order_agent.controller.tools import ToolOutcome
 from order_agent.jobs.help_line.guard import PriceGuard
 from order_agent.jobs.help_line.report import (ANSWERED, DROPPED, HelpLineReport, caller_transcript, result_message,
                                                summarise)
-from order_agent.jobs.help_line.tools import TOOL_SPECS, HelpLineTools
+from order_agent.jobs.help_line.tools import CLOSING_LINE, TOOL_SPECS, HelpLineTools
 from order_agent.model.report import TranscriptLine
 from order_agent.model.restaurant import Restaurant
 
-CLOSING_LINE = "Thank you for calling {name}. Goodbye."
 UNAVAILABLE_LINE = "I'm sorry, I can't answer questions right now. Please call again later. Goodbye."
 NUDGE_TEXT = ("Your last turn said nothing out loud. Answer the caller's last question now in one or two short "
               "sentences; look it up with lookup_menu first if you have not.")
@@ -39,13 +38,16 @@ section or a fee, look it up with lookup_menu, even if you think you know. You k
 give a total for several dishes.
 - If lookup_menu says something is not on the menu, say plainly that it is not on the menu, with no price. You may \
 offer a similar dish the result names, after looking it up.
+- When a caller asks what a section has, name every dish in it, even if that takes a longer sentence. Say a dish's \
+size when the result gives one.
 - The menu sections are: {sections}. Delivery takes about {minutes} minutes.
 - Speak as on a phone: one or two short, plain sentences per turn. No lists, symbols or markdown. Say amounts in \
 rupees.
 
 Ending the call:
 - The caller ends the call. Never end it while they may still have a question.
-- When the caller says goodbye (or that is all), say exactly: "{closing}" and call end_call in the same turn."""
+- When the caller says goodbye (or that is all), say exactly: "{closing}" Always say this line out loud \
+before you call end_call; never end the call in silence."""
 
 
 def stt_hint(restaurant: Restaurant) -> str:
@@ -64,8 +66,8 @@ class HelpLineJob(Job):
 
     def __init__(self, restaurant: Restaurant, *, clock: Callable[[], datetime] = datetime.now) -> None:
         self.restaurant = restaurant
-        self.closing_line = CLOSING_LINE.format(name=restaurant.name)
         self.tools = HelpLineTools(restaurant, clock=clock)
+        self.closing_line = self.tools.closing_line
         self.guard = PriceGuard.for_restaurant(restaurant)
         self._end_after_line: Callable[[str, str], bool] | None = None
 
@@ -99,6 +101,7 @@ class HelpLineJob(Job):
         so it may be said again later)."""
         if not self.tools.goodbye_heard or self.tools.ended or self._end_after_line is None:
             return False
+        self.tools.closing_said = True  # an end_call after it needs no second goodbye
         if not self._end_after_line(ANSWERED, "the caller said goodbye"):
             return False
         self.tools.ended = True  # a later end_call is refused: the call is over

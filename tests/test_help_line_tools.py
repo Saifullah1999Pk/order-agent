@@ -64,6 +64,7 @@ async def test_end_call_after_goodbye_sets_end_answered(tools):
     tools.heard("How much is the naan?")
     assert not (await tools.dispatch("end_call", {"reason": "done"})).ok
     tools.heard("Okay, thanks. Bye!")
+    tools.closing_said = True  # the job sets it when the closing line has been spoken
     out = await tools.dispatch("end_call", {"reason": "the caller said goodbye"})
     assert out.ok and out.ended and not out.run_llm
     assert out.end == ("answered", "the caller said goodbye")
@@ -106,3 +107,48 @@ async def test_spelling_variant_is_no_exact_match_with_the_menus_dishes(tools):
 async def test_nothing_similar_is_plainly_not_on_the_menu(tools):
     out = await tools.dispatch("lookup_menu", {"query": "sushi"})
     assert out.message.startswith("Not on the menu: sushi.") and "No exact match" not in out.message
+
+
+# --- second fix round: Saif's first voice call on the help line (20261214-071228)
+
+
+async def test_end_call_without_the_closing_line_is_refused_once_per_goodbye(tools):
+    """Gemini called end_call with no words after "Okay, thanks, bye.": the call hung up in silence."""
+    tools.heard("Okay, thanks, bye.")
+    first = await tools.dispatch("end_call", {"reason": "Caller said goodbye."})
+    assert not first.ok and first.end is None and first.run_llm and not tools.ended
+    assert 'Say exactly "Thank you for calling Bundu Khan. Goodbye." now' in first.message
+    second = await tools.dispatch("end_call", {"reason": "Caller said goodbye."})  # a stubborn LLM cannot loop
+    assert second.ok and second.end == ("answered", "Caller said goodbye.")
+
+
+async def test_a_new_goodbye_asks_for_the_closing_line_again(tools):
+    tools.heard("Bye.")
+    assert not (await tools.dispatch("end_call", {"reason": "bye"})).ok
+    tools.heard("Oh wait, how much is the naan?")
+    tools.heard("Thanks, bye.")
+    again = await tools.dispatch("end_call", {"reason": "bye"})
+    assert not again.ok and "Say exactly" in again.message
+    assert (await tools.dispatch("end_call", {"reason": "bye"})).ok
+
+
+async def test_whole_menu_gives_sections_and_dishes_without_prices(tools):
+    out = await tools.dispatch("lookup_menu", {"query": "menu"})
+    assert out.ok and "BBQ: chicken tikka, chicken tikka boti, " in out.message and "Drinks: mint lemonade" in out.message
+    assert "Rs" not in out.message and "sections" in out.message and "offer" in out.message
+    assert tools.lookups == [Lookup(query="menu", found=True, item="whole menu", price_pkr=None, at=AT)]
+
+
+async def test_section_says_how_many_dishes_and_to_name_them_all(tools):
+    out = await tools.dispatch("lookup_menu", {"query": "BBQ"})
+    assert out.message.startswith("On the menu, BBQ has 5 dishes: chicken tikka, Rs 650; ")
+    assert "Name all 5 dishes" in out.message and "Say the size" not in out.message
+
+
+async def test_bracketed_size_is_to_be_said(tools):
+    dish = await tools.dispatch("lookup_menu", {"query": "chicken karahi"})
+    assert dish.message.startswith("On the menu: chicken karahi (half), Rs 1450.")
+    assert 'Say the size: "half chicken karahi"' in dish.message
+    section = await tools.dispatch("lookup_menu", {"query": "Karahi"})
+    assert 'Say the size: "half chicken karahi", "half mutton karahi"' in section.message
+    assert "Say the size" not in (await tools.dispatch("lookup_menu", {"query": "naan"})).message
