@@ -18,6 +18,10 @@ so a run that answers a caller line not yet in the conversation reads the LLM's 
 until LiveKit commits that line (conversation_item_added), which it does only for the run it keeps, before any of the
 run's speech or tool calls start. A discarded run is cancelled before that and leaves no trace.
 
+While the caller is speaking again, or Whisper is still busy with their next words, the reply waits (hold.py): before
+each piece of the LLM's stream leaves the node (so neither speech nor tool calls start), before a reply's first audio
+(the synthesis takes a while) and before a tool runs. New words discard it, and one reply answers both lines.
+
 The LLM stage of each turn's latency line is measured here (llm_stage_secs): from the later of the node's start and
 the commit of the caller's line to the first raw text token. LiveKit's own llm_node_ttft for a preemptive run counts
 the time held at the commit gate, which is endpointing, not the LLM.
@@ -26,6 +30,7 @@ the time held at the commit gate, which is endpointing, not the LLM.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable
 from typing import Any
@@ -36,6 +41,7 @@ from livekit.agents.types import FlushSentinel
 from order_agent.config import Settings
 from order_agent.controller.session import CallSession
 from order_agent.controller.speech import SpokenTextGuard
+from order_agent.heads.livekit.hold import CallerSpeech, ReplyHold
 from order_agent.heads.livekit.sentences import SentenceCutter
 from order_agent.heads.livekit.tools import JobTools
 
@@ -91,8 +97,14 @@ class JobAgent(Agent):
         self._commit_times: dict[str, float] = {}  # caller line id -> when LiveKit committed it
         self._llm_stages: dict[str, float] = {}  # caller line id -> the LLM stage of the reply's first text
 
+        self._speech: CallerSpeech | None = None  # None: text mode, or a recogniser that does not report
+        self._hold: ReplyHold | None = None  # the hold of the reply now leaving the node
+
     async def on_enter(self) -> None:
         self.session.on("conversation_item_added", self._on_item_added)
+        self._speech = getattr(self.session.stt, "caller_speech", None)
+        if self._speech is not None:
+            self.session.on("user_state_changed", lambda ev: self._speech.caller_state(ev.new_state))
 
     def _on_item_added(self, ev: Any) -> None:
         item = ev.item
@@ -141,11 +153,21 @@ class JobAgent(Agent):
             ctx.session.say(words, add_to_chat_ctx=False)
 
     async def _tool_ready(self, ctx: RunContext) -> bool:
-        """Wait until the sentence this step said before the tool call has played; False when the caller cut it off."""
-        if not self._step_spoke:
-            return True
-        await ctx.wait_for_playout()
+        """Wait until the sentence this step said before the tool call has played, and for what the caller is saying
+        meanwhile; False when the caller's words cut the reply off."""
+        if self._step_spoke:
+            await ctx.wait_for_playout()
+        if (hold := self._new_hold()) is not None:
+            settled = asyncio.ensure_future(hold.settled())
+            await ctx.speech_handle.wait_if_not_interrupted([settled])
+            settled.cancel()
         return not ctx.speech_handle.interrupted
+
+    def _new_hold(self) -> ReplyHold | None:
+        """A hold for a later moment of the reply now running; None when that reply has waited long enough."""
+        if self._speech is None or (self._hold is not None and self._hold.released):
+            return None
+        return ReplyHold(self._speech)
 
     def _sync_tools(self, tools: list[llm.Tool]) -> None:
         """A step after a tool round sees tools the round added (update_tools only reaches the next turn)."""
@@ -178,7 +200,17 @@ class JobAgent(Agent):
             ready = max(started, self._commit_times.get(last.id, started))
             self._llm_stages[last.id] = max(0.0, marks["text"] - ready)
 
-        return self.spoken_stream(stamped(), gate=self.commit_gate(chat_ctx), on_first_text=first_text)
+        hold = ReplyHold(self._speech) if self._speech is not None else None
+        return self.spoken_stream(stamped(), gate=self.commit_gate(chat_ctx), on_first_text=first_text, hold=hold)
+
+    async def tts_node(self, text: AsyncIterable[str], model_settings: ModelSettings) -> AsyncIterator[Any]:
+        first = True
+        async with contextlib.aclosing(Agent.default.tts_node(self, text, model_settings)) as frames:
+            async for frame in frames:
+                if first and self.session.agent_state != "speaking" and (hold := self._new_hold()) is not None:
+                    await hold.settled()
+                first = False
+                yield frame
 
     def llm_stage_secs(self, caller_line_id: str) -> float | None:
         """The LLM stage of the reply to this caller line (for the latency line); None when unknown."""
@@ -186,15 +218,19 @@ class JobAgent(Agent):
 
     async def spoken_stream(
         self, source: AsyncIterable[llm.ChatChunk | str | FlushSentinel], gate: asyncio.Event | None = None,
-        on_first_text: Callable[[], None] | None = None,
+        on_first_text: Callable[[], None] | None = None, hold: ReplyHold | None = None,
     ) -> AsyncIterator[llm.ChatChunk | str | FlushSentinel]:
         """The LLM's stream with only the text the filter keeps, one sentence (and its end) at a time; with a
-        ``gate``, nothing leaves (and the filter does not run) until the gate is set."""
+        ``gate``, nothing leaves (and the filter does not run) until the gate is set; with a ``hold``, nothing leaves
+        while the caller's next words are still to come."""
         if gate is not None:
             source = _held_until(source, gate)
         cutter = SentenceCutter()
         first = True
         async for chunk in source:
+            if hold is not None:
+                await hold.settled()
+                self._hold = hold
             if isinstance(chunk, str):
                 content = chunk
             elif isinstance(chunk, llm.ChatChunk) and chunk.delta is not None and chunk.delta.content:
@@ -215,6 +251,8 @@ class JobAgent(Agent):
                 async for out in self._speak(sentence, first):
                     first = False
                     yield out
+        if hold is not None:
+            await hold.settled()
         for sentence in cutter.flush():
             async for out in self._speak(sentence, first):
                 first = False

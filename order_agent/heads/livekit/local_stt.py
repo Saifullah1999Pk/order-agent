@@ -21,6 +21,7 @@ from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, NOT_GIVEN, APIConn
 from loguru import logger
 
 from order_agent.controller.job import Job
+from order_agent.heads.livekit.hold import CallerSpeech
 from order_agent.heads.shared.hearing import NO_SPEECH_PROB, as_rupees, confident_speech, echoes_hint, is_whisper_phantom
 
 WHISPER_RATE = 16000
@@ -67,6 +68,7 @@ class WhisperSTT(stt.STT):
         # TODO(spec 011 Stage 2): the job should declare whether its hint is a menu (the help line's may not be);
         # whisper_for_job then passes that instead of this default.
         self._no_speech_prob = no_speech_prob
+        self.caller_speech = CallerSpeech()  # the agent holds a reply while a recognition is running (hold.py)
 
     @property
     def model(self) -> str:
@@ -83,7 +85,20 @@ class WhisperSTT(stt.STT):
         language: NotGivenOr[str] = NOT_GIVEN,
         conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS,
     ) -> stt.SpeechEvent:
-        samples = _mono_16k(buffer)
+        text = ""
+        self.caller_speech.recognition_started()
+        try:
+            text = await self._heard(_mono_16k(buffer))
+        finally:
+            self.caller_speech.recognition_done(text)
+        return stt.SpeechEvent(
+            type=stt.SpeechEventType.FINAL_TRANSCRIPT,
+            request_id=utils.shortuuid(),
+            alternatives=[stt.SpeechData(language=LANGUAGE, text=text)],
+        )
+
+    async def _heard(self, samples: np.ndarray) -> str:
+        """What the caller said in this segment; "" for none."""
         model, hint = self._model, self._hint
 
         def transcribe() -> list:
@@ -104,11 +119,7 @@ class WhisperSTT(stt.STT):
         text = as_rupees(text)  # "$6.50" is 650 rupees: the LLM, the rules and the report all read this line
         if text:
             logger.debug(f"Transcription (local): [{text}]")
-        return stt.SpeechEvent(
-            type=stt.SpeechEventType.FINAL_TRANSCRIPT,
-            request_id=utils.shortuuid(),
-            alternatives=[stt.SpeechData(language=LANGUAGE, text=text)],
-        )
+        return text
 
 
 def whisper_for_job(job: Job, model: Any) -> WhisperSTT:
