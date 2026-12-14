@@ -110,3 +110,47 @@ async def test_hangup_runs_once():
     await asyncio.gather(hooks.hangup(), hooks.hangup())
     await hooks.hangup()
     assert log.count("result") == 1 and log.count("delete") == 1
+
+
+class _ClosingSession(rtc.EventEmitter):
+    """An AgentSession that refuses generate_reply as a closing one does (agent_session.py)."""
+
+    def __init__(self, message="AgentSession is closing, cannot use generate_reply()"):
+        super().__init__()
+        self.message = message
+
+    def generate_reply(self):
+        raise RuntimeError(self.message)
+
+
+class _Agent:
+    def __init__(self):
+        from livekit.agents.llm import ChatContext
+        self.chat_ctx = ChatContext.empty()
+
+    async def update_chat_ctx(self, ctx):
+        self.chat_ctx = ctx
+
+
+async def test_the_opening_is_skipped_quietly_when_the_caller_has_left(tmp_path):
+    """Live log 2026-12-14 07:25:44: the opening timer fired while the session was closing ("Task exception was never
+    retrieved ... AgentSession is closing")."""
+    from order_agent.controller.job import Opening
+
+    job = FakeJob()
+    job.opening = Opening(0.0, "Open the call.")
+    call_session = CallSession(job, reports_dir=tmp_path, now=NOW)
+    call_session.attach_hooks(LiveKitHooks(_ClosingSession(), _Agent()))
+    failed = []
+    asyncio.get_running_loop().set_exception_handler(lambda _loop, context: failed.append(context))
+    call_session.channel_opened()
+    task = call_session._opening._task
+    await asyncio.wait({task})
+    assert task.exception() is None and failed == []
+
+
+async def test_inject_still_raises_other_errors():
+    import pytest
+
+    with pytest.raises(RuntimeError, match="no activity"):
+        await LiveKitHooks(_ClosingSession("no activity"), _Agent()).inject("Open the call.")

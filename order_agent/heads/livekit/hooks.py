@@ -44,7 +44,12 @@ class LiveKitHooks:
         ctx = self._agent.chat_ctx.copy()
         ctx.add_message(role="developer", content=text)
         await self._agent.update_chat_ctx(ctx)
-        self._session.generate_reply()
+        try:
+            self._session.generate_reply()
+        except RuntimeError as exc:
+            if "is closing" not in str(exc) and "isn't running" not in str(exc):
+                raise
+            logger.debug(f"Nothing said: the call is over ({exc})")  # e.g. the opening timer as the caller leaves
 
     async def hangup(self) -> None:
         if self._hung_up:
