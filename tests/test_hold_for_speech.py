@@ -132,3 +132,9 @@ async def test_recognition_that_starts_before_the_state_change_is_not_counted_tw
     speech.caller_state("listening")
     speech.recognition_done("")
     assert not speech.pending
+
+
+async def test_a_caller_state_stuck_on_speaking_does_not_hold_forever():
+    speech = CallerSpeech()
+    speech.caller_state("speaking")  # e.g. steady noise, or the microphone closed while they spoke
+    await asyncio.wait_for(ReplyHold(speech, speaking_limit=0.1).settled(), 1.0)

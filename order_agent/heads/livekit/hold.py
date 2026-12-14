@@ -19,6 +19,7 @@ import time
 from loguru import logger
 
 HOLD_SECS = 6.0  # the longest wait for a recognition; the time the caller is speaking does not count
+SPEAKING_SECS = 30.0  # the longest wait for a caller who keeps speaking (or steady noise taken for speech)
 DISCARD_SECS = 3.5  # LiveKit discards the reply at once, or when it commits the new words (2.5 s at the latest)
 START_SECS = 0.5  # a segment's recognition starts within this time, or never
 
@@ -83,10 +84,11 @@ class CallerSpeech:
 class ReplyHold:
     """One reply's wait, from the words known when it was started."""
 
-    def __init__(self, speech: CallerSpeech, *, limit: float = HOLD_SECS, discard_secs: float = DISCARD_SECS) -> None:
+    def __init__(self, speech: CallerSpeech, *, limit: float = HOLD_SECS, speaking_limit: float = SPEAKING_SECS,
+                 discard_secs: float = DISCARD_SECS) -> None:
         self._speech = speech
         self._words = speech.words
-        self._left = limit
+        self._left = {False: limit, True: speaking_limit}  # by whether the caller is speaking
         self._discard_secs = discard_secs
         self.released = False  # waited as long as it may: not held again
         self.held_secs = 0.0
@@ -108,12 +110,11 @@ class ReplyHold:
             if not self._speech.pending:
                 return
             speaking, since = self._speech.speaking, time.monotonic()
-            await self._speech.changed(min(0.05, max(0.0, self._left)) if not speaking else 0.5)
-            if not speaking:
-                self._left -= time.monotonic() - since
-                if self._left <= 0 and self._speech.words == self._words:
-                    logger.warning("The caller's speech is still being recognised; the reply goes on without it")
-                    self.released = True
-                    return
+            await self._speech.changed(min(0.05, max(0.0, self._left[speaking])))
+            self._left[speaking] -= time.monotonic() - since
+            if self._left[speaking] <= 0 and self._speech.words == self._words:
+                logger.warning("The caller's next words are still not recognised; the reply goes on without them")
+                self.released = True
+                return
         await asyncio.sleep(self._discard_secs)
         self.released = True
