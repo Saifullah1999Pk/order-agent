@@ -739,6 +739,8 @@ class OrderSession:
         say so (single-turn test of scored run 5: the bot gave up on the restaurant's Rs 2550 for its Rs 2400 cart)."""
         if not (self._listen and self._lines and self.cart_total_known()):
             return ""
+        if self.missing_lines():
+            return ""  # half the order is in the cart: their total is for all of it (live call 20261214-163124)
         last = self._lines[-1]
         if not re.search(r"\btotal", last, re.I):
             return ""
