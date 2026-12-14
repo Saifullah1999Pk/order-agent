@@ -41,6 +41,8 @@ class SpokenTextGuard(speech.SpokenTextGuard):
         on_order_goodbye: Callable[[], None] | None = None,
         rewrite: Callable[[str], str] | None = None,
         on_no_prices_goodbye: Callable[[], None] | None = None,
+        spoken_text: Callable[[str], str] | None = None,
     ) -> None:
         super().__init__(goodbye_lines(over_budget=on_goodbye, mismatch=on_mismatch_goodbye, order=on_order_goodbye,
-                                       no_prices=on_no_prices_goodbye), on_spoken=on_spoken, rewrite=rewrite)
+                                       no_prices=on_no_prices_goodbye), spoken_text=spoken_text, on_spoken=on_spoken,
+                         rewrite=rewrite)

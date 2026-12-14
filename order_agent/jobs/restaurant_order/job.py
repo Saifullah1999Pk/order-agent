@@ -70,6 +70,10 @@ class RestaurantOrderJob(Job):
     def stt_hint(self) -> str:
         return self._hint
 
+    def spoken_text(self, sentence: str) -> str:
+        """Menu mode: the over-budget goodbye is replaced by a question for other options until that was answered."""
+        return self.session.allowed_to_say(sentence)
+
     def once_lines(self) -> tuple[OnceLine, ...]:
         return goodbye_lines(over_budget=self.over_budget_goodbye_said, mismatch=self.mismatch_goodbye_said,
                              order=self.order_goodbye_said, no_prices=self.no_prices_goodbye_said)

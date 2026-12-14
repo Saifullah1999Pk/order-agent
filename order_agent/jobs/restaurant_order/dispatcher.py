@@ -192,4 +192,5 @@ class ToolDispatcher:
         # pipeline end). A refusal still lets the LLM respond so it can adapt.
         if result.ok:
             return ToolOutcome(ok=True, message=result.message, run_llm=False, ended=True)
-        return ToolOutcome(ok=False, message=result.message)
+        # After "Do you have anything else ...?" the agent waits for the answer instead of talking on.
+        return ToolOutcome(ok=False, message=result.message, run_llm=not self.session.waiting_for_options)

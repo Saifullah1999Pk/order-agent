@@ -23,8 +23,11 @@ NO_CHICKEN = {"chicken": ["chicken"]}  # call 4 (20261210-121424): edited goal: 
 PRICES_FIRST = ("Refused: ask the restaurant the price of {names} first, then call plan_order with the prices they "
                 "said. Do not say your order yet.")
 CHARGES_FIRST = "Refused: ask about the {what} first (one question), record {them}, then plan. Do not say your order yet."
-# a live plan's way out, with the exact goodbye code ends the call on (fix round 1)
-LIVE_EXIT = f' only if nothing they offered fits your budget, say exactly "{OVER_BUDGET_GOODBYE}" and call end_call with outcome not_ordered.'
+# a live plan's way out: first one question for other options (changed after live call 20261214-073952, where the agent
+# gave up without asking), then the exact goodbye code ends the call on (fix round 1)
+ASK_OPTIONS = "Do you have anything without chicken, or anything cheaper?"
+LIVE_EXIT = f' only if nothing they offered fits your budget, ask the restaurant once, exactly: "{ASK_OPTIONS}" and wait for their answer.'
+GOODBYE_EXIT = f' only if nothing they offered fits your budget, say exactly "{OVER_BUDGET_GOODBYE}" and call end_call with outcome not_ordered.'
 REPLAN_BEFORE_GIVING_UP = ("Refused: call plan_order again with cheaper items the restaurant offered before giving up; "
                            "if nothing fits, end the call.")
 
@@ -187,7 +190,9 @@ def test_menu_end_call_over_budget_refused_once_without_replan(make_brief):
     assert not result.ok
     assert result.message == REPLAN_BEFORE_GIVING_UP
     assert s.state == "open"
-    # once per call: a second try ends the call
+    # once per call; then it must have asked for other options (live call 20261214-073952)
+    s.agent_said(ASK_OPTIONS)
+    s.hear("No, sorry.")
     assert s.end("not_ordered", "over budget").ok
     assert s.state == "ended"
 
@@ -196,6 +201,8 @@ def test_menu_end_call_after_a_replan_is_not_refused(make_brief):
     s = _planned_then_corrected_over_budget(make_brief)
     replan = s.plan_order([PlanLine(MUTTON, 2, Decimal("850"))])  # tried, still too dear
     assert not replan.ok
+    s.agent_said(ASK_OPTIONS)  # live call 20261214-073952: asked before giving up
+    s.hear("No, sorry.")
     assert s.end("not_ordered", "nothing they offered fits").ok
 
 
@@ -257,6 +264,9 @@ def test_live_plan_refusals_name_the_way_out_when_nothing_fits(make_brief):
     below = s.plan_order([PlanLine(NAAN, 3, Decimal("60"))])  # 180 + 400 fits, below the minimum
     assert below.message == ("Refused: Plan food is Rs 180, below the Rs 1000 minimum. Add items the restaurant offered "
                              "to reach it within your budget;" + LIVE_EXIT)
+    s.agent_said(ASK_OPTIONS)
+    s.hear("No, that is all.")
+    assert s.plan_order([PlanLine(NAAN, 3, Decimal("60"))]).message.endswith(GOODBYE_EXIT)
     assert s.end("not_ordered", "nothing they offered fits the budget").ok  # no over-budget cart refusal: not held up
 
 

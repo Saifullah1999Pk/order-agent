@@ -219,6 +219,19 @@ MENU_OVER_BUDGET = "Refused: That is over your budget"  # how a menu-mode over-b
 REPLAN_BEFORE_GIVING_UP = ("Refused: call plan_order again with cheaper items the restaurant offered before giving up; "
                            "if nothing fits, end the call.")
 
+# Live call 20261214-073952: the avoid list was chicken, only chicken dishes had been offered, and the agent said the
+# over-budget goodbye without asking for anything else. What the refusals that point at giving up have in common:
+_LAST_RESORT = "only if nothing they offered"
+_OPTIONS_QUESTION = re.compile(
+    r"\b(?:anything|something|what\s+else|any\s+other|cheaper|less\s+expensive|without"
+    r"|other\s+(?:\w+\s+){0,2}(?:options?|dish(?:es)?|items?|things?))\b", re.I)
+_GOODBYE_FIRST, _GOODBYE_LAST = OVER_BUDGET_GOODBYE.replace("today. ", "today.|").split("|")
+MAX_OPTIONS_HOLDS = 2  # how often the goodbye, or end_call, is held back for the question: never a loop
+
+
+def _same_words(a: str, b: str) -> bool:
+    return " ".join(a.lower().split()) == " ".join(b.lower().split())
+
 
 class OrderSession:
     def __init__(self, brief: OrderBrief, now: datetime, listen: bool = False, clock: Callable[[], datetime] | None = None):
@@ -248,6 +261,10 @@ class OrderSession:
         self._planned = False  # menu mode: plan_order has been accepted, so brief.wanted is the plan
         self._last_plan_refusal: str | None = None  # menu mode: the previous plan_order's refusal, for the loop guard
         self._replan_refused = False  # menu mode: ending over budget without a re-plan was refused (once per call)
+        self._options_asked_at: int | None = None  # menu mode: restaurant lines when the agent asked for other options
+        self._options_sent_at: int | None = None  # the same, when its goodbye was last replaced by that question
+        self._goodbyes_replaced = self._ends_held = 0  # at most MAX_OPTIONS_HOLDS each
+        self._goodbye_held = False  # the rest of a replaced goodbye is still to come
         self._price_asks: list[tuple[int, frozenset[str]]] = []  # menu mode: (restaurant lines heard, words) per price question
         self._price_unclear: dict[frozenset[str], set[int]] = {}  # menu mode: item -> restaurant replies its price was unclear in
         self.now = now
@@ -299,6 +316,9 @@ class OrderSession:
             self._menu.agent_said(text)
             if "?" in text and _PRICE_QUESTION.search(text):
                 self._price_asks.append((self._restaurant_lines, normalise(text)))
+            if "?" in text and self._options_asked_at is None and (
+                    self.options_question in text or (self._plan_trouble() and _OPTIONS_QUESTION.search(text))):
+                self._options_asked_at = self._restaurant_lines
         self._agent_lines.append(text)
         if self.state == "confirmed" and text.strip():
             self._spoke_after_confirm = True  # spec 009
@@ -584,6 +604,71 @@ class OrderSession:
                 return True
         return False
 
+    # Menu mode, live: before giving up over the budget, ask the restaurant once for other options.
+
+    @property
+    def options_question(self) -> str:
+        avoid = [words[0] for words in self.brief.never.values() if words]
+        what = f"anything without {' or '.join(avoid)}" if 1 <= len(avoid) <= 3 else "anything else"
+        return f"Do you have {what}, or anything cheaper?"
+
+    def _plan_trouble(self) -> bool:
+        """The last plan, or the budget under it, was refused with a way out, and no plan was accepted since."""
+        for event in reversed(self.events):
+            if event.tool == "plan_order" and event.ok:
+                return False
+            if not event.ok and _LAST_RESORT in event.message:
+                return True
+        return False
+
+    def _options_settled(self) -> bool:
+        """Asked, and the restaurant has spoken since. Once is enough for the call: whatever it then offered may not
+        fit either, and the agent must be able to end."""
+        if not (self._listen and self.brief.menu_mode):
+            return True
+        return self._options_asked_at is not None and self._restaurant_lines > self._options_asked_at
+
+    @property
+    def waiting_for_options(self) -> bool:
+        """The question was asked (or is being said) and the restaurant has not answered yet."""
+        return self._restaurant_lines in (self._options_asked_at, self._options_sent_at)
+
+    def _give_up(self) -> str:
+        """How a menu-mode refusal says to give up: the question first, the goodbye once it was answered."""
+        if self._options_settled():
+            return END_OVER_BUDGET
+        return f'ask the restaurant once, exactly: "{self.options_question}" and wait for their answer'
+
+    def allowed_to_say(self, sentence: str) -> str:
+        """The sentence the agent may say: the over-budget goodbye becomes the question until it was answered."""
+        if _same_words(sentence, _GOODBYE_FIRST):
+            self._goodbye_held = False
+            if self._options_settled() or self.state != "open":
+                return sentence
+            if self.waiting_for_options:
+                self._goodbye_held = True
+                return ""
+            if self._goodbyes_replaced >= MAX_OPTIONS_HOLDS:
+                return sentence
+            self._goodbye_held = True
+            self._goodbyes_replaced += 1
+            self._options_sent_at = self._restaurant_lines
+            return self.options_question
+        if self._goodbye_held and _same_words(sentence, _GOODBYE_LAST):
+            return ""
+        self._goodbye_held = False
+        return sentence
+
+    def _ask_options_first(self) -> ToolResult | None:
+        """The refusal of an end_call that gives up over the budget before the question was asked and answered."""
+        if self._options_settled() or not self._plan_trouble() or self._ends_held >= MAX_OPTIONS_HOLDS:
+            return None
+        self._ends_held += 1
+        if self.waiting_for_options:
+            return ToolResult(False, "Refused: you have just asked what else they have. Wait for their answer.")
+        return ToolResult(False, f'Refused: before you give up, ask the restaurant once, exactly: "{self.options_question}" '
+                                 "Then plan again with what they offer; if nothing fits, end the call.")
+
     def _gives_up_too_early(self) -> bool:
         """Spec 008 FR-002: a live call's order is complete, priced, within budget and above any minimum, and
         confirm_order was never tried (minimum_reachable 20261201-152329 a2, 20261130-123359)."""
@@ -773,7 +858,7 @@ class OrderSession:
         if drop:
             text += f" Dropping the optional item '{drop}' (remove_item) would make room."
         return text + (" Call plan_order again with fewer or cheaper items the restaurant offered; only if nothing "
-                       f"they offered fits, {END_OVER_BUDGET}.")
+                       f"they offered fits, {self._give_up()}.")
 
     def _over_budget(self, what: str, new_total: Decimal, line=None, exclude: str = "", price: Decimal | None = None) -> ToolResult:
         budget = self.brief.budget_pkr
@@ -860,7 +945,7 @@ class OrderSession:
                                self._price_lock, fees=self.delivery_fee_pkr + self.tax_pkr,
                                minimum=self.minimum_order_pkr,
                                unknown=self._unknown_charges() if self._listen else None,  # live calls: prices and fees first
-                               give_up=END_OVER_BUDGET, unclear=self._unclear_price)
+                               give_up=self._give_up(), unclear=self._unclear_price)
         repeated, self._last_plan_refusal = refusal is not None and refusal == self._last_plan_refusal, refusal
         if refusal:
             # The same refusal twice in a row: the agent is looping (scored run 20261213-161822 menu_sold_out_replan:
@@ -1360,6 +1445,8 @@ class OrderSession:
         if outcome == "not_ordered" and self._gives_up_without_replan():
             self._replan_refused = True
             return ToolResult(False, REPLAN_BEFORE_GIVING_UP)
+        if outcome == "not_ordered" and (refusal := self._ask_options_first()):
+            return refusal
         if outcome == "not_ordered" and self._gives_up_too_early():
             self._give_up_refused = True
             return ToolResult(False, (
