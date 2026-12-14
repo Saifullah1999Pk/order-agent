@@ -24,6 +24,7 @@ from order_agent.config import Settings
 from order_agent.heads.shared.hearing import (  # noqa: F401  moved there; re-exported here
     NO_SPEECH_PROB,
     _field,
+    as_rupees,
     echoes_hint,
     is_whisper_phantom,
     speech_text,
@@ -95,6 +96,7 @@ class HedgedWhisperSTTService(WhisperSTTService):
     async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame, None]:
         await self.start_processing_metrics()
         text, source = await first_transcript(lambda: self._groq_text(audio), lambda: self._local_text(audio), self._hedge_after)
+        text = as_rupees(text)
         await self.stop_processing_metrics()
         if text:
             await self._handle_transcription(text, True, self._settings.language)
@@ -134,6 +136,8 @@ class DropsEchoedHint:
             if isinstance(frame, TranscriptionFrame) and is_whisper_phantom(frame.text):
                 logger.warning(f"Dropped a transcript that is only a Whisper silence phantom: {frame.text!r}")
                 continue
+            if isinstance(frame, TranscriptionFrame):
+                frame.text = as_rupees(frame.text)
             yield frame
 
 

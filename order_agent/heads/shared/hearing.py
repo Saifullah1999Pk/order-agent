@@ -57,3 +57,35 @@ def is_whisper_phantom(text: str) -> bool:
     words = re.sub(r"[^a-z' ]+", " ", text.lower().replace("\u2019", "'"))
     rest, found = _PHANTOMS.subn(" ", " ".join(words.split()))
     return found > 0 and all(w in _PHANTOM_FILLERS for w in rest.split())
+
+
+# Whisper often writes a spoken rupee price as dollars and cents: "six fifty" -> "$6.50", "eighteen forty" -> "18.40"
+# (Saif's live calls 20261214-073542 and 073703). Rupee prices here have no paisa, so one or two digits, a point and
+# exactly two digits are one joined number. Amounts in another unit, times and dotted numbers are left alone.
+_DOLLAR = re.compile(r"\$\s?(?=\d)")
+_JOINED_AMOUNT = re.compile(r"(?<![\d:/])(?<!\d[.,])(?<![A-Za-z]-)([1-9]\d?)\.(\d\d)(?![.,:/]?\d|\w|-(?!\d{1,2}\.\d\d\b)\d)")
+_OTHER_UNIT_AFTER = re.compile(
+    r"\s*(?:%|(?:per\s?cent|percent|lit(?:re|er)s?|ltrs?|l|ml|kgs?|kilos?|g|grams?|inch(?:es)?|km|hours?|hrs?|minutes?"
+    r"|mins?|stars?|k|hundred|thousand|lakhs?|lacs?|million)\b)", re.I)
+_CLOCK_AFTER = re.compile(
+    r"\s*(?:[ap]\.?\s?m\b|o['\u2019]?\s?clock\b|tonight\b|(?:in\s+the\s+)?(?:morning|afternoon|evening)\b|at\s+night\b)", re.I)
+_CLOCK_BEFORE = re.compile(  # "by 8.15", "we close at 10.30"; not "malai boti is at 7.90"
+    r"\b(?:by|until|till|before|after|since)\s+$"
+    r"|\b(?:open|opens|close|closes|closed|arrives?|reach|reaches|ready|delivered?|come|comes|there|here)\b"
+    r"[^.?!,;\d]{0,20}\b(?:at|around|about)\s+$", re.I)
+
+
+def as_rupees(text: str) -> str:
+    """A transcript with its rupee amounts as they were said: "$6.50" -> "650", "$2,490" -> "2,490"."""
+
+    def join(match: re.Match) -> str:
+        before, after = text[:match.start()], text[match.end():]
+        if _OTHER_UNIT_AFTER.match(after):
+            return match.group(0)
+        is_clock = int(match.group(1)) <= 23 and int(match.group(2)) < 60
+        if is_clock and (_CLOCK_AFTER.match(after) or _CLOCK_BEFORE.search(before)):
+            return match.group(0)
+        return match.group(1) + match.group(2)
+
+    text = _DOLLAR.sub("", text)
+    return _JOINED_AMOUNT.sub(join, text)

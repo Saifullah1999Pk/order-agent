@@ -20,7 +20,7 @@ from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, NOT_GIVEN, APIConn
 from loguru import logger
 
 from order_agent.controller.job import Job
-from order_agent.heads.shared.hearing import NO_SPEECH_PROB, echoes_hint, is_whisper_phantom, speech_text
+from order_agent.heads.shared.hearing import NO_SPEECH_PROB, as_rupees, echoes_hint, is_whisper_phantom, speech_text
 
 WHISPER_RATE = 16000
 LANGUAGE = "en"
@@ -97,6 +97,7 @@ class WhisperSTT(stt.STT):
         if text and is_whisper_phantom(text):
             logger.warning(f"Dropped a transcript that is only a Whisper silence phantom: {text!r}")
             text = ""
+        text = as_rupees(text)  # "$6.50" is 650 rupees: the LLM, the rules and the report all read this line
         if text:
             logger.debug(f"Transcription (local): [{text}]")
         return stt.SpeechEvent(
