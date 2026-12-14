@@ -59,7 +59,8 @@ class Job(Protocol):
 
     def said(self, text: str, *, spoken: bool = True) -> None:
         """A sentence the agent actually spoke (``spoken``), or the agent's whole turn as written to the transcript
-        (``spoken=False``)."""
+        (``spoken=False``). On a head that knows what was played (LiveKit), only what was played, and always with
+        ``spoken=False``: first as it is played, then in the whole turn."""
         ...
 
     def build_report(
@@ -73,6 +74,10 @@ class Job(Protocol):
     def result_message(self, report: Any) -> dict: ...
 
     # --- optional members, with their defaults
+
+    def speaking(self, text: str) -> None:
+        """A sentence is about to be spoken, and may still be cut off: no fact the caller must have heard may be
+        taken from it (``said`` brings it once it was played)."""
 
     def spoken_text(self, sentence: str) -> str:
         """Per-job spoken-text hook after the generic filter; "" drops the sentence."""

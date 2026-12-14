@@ -80,9 +80,13 @@ class RestaurantOrderJob(Job):
         self._acknowledger.heard(text)
         self.session.hear(text)
 
+    def speaking(self, text: str) -> None:
+        if text.strip():
+            self._acknowledger.agent_spoke()  # the "Okay." is decided while the sentence is still to be played
+
     def said(self, text: str, *, spoken: bool = True) -> None:
-        if spoken and text.strip():
-            self._acknowledger.agent_spoke()
+        if spoken:
+            self.speaking(text)
         self.session.agent_said(text)
 
     def caller_turn_started(self) -> None:

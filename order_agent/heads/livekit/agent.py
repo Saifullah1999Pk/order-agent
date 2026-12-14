@@ -3,10 +3,14 @@
 The agent's instructions are the job's (read at call start) and its tools are the job's tool specs, built at runtime
 (tools.py). Its llm_node wraps LiveKit's default node: tool-call chunks pass through unchanged, and the text is cut
 into sentences, each run through the call's speech filter (code-like text dropped, then phone numbers spelled, then
-the job's spoken-text hook, then the "Okay." rewrite, then the job's once-only lines, then ``agent_spoke``;
+the job's spoken-text hook, then the "Okay." rewrite, then the job's once-only lines, then ``agent_speaking``;
 controller/speech.py). Only what the filter keeps leaves the node, so a dropped sentence is neither spoken, shown on
 the page, nor kept in the LLM context (contracts/job-interface.md guarantee 5). Each sentence ends its own TTS
 segment (FlushSentinel), so it is synthesised as soon as it is complete, as the Pipecat head does.
+
+What the agent has said counts only once it was played (the bridge's ``agent_played``), so a tool call that comes after
+a sentence in the same step waits until that sentence has played, and is not run when the caller cut it off: the agent
+answers the caller first (live call 20261214-073014 confirmed an order on an address nobody heard).
 
 Preemptive generation: LiveKit may run llm_node while the caller's turn is not final yet and discard the run if the
 caller goes on. The filter has effects on the call (it notes what the agent said, and a goodbye line ends the call),
@@ -26,41 +30,14 @@ import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable
 from typing import Any
 
-from livekit import blingfire
 from livekit.agents import Agent, ModelSettings, RunContext, llm
 from livekit.agents.types import FlushSentinel
 
 from order_agent.config import Settings
 from order_agent.controller.session import CallSession
 from order_agent.controller.speech import SpokenTextGuard
+from order_agent.heads.livekit.sentences import SentenceCutter
 from order_agent.heads.livekit.tools import JobTools
-
-
-class _Sentences:
-    """Cuts streamed text into sentences, as LiveKit's own (blingfire) sentence tokenizer does; the last, possibly
-    unfinished, sentence is held until more text comes or the stream ends."""
-
-    def __init__(self) -> None:
-        self._buf = ""
-
-    def push(self, text: str) -> list[str]:
-        self._buf += text
-        if not self._buf.strip():
-            return []
-        _, offsets = blingfire.text_to_sentences_with_offsets(self._buf)
-        if len(offsets) < 2:
-            return []
-        last_start = offsets[-1][0]
-        done = [self._buf[a:b].strip() for a, b in offsets[:-1]]
-        self._buf = self._buf[last_start:]
-        return [s for s in done if s]
-
-    def flush(self) -> list[str]:
-        rest, self._buf = self._buf.strip(), ""
-        if not rest:
-            return []
-        _, offsets = blingfire.text_to_sentences_with_offsets(rest)
-        return [s for s in (rest[a:b].strip() for a, b in offsets) if s] or [rest]
 
 
 async def _held_until(source: AsyncIterable[Any], gate: asyncio.Event) -> AsyncIterator[Any]:
@@ -99,13 +76,14 @@ class JobAgent(Agent):
     def __init__(self, call: CallSession, *, acknowledge: bool = True) -> None:
         self._call = call
         self._acknowledge = acknowledge
-        self._job_tools = JobTools(call, on_call=self._on_tool_call)
+        self._job_tools = JobTools(call, on_call=self._on_tool_call, ready=self._tool_ready)
         super().__init__(instructions=call.instructions, tools=list(self._job_tools.tools))
         self._job_tools.bind(self)
         job = call.job
         self._guard = SpokenTextGuard(once_lines=job.once_lines(), spoken_text=job.spoken_text,
-                                      on_spoken=call.agent_spoke, rewrite=call.after_acknowledgement)
+                                      on_spoken=call.agent_speaking, rewrite=call.after_acknowledgement)
         self._step_calls: list[str] = []  # tool names the current generation step has asked for
+        self._step_spoke = False  # whether the current generation step has said something
         self._step_key: tuple[str, int] | None = None  # the step whose first tool call has been seen
         self._committed: set[str] = set()  # ids of the caller lines LiveKit has added to the conversation
         self._gates: dict[str, asyncio.Event] = {}
@@ -162,6 +140,13 @@ class JobAgent(Agent):
         if words:
             ctx.session.say(words, add_to_chat_ctx=False)
 
+    async def _tool_ready(self, ctx: RunContext) -> bool:
+        """Wait until the sentence this step said before the tool call has played; False when the caller cut it off."""
+        if not self._step_spoke:
+            return True
+        await ctx.wait_for_playout()
+        return not ctx.speech_handle.interrupted
+
     def _sync_tools(self, tools: list[llm.Tool]) -> None:
         """A step after a tool round sees tools the round added (update_tools only reaches the next turn)."""
         current = [t for t in self._job_tools.tools if isinstance(t, llm.Tool)]
@@ -171,7 +156,7 @@ class JobAgent(Agent):
     # --- spoken text
 
     def llm_node(self, chat_ctx: llm.ChatContext, tools: list[llm.Tool], model_settings: ModelSettings):
-        self._step_calls = []
+        self._step_calls, self._step_spoke = [], False
         self._sync_tools(tools)
         return self.timed_stream(chat_ctx, Agent.default.llm_node(self, chat_ctx, tools, model_settings))
 
@@ -207,7 +192,7 @@ class JobAgent(Agent):
         ``gate``, nothing leaves (and the filter does not run) until the gate is set."""
         if gate is not None:
             source = _held_until(source, gate)
-        sentences = _Sentences()
+        cutter = SentenceCutter()
         first = True
         async for chunk in source:
             if isinstance(chunk, str):
@@ -226,11 +211,11 @@ class JobAgent(Agent):
             if on_first_text is not None:
                 on_first_text()
                 on_first_text = None
-            for sentence in sentences.push(content):
+            for sentence in cutter.push(content):
                 async for out in self._speak(sentence, first):
                     first = False
                     yield out
-        for sentence in sentences.flush():
+        for sentence in cutter.flush():
             async for out in self._speak(sentence, first):
                 first = False
                 yield out
@@ -238,6 +223,7 @@ class JobAgent(Agent):
     async def _speak(self, sentence: str, first: bool) -> AsyncIterator[str | FlushSentinel]:
         kept = await self._guard(sentence, "sentence")
         if kept.strip():
+            self._step_spoke = True
             yield kept if first else f" {kept}"
             yield FlushSentinel()
 

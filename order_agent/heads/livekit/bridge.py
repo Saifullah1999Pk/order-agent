@@ -4,7 +4,9 @@ R4/R5). No conversation state and no decisions live here: the session and the jo
 An agent generation ends when its speech handle is done. The handle's chat items are rebuilt into one call per
 generation step (the text before each tool round, then the final text), so the session sees the same turns as on
 Pipecat, where every LLM run is its own assistant turn: a tool-only step followed by an empty follow-up is nudged on
-both stacks. The final text is LiveKit's assistant message, already cut to what was played when the caller
+both stacks. Each assistant message is also reported as soon as LiveKit adds it (``agent_played``): it holds only the
+words that were played, so a fact the agent was cut off before saying (its address, live call 20261214-073014) does
+not count, and the next step's tool calls already see the ones it did say. The final text is LiveKit's assistant message, already cut to what was played when the caller
 interrupted (``interrupted=True``).
 """
 
@@ -19,6 +21,7 @@ from livekit.agents import llm
 from loguru import logger
 
 from order_agent.controller.session import CallSession
+from order_agent.heads.livekit.sentences import sentences
 
 
 @dataclass
@@ -103,6 +106,10 @@ class SessionBridge:
 
     def _on_item(self, ev: Any) -> None:
         item = ev.item
+        if getattr(item, "type", None) == "message" and item.role == "assistant":
+            for sentence in sentences(item.text_content or ""):  # what was played, also when the caller cut it off
+                self._call.agent_played(sentence)
+            return
         if getattr(item, "type", None) != "message" or item.role != "user":
             return
         content = item.text_content or ""

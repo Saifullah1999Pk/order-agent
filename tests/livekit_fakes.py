@@ -109,6 +109,7 @@ class FakeJob(Job):
     def __init__(self, ack: str | None = None) -> None:
         self.calls: list[tuple[str, dict]] = []
         self.said_lines: list[tuple[str, bool]] = []
+        self.speaking_lines: list[str] = []  # sentences about to be spoken; said_lines: what was played
         self.heard_lines: list[str] = []
         self.priced = False
         self.ack = ack
@@ -136,6 +137,9 @@ class FakeJob(Job):
 
     def heard(self, text):
         self.heard_lines.append(text)
+
+    def speaking(self, text):
+        self.speaking_lines.append(text)
 
     def said(self, text, *, spoken=True):
         self.said_lines.append((text, spoken))

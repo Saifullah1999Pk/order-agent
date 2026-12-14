@@ -64,7 +64,7 @@ async def test_dropped_sentence_not_spoken_not_in_transcript_not_in_context(tmp_
     assert "RuntimeError" not in shown.text  # not spoken and not on the page
     assert _assistant_texts(lk)[0] == "Sure. Anything else?"  # the assistant message, i.e. the context
     assert all("RuntimeError" not in str(item) for item in fake.requests[1][0].items)
-    assert ("Sure.", True) in job.said_lines and all("RuntimeError" not in t for t, _ in job.said_lines)
+    assert "Sure." in job.speaking_lines and all("RuntimeError" not in t for t in job.speaking_lines)
     await lk.aclose()
 
 
@@ -118,12 +118,13 @@ async def test_gemini_thought_signature_chunks_pass_through(tmp_path):
     await lk.aclose()
 
 
-async def test_agent_spoke_called_per_sentence(tmp_path):
+async def test_agent_speaking_called_per_sentence(tmp_path):
     job = FakeJob()
     s = _call(tmp_path, job)
     lk, _agent, _fake, _shown = await _start(s, [(0, [text("Hello there. How "), text("are you?")])])
     await lk.run(user_input="Hi.")
-    assert [t for t, spoken in job.said_lines if spoken] == ["Hello there.", "How are you?"]
+    assert job.speaking_lines == ["Hello there.", "How are you?"]
+    assert job.said_lines == []  # facts only from what was played, which the bridge reports (call 20261214-073014)
     await lk.aclose()
 
 
@@ -192,10 +193,10 @@ async def test_preemptive_generation_has_no_effect_until_the_callers_turn_is_com
     assert gate is not None  # the caller's line is not in the conversation yet: this run is speculative
     task = asyncio.ensure_future(_collect(agent.spoken_stream(_source([text("Noted. Goodbye now.")]), gate=gate)))
     await settle()
-    assert job.said_lines == [] and not task.done()  # nothing spoken, noted or ended yet
+    assert job.speaking_lines == [] and not task.done()  # nothing spoken, noted or ended yet
     agent.caller_line_committed(early.id)
     out = await task
-    assert [t for t, _ in job.said_lines] == ["Noted.", "Goodbye now."] and "Noted." in out
+    assert job.speaking_lines == ["Noted.", "Goodbye now."] and "Noted." in out
     assert agent.commit_gate(ctx) is None  # now committed: a later run on it is not speculative
 
     job2 = FakeJob()
@@ -207,7 +208,7 @@ async def test_preemptive_generation_has_no_effect_until_the_callers_turn_is_com
     await settle()
     task.cancel()  # LiveKit discards the preemptive run (the caller kept talking)
     await asyncio.gather(task, return_exceptions=True)
-    assert job2.said_lines == []
+    assert job2.speaking_lines == []
 
 
 async def test_follow_up_step_sees_tools_added_by_the_round(tmp_path):

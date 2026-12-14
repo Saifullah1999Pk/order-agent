@@ -63,9 +63,13 @@ class SpyCall(CallSession):
         self.log.append(("perform", tool, dict(arguments or {})))
         return await super().perform(tool, arguments, reply)
 
-    def agent_spoke(self, text):
-        self.log.append(("agent_spoke", text))
-        super().agent_spoke(text)
+    def agent_speaking(self, text):
+        self.log.append(("agent_speaking", text))
+        super().agent_speaking(text)
+
+    def agent_played(self, text):
+        self.log.append(("agent_played", text))
+        super().agent_played(text)
 
     async def drop(self):
         self.log.append(("drop",))
@@ -204,7 +208,8 @@ async def test_events_map_to_call_session_in_text_mode_and_through_the_agent(tmp
         ("llm_turn_started",),
         ("function_calls_started",), ("perform", "set_price", {"price": 900}),
         ("llm_turn_started",),  # live, when the tool round is done and the follow-up step starts
-        ("agent_spoke", "Noted."), ("agent_spoke", "Thanks."),
+        ("agent_speaking", "Noted."), ("agent_speaking", "Thanks."),
+        ("agent_played", "Noted."), ("agent_played", "Thanks."),  # the words the caller could hear
         ("function_calls_started",), ("llm_turn_ended", "", False),
         ("llm_turn_ended", "Noted. Thanks.", False), ("add_line", "agent", "Noted. Thanks."),
     ]

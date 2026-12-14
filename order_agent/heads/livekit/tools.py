@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 
 from livekit.agents import Agent, RunContext, function_tool
 from livekit.agents.llm import RawFunctionTool, ToolResult
@@ -21,6 +21,11 @@ from livekit.agents.llm import RawFunctionTool, ToolResult
 from order_agent.controller.session import CallSession
 from order_agent.controller.tools import ToolOutcome
 from order_agent.controller.toolspecs import ToolSpec
+
+
+# The caller spoke over the words said just before this tool call. The reply to them decides again.
+CUT_OFF = ToolOutcome(ok=False, run_llm=False, message=(
+    "Not done: the caller spoke before you finished. Answer them first, then call this again if it is still right."))
 
 
 def raw_schema(spec: ToolSpec) -> dict:
@@ -41,12 +46,14 @@ class JobTools:
     """The call's LiveKit tools, rebuilt when the job's tool specs change.
 
     ``on_call(name, ctx)`` runs before each tool call (the agent uses it to note a turn's first tool and say the
-    job's "Okay.").
+    job's "Okay."). ``ready(ctx)`` is awaited next; when it says False the tool is not run (CUT_OFF).
     """
 
-    def __init__(self, call: CallSession, on_call: Callable[[str, RunContext], None] | None = None) -> None:
+    def __init__(self, call: CallSession, on_call: Callable[[str, RunContext], None] | None = None,
+                 ready: Callable[[RunContext], Awaitable[bool]] | None = None) -> None:
         self._call = call
         self._on_call = on_call
+        self._ready = ready
         self._agent: Agent | None = None
         self._pending: set[asyncio.Task] = set()
         self._specs = call.tool_specs()
@@ -60,6 +67,8 @@ class JobTools:
         async def handler(raw_arguments: dict[str, object], ctx: RunContext) -> ToolResult:
             if self._on_call is not None:
                 self._on_call(spec.name, ctx)
+            if self._ready is not None and not await self._ready(ctx):
+                return tool_result(CUT_OFF)
             outcome = await self._perform(spec.name, raw_arguments)
             await self.refresh()
             return tool_result(outcome)

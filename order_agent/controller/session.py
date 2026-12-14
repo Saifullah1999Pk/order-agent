@@ -95,6 +95,15 @@ class CallSession:
         """A sentence the agent actually said (after the speech filter): noted for spec 006, no transcript line."""
         self.job.said(text)
 
+    def agent_speaking(self, text: str) -> None:
+        """A sentence about to be spoken (after the speech filter), for a head that learns later what was really
+        played: the caller may still cut it off, so no fact is taken from it (agent_played does that)."""
+        self.job.speaking(text)
+
+    def agent_played(self, text: str) -> None:
+        """Words the caller could really hear: the facts they give count from now (live call 20261214-073014)."""
+        self.job.said(text, spoken=False)
+
     def acknowledgement(self, tools: list[str]) -> str | None:
         """A short "Okay." to say now, when the restaurant's turn starts with a tool call; at most once per turn."""
         return self.job.acknowledgement(tools, call_over=self.finished)
