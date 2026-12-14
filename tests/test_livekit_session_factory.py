@@ -11,6 +11,7 @@ from order_agent.heads.livekit.local_stt import WhisperSTT
 from order_agent.heads.livekit.local_tts import ClauseTokenizer, KokoroTTS
 from order_agent.heads.livekit.session_factory import (
     GENAI_ATTEMPTS,
+    LLM_HEDGE_SECS,
     LLM_TIMEOUT_SECS,
     MAX_TOOL_STEPS,
     SpeechModels,
@@ -65,7 +66,7 @@ async def test_turn_setting_vad_uses_vad_endpointing():
 
 
 def _models(gemini) -> list[str]:
-    return [one.model for one in gemini._llm_instances]
+    return [one.model for one in gemini.models]
 
 
 async def test_gemini_llm_uses_pick_model_then_the_other_model():
@@ -84,15 +85,12 @@ async def test_gemini_llm_uses_pick_model_then_the_other_model():
     assert _models(build_llm(same, "gemini-3.5-flash-lite")) == ["gemini-3.5-flash-lite"]
 
 
-async def test_the_llm_gives_up_within_about_8_seconds():
-    """Live call 20261214-162227: two slow replies in a row from one model were 15 s of silence, then a hang-up."""
+async def test_only_the_other_model_is_the_retry():
     opts = _session(Settings()).conn_options.llm_conn_options
-    assert opts.max_retry == 0  # the other model is the retry
-    assert opts.timeout == LLM_TIMEOUT_SECS == 4.0
+    assert opts.max_retry == 0 and opts.timeout == LLM_TIMEOUT_SECS
     gemini = build_llm(Settings(google_api_key="test-key"), "gemini-3.5-flash-lite")
-    assert gemini._attempt_timeout == gemini._first_token_timeout == LLM_TIMEOUT_SECS
-    assert gemini._max_retry_per_llm == 0
-    for one in gemini._llm_instances:
+    assert gemini.hedge_secs == LLM_HEDGE_SECS < 3 and gemini.limit_secs == LLM_TIMEOUT_SECS >= 10
+    for one in gemini.models:
         assert isinstance(one, google.LLM)
         assert one._opts.http_options.retry_options.attempts == GENAI_ATTEMPTS == 1
 
@@ -131,22 +129,19 @@ async def _ask(gemini) -> str:
     return text
 
 
-async def test_a_slow_model_is_replaced_by_the_other_for_the_rest_of_the_call():
+async def test_a_failed_model_is_replaced_by_the_other_for_that_request():
     import httpx
 
     primary, other = "gemini-3.5-flash-lite", "gemini-2.5-flash"
     sent = []
-    client = _gemini_client(sent, {
-        primary: [httpx.ReadTimeout(""), "recovered", "recovered"],
-        other: ["Thank you, 2500.", "Goodbye."]})
+    client = _gemini_client(sent, {primary: [httpx.ReadTimeout(""), "Goodbye."], other: ["Thank you, 2500."]})
     gemini = build_llm(Settings(google_api_key="test-key"), primary)
-    for one in gemini._llm_instances:
+    for one in gemini.models:
         one._client = client
     assert await _ask(gemini) == "Thank you, 2500."
-    assert [model for model, _ in sent[:2]] == [primary, other]
-    assert all(config.http_options.timeout == 4000 for _, config in sent[:2])
-    assert all(config.http_options.retry_options.attempts == 1 for _, config in sent[:2])
-    assert await _ask(gemini) == "Goodbye."  # still the other model: a switch back mid-call helps nobody
+    assert await _ask(gemini) == "Goodbye."
+    assert [model for model, _ in sent] == [primary, other, primary]
+    assert all(config.http_options.timeout == LLM_TIMEOUT_SECS * 1000 for _, config in sent)
 
 
 async def test_whisper_and_kokoro_by_default(monkeypatch):

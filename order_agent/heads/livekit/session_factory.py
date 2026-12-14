@@ -7,10 +7,9 @@ alone with ORDER_AGENT_TURN=vad (open item O3's fallback); endpointing keeps Liv
 audio turn detector, 0.5/3.0 s with VAD alone). Interruptions use VAD with false-interruption resume;
 preemptive LLM generation is on (both free and local). LiveKit's caller-away timer is off: our own opening timer and
 empty-reply nudges drive silence (R4). Up to 10 tool steps per turn (LiveKit's default of 3 would cut a plan plus
-several add rounds; Pipecat has no cap). A model that fails or says nothing for 4 s is not asked again: LiveKit's
-FallbackAdapter asks the other model (its own free quota) and stays on it, so a slow LLM costs at most about 8 s of
-silence before the bridge's unavailable line (live call 20261214-162227: two slow replies in a row from one model
-ended a good order).
+several add rounds; Pipecat has no cap). Neither LiveKit nor google-genai retries the LLM: when the first model is slow
+or fails, the other one (its own free quota) is asked as well and the first answer is used (hedged_llm.py), so only both
+models failing ends the call with the bridge's unavailable line.
 """
 
 from __future__ import annotations
@@ -20,19 +19,21 @@ from dataclasses import dataclass
 from typing import Any
 
 from google.genai import types as genai_types
-from livekit.agents import APIConnectOptions, AgentSession, SessionConnectOptions, inference, llm as lk_llm
+from livekit.agents import APIConnectOptions, AgentSession, SessionConnectOptions, inference
 from livekit.agents.voice import room_io
 from livekit.agents.voice.turn import TurnHandlingOptions
 from livekit.plugins import google, silero
 
 from order_agent.config import Settings, pick_model, require_google_key
 from order_agent.controller.job import Job
+from order_agent.heads.livekit.hedged_llm import HedgedLLM
 from order_agent.heads.livekit.local_stt import load_whisper_model, whisper_for_job
 from order_agent.heads.livekit.local_tts import KokoroTTS, clause_tts, load_kokoro
 from order_agent.heads.shared.gemini_probe import llm_http_options, make_probe
 
 MAX_TOOL_STEPS = 10
-LLM_TIMEOUT_SECS = 4.0  # per model
+LLM_HEDGE_SECS = 2.5  # no reply yet: ask the other model as well (usual first words: 1 to 2 s)
+LLM_TIMEOUT_SECS = 12.0  # per model; the slowest reply seen on 2026-12-14 took over 6 s
 GENAI_ATTEMPTS = 1
 LLM_CONN_OPTIONS = APIConnectOptions(max_retry=0, timeout=LLM_TIMEOUT_SECS)
 
@@ -72,19 +73,19 @@ async def choose_model(settings: Settings, probe: Callable[[str], Awaitable[bool
     return await pick_model(settings, probe or make_probe(settings))
 
 
-def build_llm(settings: Settings, model: str) -> lk_llm.FallbackAdapter:
-    """Gemini with ``model`` first, then the other of the primary and fallback models if it fails or is slow."""
+def build_llm(settings: Settings, model: str) -> HedgedLLM:
+    """Gemini with ``model`` first; the other of the primary and fallback models joins in when it is slow or fails."""
     names = dict.fromkeys((model, settings.model, settings.fallback_model))
-    return lk_llm.FallbackAdapter(
+    return HedgedLLM(
         [google.LLM(model=name, api_key=require_google_key(settings),
                     http_options=genai_types.HttpOptions(**genai_http_options())) for name in names],
-        attempt_timeout=LLM_TIMEOUT_SECS, first_token_timeout=LLM_TIMEOUT_SECS, max_retry_per_llm=0, sticky=True,
+        hedge_secs=LLM_HEDGE_SECS, limit_secs=LLM_TIMEOUT_SECS,
     )
 
 
 def llm_session_options() -> dict:
     """The AgentSession options every call shares, live or in text mode: the tool-step cap, no caller-away timer,
-    and the LLM connection options (no LiveKit retries, 4 s per model)."""
+    and the LLM connection options (no LiveKit retries, 12 s per model)."""
     return {
         "max_tool_steps": MAX_TOOL_STEPS,
         "user_away_timeout": None,
