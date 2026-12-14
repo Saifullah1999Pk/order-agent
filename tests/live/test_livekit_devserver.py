@@ -191,7 +191,7 @@ async def test_agent_joins_and_opens_call(callers):
     assert await caller.wait_agent() is not None, "the agent did not join the room"
     opening = await caller.wait_line(mine=False, timeout=30)  # nobody speaks: the agent opens after 3 s
     assert opening is not None, "the agent did not open the call"
-    assert len(opening.text.split()) >= 3
+    assert opening.text.strip()  # the first line may be a short "Hello!" on its own
 
 
 async def test_caller_audio_is_transcribed(callers):
