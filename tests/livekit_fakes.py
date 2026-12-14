@@ -36,11 +36,14 @@ class _ScriptedStream(llm.LLMStream):
         if delay:
             await asyncio.sleep(delay)
         for chunk in chunks:
-            self._event_ch.send_nowait(chunk)
+            if isinstance(chunk, (int, float)):
+                await asyncio.sleep(chunk)  # a gap in the stream
+            else:
+                self._event_ch.send_nowait(chunk)
 
 
 class ScriptedLLM(llm.LLM):
-    """Answers each chat request with the next script: (delay_secs, [chunks]); an empty reply once scripts run out.
+    """Answers each chat request with the next script: (delay_secs, [chunks; a number is a gap in seconds]); an empty reply once scripts run out.
     Records each request's chat context and tool names."""
 
     def __init__(self, scripts=()) -> None:

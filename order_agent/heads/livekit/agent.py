@@ -264,26 +264,23 @@ class JobAgent(Agent):
             if hold is not None:
                 await hold.settled()
                 self._hold = hold
-            if isinstance(chunk, str):
-                content = chunk
-            elif isinstance(chunk, llm.ChatChunk) and chunk.delta is not None and chunk.delta.content:
-                content = chunk.delta.content
-                if chunk.delta.tool_calls:
-                    self._step_calls += [c.name for c in chunk.delta.tool_calls]
-                if chunk.delta.tool_calls or chunk.delta.extra:  # keep the rest of the chunk (e.g. a signature)
-                    yield chunk.model_copy(update={"delta": chunk.delta.model_copy(update={"content": None})})
-            else:
-                if isinstance(chunk, llm.ChatChunk) and chunk.delta is not None and chunk.delta.tool_calls:
-                    self._step_calls += [c.name for c in chunk.delta.tool_calls]
-                yield chunk  # tool calls, usage, provider extras and flushes pass through unchanged
-                continue
-            if on_first_text is not None:
+            content = _content(chunk)
+            calls = chunk.delta.tool_calls if isinstance(chunk, llm.ChatChunk) and chunk.delta is not None else []
+            self._step_calls += [c.name for c in calls]
+            if content and on_first_text is not None:
                 on_first_text()
                 on_first_text = None
-            for sentence in cutter.push(content):
+            ready = cutter.push(content) if content else []
+            if calls:  # the words before a tool call leave first, the last sentence too: the tool waits for them
+                ready += cutter.flush()
+            for sentence in ready:
                 async for out in self._speak(sentence, first):
                     first = False
                     yield out
+            if not content:
+                yield chunk  # tool calls, usage, provider extras and flushes pass through unchanged
+            elif not isinstance(chunk, str) and (calls or chunk.delta.extra):  # the rest of it (e.g. a signature)
+                yield chunk.model_copy(update={"delta": chunk.delta.model_copy(update={"content": None})})
         if hold is not None:
             await hold.settled()
         for sentence in cutter.flush():

@@ -117,3 +117,47 @@ async def test_bridge_reports_each_sentence_of_the_played_text(tmp_path):
     bridge._on_item(SimpleNamespace(item=item))
     assert job.said_lines == [("Hello there.", False), ("Could you please check the", False)]
     await settle()
+
+
+# --- review round 2, I1: a real LLM stream has gaps, and the sentence cutter held the last sentence over the tool call
+
+GAP = 0.05
+
+
+async def test_the_words_before_a_tool_call_are_said_before_it_runs(tmp_path, monkeypatch):
+    written_reports(monkeypatch)
+    job = menu_job()
+    through_the_order(job)
+    spoken = f"My address is {ADDRESS}, and my number is {CALLBACK}."
+    async with VoiceCall(job, tmp_path, whisper=[("The total is 2500, 45 minutes.", 0.05)],
+                         llm=[(0, [text(spoken), call("confirm_order", CONFIRM), GAP]), (0, [text("Great.")])]) as c:
+        await c.caller.say(0.2)
+        await c.until(lambda: _outputs(c.session))
+        assert "Order confirmed" in _outputs(c.session)[0]
+
+
+async def test_a_cut_off_tool_call_is_not_run_when_the_stream_has_a_gap(tmp_path, monkeypatch):
+    written_reports(monkeypatch)
+    job = FakeJob()
+    said = "Great, five hundred rupees it is, let me note that down for you right now."
+    async with VoiceCall(job, tmp_path, whisper=[("It is 500.", 0.05), ("No, 600!", 0.05)],
+                         llm=[(0, [text(said), call("set_price", {"price": 500}), GAP]),
+                              (0, [call("set_price", {"price": 600}, "call-2")]), (0, [text("Noted.")])]) as c:
+        await c.caller.say(0.2)
+        await c.until(lambda: c.speaker.started_at)
+        await c.caller.say(0.2)
+        await c.until(lambda: "Noted." in c.speaker.heard)
+        assert job.calls == [("set_price", {"price": 600})]
+
+
+async def test_the_held_sentence_leaves_the_node_before_the_tool_call(tmp_path):
+    agent = JobAgent(CallSession(FakeJob(), reports_dir=tmp_path))
+    tool = call("set_price", {"price": 500})
+
+    async def source():
+        for chunk in (text("Noted. Five hundred"), text(" it is."), tool):
+            yield chunk
+
+    out = [c async for c in agent.spoken_stream(source())]
+    assert [c for c in out if isinstance(c, str)] == ["Noted.", " Five hundred it is."]
+    assert [i for i, c in enumerate(out) if c is tool] == [len(out) - 1]

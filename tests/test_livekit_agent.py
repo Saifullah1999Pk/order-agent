@@ -72,9 +72,9 @@ async def test_tool_call_chunks_pass_through_unchanged(tmp_path):
     agent = JobAgent(_call(tmp_path))
     tool_chunk = call("set_price", {"price": 900})
     usage_only = ChatChunk(id="u", delta=None)
-    out = [c async for c in agent.spoken_stream(_source([text("One mo"), tool_chunk, usage_only, text("ment.")]))]
-    assert out[0] is tool_chunk and out[1] is usage_only
-    assert len(out) == 4 and out[2] == "One moment." and isinstance(out[3], FlushSentinel)  # the sentence, then its end
+    out = [c async for c in agent.spoken_stream(_source([text("One moment."), tool_chunk, usage_only]))]
+    assert len(out) == 4 and out[0] == "One moment." and isinstance(out[1], FlushSentinel)  # the sentence, then its end
+    assert out[2] is tool_chunk and out[3] is usage_only  # after the words said before it (review of 2026-12-14, I1)
 
 
 async def test_once_line_end_ends_call(tmp_path, monkeypatch):
