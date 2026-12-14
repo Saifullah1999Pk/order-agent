@@ -227,3 +227,76 @@ async def test_a_farewell_from_a_caller_who_is_still_speaking_waits_for_the_rest
     assert not s.caller_over_goodbye("this is 650 rupees.")  # answered: the call goes on
     await settle()
     assert reports == [] and s.goodbye_answered
+
+
+# --- review round 2, I3: a goodbye line that is ending the call, and an end_call the rules would refuse
+
+def _refuses_to_end(brief):
+    """A job whose rules refuse end_call(not_ordered): the order is complete, priced and within budget, never confirmed."""
+    from decimal import Decimal
+
+    job = _job(brief)
+    s = job.session
+    job.said("I'd like two chicken biryani and one raita.", spoken=False)
+    job.heard("Biryani is Rs 900, delivery fee is 150, no tax, no minimum order.")
+    assert s.add_item("chicken biryani", 2, Decimal(900)).ok
+    assert s.set_fees(Decimal(150), Decimal(0)).ok and s.set_minimum_order(Decimal(0)).ok
+    assert s._gives_up_too_early()
+    return job
+
+
+async def test_end_call_in_the_goodbyes_step_is_accepted_without_the_rules(brief, tmp_path, monkeypatch):
+    reports = written_reports(monkeypatch)
+    async with VoiceCall(_refuses_to_end(brief), tmp_path, live_hooks=True, whisper=[("That is all.", 0.05)],
+                         llm=[(0, [text(NO_PRICES_GOODBYE), call("end_call", END)]),
+                              (0, [text("What is the total please?")])]) as c:
+        await c.caller.say(0.2)
+        await c.until(lambda: c.closed)
+        assert c.speaker.heard == NO_PRICES_GOODBYE.replace("today. ", "today.|").split("|")
+        assert [r.outcome for r in reports] == ["not_ordered"] and len(c.llm.requests) == 1
+
+
+async def test_the_same_on_a_head_that_ends_at_once(brief, tmp_path, monkeypatch):
+    """Text mode and Pipecat, and the second goodbye of a LiveKit call."""
+    reports = written_reports(monkeypatch)
+    hooks = RecordingHooks()
+    s = CallSession(_refuses_to_end(brief), reports_dir=tmp_path, now=NOW, hooks=hooks)
+    s.job.no_prices_goodbye_said()
+    outcome = await s.perform("end_call", END)
+    assert outcome.ok and not outcome.run_llm
+    await settle()
+    assert len(reports) == 1 and "no clear prices" in reports[0].reason
+
+
+async def test_end_call_without_a_goodbye_line_still_asks_the_rules(brief, tmp_path):
+    s = CallSession(_refuses_to_end(brief), reports_dir=tmp_path, now=NOW, hooks=PlayingHooks())
+    assert not (await s.perform("end_call", END)).ok
+
+
+async def test_after_the_caller_answered_the_goodbye_the_rules_are_asked_again(brief, tmp_path):
+    s = CallSession(_refuses_to_end(brief), reports_dir=tmp_path, now=NOW, hooks=PlayingHooks())
+    s.job.no_prices_goodbye_said()
+    assert not s.caller_over_goodbye(CORRECTION)
+    assert not (await s.perform("end_call", END)).ok
+
+
+async def test_an_order_confirmed_while_the_goodbye_was_ending_the_call_ends_as_ordered(brief, tmp_path, monkeypatch):
+    from decimal import Decimal
+
+    reports = written_reports(monkeypatch)
+    hooks = PlayingHooks()
+    job = _refuses_to_end(brief)
+    s = CallSession(job, reports_dir=tmp_path, now=NOW, hooks=hooks)
+    job.no_prices_goodbye_said()
+    job.heard("The total is 1950, 45 minutes.")
+    job.said("House 12, Street 4, F-7/2, Islamabad, and my number is 0300-0000000.", spoken=False)
+    assert (await s.perform("confirm_order", {"quoted_total_pkr": 1950, "delivery_minutes": 45})).ok
+    hooks.over.set()
+    await settle()
+    assert reports == []  # the goodbye no longer ends it
+    assert not (await s.perform("end_call", END)).ok  # not as not_ordered
+    job.said("Thank you.", spoken=False)
+    assert (await s.perform("end_call", {"outcome": "ordered", "reason": "placed"})).ok
+    await settle()
+    assert [r.outcome for r in reports] == ["ordered"]
+    assert job.session.quoted_total_pkr == Decimal(1950)

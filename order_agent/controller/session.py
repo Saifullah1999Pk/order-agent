@@ -18,7 +18,7 @@ from order_agent.controller.farewell import is_farewell
 from order_agent.controller.job import Job
 from order_agent.controller.nudge import NUDGE_DELAY_SECS, NUDGE_TEXT, NudgeScheduler, NudgeTracker
 from order_agent.controller.toolspecs import ToolSpec
-from order_agent.controller.tools import ToolOutcome
+from order_agent.controller.tools import END_CALL, ToolOutcome
 from order_agent.model.report import TranscriptLine, write_report
 
 __all__ = ["CallHooks", "CallSession", "NudgeDecision", "ToolOutcome"]
@@ -71,6 +71,7 @@ class CallSession:
         self._opened = False
         self._restaurant_has_spoken = False
         self._ending: tuple[str, str] | None = None  # (outcome, reason) of a goodbye the caller may still answer
+        self._ended_by: tuple[str, str] | None = None  # the same for a goodbye that ended the call for good
         self._ending_decided = asyncio.Event()
         self.goodbye_answered = False  # the caller has answered a goodbye: the next one ends the call
         self._opening = NudgeScheduler(self._fire_opening, delay=opening_wait_secs, sleep=sleep)
@@ -149,8 +150,8 @@ class CallSession:
         """The call ended; write a call_dropped report unless one already exists."""
         self._nudge_scheduler.cancel()  # before the write, even if it fails: nothing fires into a dead call
         self._opening.cancel()
-        if self._ending is not None:  # the agent had said its goodbye
-            return await self.finish(*self._ending)
+        if (ending := self._goodbye_ending()) is not None:  # the agent had said its goodbye
+            return await self.finish(*ending)
         reason = self.job.dropped_reason()
         return await self.finish("call_dropped", reason)
 
@@ -164,8 +165,16 @@ class CallSession:
 
         Order on a successful end: reply to the LLM, write the report, hang up. Each step is
         attempted even if the one before failed (the failure is logged).
+
+        An end_call while a goodbye line is ending the call is accepted without the job: refused, it made the agent start
+        ordering again after its goodbye, and then hang up (review of 2026-12-14, I3).
         """
-        outcome = await self.job.dispatch(tool, arguments)
+        if tool == END_CALL and (ending := self._goodbye_ending()) is not None:
+            reason = arguments.get("reason") if isinstance(arguments, Mapping) else None
+            outcome = ToolOutcome(ok=True, message=f"Call ended as {ending[0]}: {reason or ending[1]}", run_llm=False,
+                                  ended=True, end=ending)
+        else:
+            outcome = await self.job.dispatch(tool, arguments)
         if outcome.end is not None:
             await self._end_call(outcome, reply)
         return outcome
@@ -181,7 +190,7 @@ class CallSession:
             except Exception:
                 logger.exception("Could not send the end_call result; ending the call anyway")
         try:
-            path = await self.finish(*(self._ending or outcome.end))  # a goodbye line already gave the reason
+            path = await self.finish(*outcome.end)
             logger.info(f"Report written: {path}")
         except Exception:
             logger.exception("Could not write the report; the call will still end")
@@ -208,8 +217,16 @@ class CallSession:
                 self._ending_decided.clear()
                 self._goodbye_end = asyncio.ensure_future(self._end_unless_answered(goodbye_over))
             return True
+        self._ended_by = (outcome, reason)
         self._goodbye_end = asyncio.ensure_future(self._end_after_goodbye(reason, outcome))
         return True
+
+    def _goodbye_ending(self) -> tuple[str, str] | None:
+        """The (outcome, reason) of the goodbye line that is ending the call, or has. One the caller may answer no longer
+        counts once the job says otherwise (the order was confirmed meanwhile)."""
+        if self._ending is not None and not self.finished and not self.job.answerable_goodbye(self._ending[0]):
+            self._ending = None
+        return self._ended_by or self._ending
 
     async def _end_unless_answered(self, goodbye_over: Callable[[], Awaitable[None]]) -> None:
         over, decided = asyncio.ensure_future(goodbye_over()), asyncio.ensure_future(self._ending_decided.wait())
@@ -217,8 +234,8 @@ class CallSession:
         for task in (over, decided):
             task.cancel()
         await asyncio.gather(over, decided, return_exceptions=True)
-        if self._ending is not None:
-            outcome, reason = self._ending
+        if (ending := self._goodbye_ending()) is not None:
+            outcome, reason = ending
             await self._end_after_goodbye(reason, outcome)
 
     def caller_over_goodbye(self, text: str, more_coming: bool = False) -> bool:
@@ -226,7 +243,7 @@ class CallSession:
         and needs no reply; with ``more_coming`` (they are still speaking) it ends only if nothing else follows (the
         head's goodbye_over waits for that). False: the agent answers them, and the call goes on (or no goodbye was
         ending it)."""
-        if self._ending is None:
+        if self._ending is None or self._goodbye_ending() is None:
             return False
         if is_farewell(text):
             if not more_coming:

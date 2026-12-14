@@ -6,6 +6,9 @@ The restaurant job's dispatcher (jobs/restaurant_order/dispatcher.py) moved out 
 from dataclasses import dataclass
 
 
+END_CALL = "end_call"  # every job's ending tool
+
+
 @dataclass(frozen=True)
 class ToolOutcome:
     ok: bool
