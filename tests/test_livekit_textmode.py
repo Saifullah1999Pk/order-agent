@@ -162,7 +162,7 @@ async def test_textsim_pipecat_persona_replies_through_its_own_pipeline(monkeypa
 
 
 async def test_text_session_uses_the_live_heads_llm_connection_options(tmp_path, monkeypatch):
-    """Review I-1: no LiveKit LLM retries on top of google-genai's, and the same 6 s per request, as a live call."""
+    """Review I-1: no LiveKit LLM retries on top of google-genai's, and the same 4 s per request, as a live call."""
     from order_agent.heads.livekit.session_factory import LLM_CONN_OPTIONS
 
     written_reports(monkeypatch)
@@ -171,7 +171,7 @@ async def test_text_session_uses_the_live_heads_llm_connection_options(tmp_path,
     await tc.start()
     try:
         opts = tc.session.conn_options.llm_conn_options
-        assert opts.max_retry == 0 and opts.timeout == LLM_CONN_OPTIONS.timeout == 6.0
+        assert opts.max_retry == 0 and opts.timeout == LLM_CONN_OPTIONS.timeout == 4.0
     finally:
         await tc.close()
 

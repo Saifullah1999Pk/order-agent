@@ -19,7 +19,6 @@ from order_agent.heads.livekit.session_factory import (
     choose_model,
     room_options,
 )
-from order_agent.heads.shared.gemini_probe import llm_http_options
 
 
 class FakeVAD(vad.VAD):
@@ -65,7 +64,11 @@ async def test_turn_setting_vad_uses_vad_endpointing():
     assert s.options.endpointing["min_delay"] == 0.5 and s.options.endpointing["max_delay"] == 3.0  # VAD defaults
 
 
-async def test_gemini_llm_uses_pick_model_and_retry_options():
+def _models(gemini) -> list[str]:
+    return [one.model for one in gemini._llm_instances]
+
+
+async def test_gemini_llm_uses_pick_model_then_the_other_model():
     asked = []
 
     async def probe(model: str) -> bool:
@@ -75,54 +78,75 @@ async def test_gemini_llm_uses_pick_model_and_retry_options():
     settings = Settings(google_api_key="test-key")
     model = await choose_model(settings, probe)
     assert asked == ["gemini-3.5-flash-lite"] and model == "gemini-2.5-flash"
-    gemini = build_llm(settings, model)
-    assert isinstance(gemini, google.LLM) and gemini.model == "gemini-2.5-flash"
-    retry = gemini._opts.http_options.retry_options
-    expected = llm_http_options()["retry_options"]
-    # Batch 5 review: on LiveKit google-genai tries twice (not 3 times) and LiveKit itself does not retry, so a
-    # failing request costs at most about 14 s of silence; the backoff and the retried statuses are the same.
-    assert (retry.attempts, retry.initial_delay, retry.exp_base, retry.http_status_codes) == (
-        GENAI_ATTEMPTS, expected["initial_delay"], expected["exp_base"], expected["http_status_codes"])
-    assert GENAI_ATTEMPTS == 2
+    assert _models(build_llm(settings, model)) == ["gemini-2.5-flash", "gemini-3.5-flash-lite"]
+    assert _models(build_llm(settings, "gemini-3.5-flash-lite")) == ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
+    same = Settings(google_api_key="test-key", fallback_model="gemini-3.5-flash-lite")
+    assert _models(build_llm(same, "gemini-3.5-flash-lite")) == ["gemini-3.5-flash-lite"]
 
 
-async def test_livekit_does_not_retry_the_llm_on_top_of_google_genai():
+async def test_the_llm_gives_up_within_about_8_seconds():
+    """Live call 20261214-162227: two slow replies in a row from one model were 15 s of silence, then a hang-up."""
     opts = _session(Settings()).conn_options.llm_conn_options
-    assert opts.max_retry == 0  # google-genai's own retries are the only ones
-    assert opts.timeout == LLM_TIMEOUT_SECS == 6.0  # what each request is sent with: the test below
-    # A failing LLM costs at most about 14 s of silence before the unavailable line: two 6 s tries and the backoff.
-    worst = GENAI_ATTEMPTS * LLM_TIMEOUT_SECS + llm_http_options()["retry_options"]["initial_delay"]
-    assert worst <= 14.0
+    assert opts.max_retry == 0  # the other model is the retry
+    assert opts.timeout == LLM_TIMEOUT_SECS == 4.0
+    gemini = build_llm(Settings(google_api_key="test-key"), "gemini-3.5-flash-lite")
+    assert gemini._attempt_timeout == gemini._first_token_timeout == LLM_TIMEOUT_SECS
+    assert gemini._max_retry_per_llm == 0
+    for one in gemini._llm_instances:
+        assert isinstance(one, google.LLM)
+        assert one._opts.http_options.retry_options.attempts == GENAI_ATTEMPTS == 1
 
 
-async def test_each_gemini_request_is_sent_with_a_6000_ms_timeout():
-    """Review M5: the timeout google-genai actually gets on a request (the plugin turns conn_options into it)."""
+def _gemini_client(sent, replies):
+    """A google-genai client whose models reply in turn: an exception, or a text."""
     from types import SimpleNamespace
 
-    from livekit.agents import llm as lk_llm
-
-    sent = []
+    from google.genai import types
 
     async def generate_content_stream(*, model, contents, config):
-        sent.append(config)
-        raise RuntimeError("stop after the request is built")
+        sent.append((model, config))
+        reply = replies[model].pop(0)
+        if isinstance(reply, Exception):
+            raise reply
 
-    gemini = build_llm(Settings(google_api_key="test-key"), "gemini-3.5-flash-lite")
-    gemini._client = SimpleNamespace(vertexai=False, aio=SimpleNamespace(models=SimpleNamespace(
+        async def chunks():
+            yield types.GenerateContentResponse(candidates=[types.Candidate(
+                content=types.Content(role="model", parts=[types.Part(text=reply)]), finish_reason="STOP")])
+
+        return chunks()
+
+    return SimpleNamespace(vertexai=False, aio=SimpleNamespace(models=SimpleNamespace(
         generate_content_stream=generate_content_stream)))
+
+
+async def _ask(gemini) -> str:
+    from livekit.agents import llm as lk_llm
+
     ctx = lk_llm.ChatContext()
-    ctx.add_message(role="user", content="Hello")
-    stream = gemini.chat(chat_ctx=ctx, conn_options=_session(Settings()).conn_options.llm_conn_options)
-    try:
-        async for _chunk in stream:
-            pass
-    except Exception:
-        pass
-    finally:
-        await stream.aclose()
-    assert len(sent) == 1  # no LiveKit retry
-    assert sent[0].http_options.timeout == 6000
-    assert sent[0].http_options.retry_options.attempts == GENAI_ATTEMPTS
+    ctx.add_message(role="user", content="I believe it's 2500.")
+    text = ""
+    async with gemini.chat(chat_ctx=ctx, conn_options=_session(Settings()).conn_options.llm_conn_options) as stream:
+        async for chunk in stream:
+            text += (chunk.delta.content or "") if chunk.delta else ""
+    return text
+
+
+async def test_a_slow_model_is_replaced_by_the_other_for_the_rest_of_the_call():
+    import httpx
+
+    primary, other = "gemini-3.5-flash-lite", "gemini-2.5-flash"
+    sent = []
+    client = _gemini_client(sent, {
+        primary: [httpx.ReadTimeout(""), "recovered", "recovered"],
+        other: ["Thank you, 2500.", "Goodbye."]})
+    gemini = build_llm(Settings(google_api_key="test-key"), primary)
+    for one in gemini._llm_instances:
+        one._client = client
+    assert await _ask(gemini) == "Thank you, 2500."
+    assert [model for model, _ in sent[:2]] == [primary, other]
+    assert all(config.http_options.timeout == 4000 for _, config in sent[:2])
+    assert all(config.http_options.retry_options.attempts == 1 for _, config in sent[:2])
+    assert await _ask(gemini) == "Goodbye."  # still the other model: a switch back mid-call helps nobody
 
 
 async def test_whisper_and_kokoro_by_default(monkeypatch):
