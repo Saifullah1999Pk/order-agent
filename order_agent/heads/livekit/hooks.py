@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from loguru import logger
 
 from order_agent.controller.session import CallSession
+from order_agent.heads.livekit.hold import ReplyHold
 
 RESULT_TOPIC = "order-agent.call_result"
 DRAIN_TIMEOUT_SECS = 30.0  # a goodbye is a sentence or two; never hold the room open longer than this
@@ -39,6 +41,9 @@ class LiveKitHooks:
         self._closed = asyncio.Event()
         self._hung_up = False  # hangup runs once, however many endings ask for it
         session.on("close", lambda _ev: self._closed.set())
+        self._caller_speech = getattr(getattr(session, "stt", None), "caller_speech", None)
+        if self._caller_speech is None:  # text mode: nobody speaks over the goodbye, it ends the call at once
+            self.goodbye_over = None
 
     async def inject(self, text: str) -> None:
         ctx = self._agent.chat_ctx.copy()
@@ -50,6 +55,18 @@ class LiveKitHooks:
             if "is closing" not in str(exc) and "isn't running" not in str(exc):
                 raise
             logger.debug(f"Nothing said: the call is over ({exc})")  # e.g. the opening timer as the caller leaves
+
+    async def goodbye_over(self) -> None:
+        """The agent has stopped speaking, and what the caller said over it has been recognised. Their words make a turn
+        of their own, which decides whether the call ends (JobAgent.on_user_turn_completed); this is the end without
+        any, or the bound when that turn never comes."""
+        hold = ReplyHold(self._caller_speech)
+        quiet, deadline = 0, time.monotonic() + self._drain_timeout
+        while quiet < 3 and time.monotonic() < deadline:  # between two queued speeches there is a moment without one
+            busy = self._session.current_speech is not None or self._session.agent_state in ("thinking", "speaking")
+            quiet = 0 if busy else quiet + 1
+            await asyncio.sleep(0.02)
+        await hold.settled()
 
     async def hangup(self) -> None:
         if self._hung_up:

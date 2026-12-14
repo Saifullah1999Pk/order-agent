@@ -31,11 +31,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable
 from typing import Any
 
-from livekit.agents import Agent, ModelSettings, RunContext, llm
+from livekit.agents import Agent, ModelSettings, RunContext, StopResponse, llm
 from livekit.agents.types import FlushSentinel
 
 from order_agent.config import Settings
@@ -44,6 +45,17 @@ from order_agent.controller.speech import SpokenTextGuard
 from order_agent.heads.livekit.hold import CallerSpeech, ReplyHold
 from order_agent.heads.livekit.sentences import SentenceCutter
 from order_agent.heads.livekit.tools import JobTools
+
+
+END_CALL = "end_call"  # every job's ending tool
+
+
+def _outcome(arguments: str) -> str:
+    try:
+        value = json.loads(arguments or "{}")
+    except ValueError:
+        return ""
+    return str(value.get("outcome", "")) if isinstance(value, dict) else ""
 
 
 async def _held_until(source: AsyncIterable[Any], gate: asyncio.Event) -> AsyncIterator[Any]:
@@ -88,6 +100,7 @@ class JobAgent(Agent):
         job = call.job
         self._guard = SpokenTextGuard(once_lines=job.once_lines(), spoken_text=job.spoken_text,
                                       on_spoken=call.agent_speaking, rewrite=call.after_acknowledgement)
+        self._lines_forgotten = False  # once, after the caller answered a goodbye
         self._step_calls: list[str] = []  # tool names the current generation step has asked for
         self._step_spoke = False  # whether the current generation step has said something
         self._step_key: tuple[str, int] | None = None  # the step whose first tool call has been seen
@@ -110,6 +123,17 @@ class JobAgent(Agent):
         item = ev.item
         if getattr(item, "type", None) == "message" and item.role == "user":
             self.caller_line_committed(item.id)
+
+    async def on_user_turn_completed(self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage) -> None:
+        """The caller's turn, before its reply. While a goodbye is ending the call: "bye" needs no reply, and any other
+        words are answered, so the call goes on and the goodbye lines may be said again."""
+        text = new_message.text_content or ""
+        if self._call.caller_over_goodbye(text):
+            self._call.add_line("restaurant", text)  # LiveKit does not add the line of a turn without a reply
+            raise StopResponse
+        if self._call.goodbye_answered and not self._lines_forgotten:
+            self._lines_forgotten = True
+            self._guard.forget_lines()
 
     # --- preemptive generation
 
@@ -154,14 +178,23 @@ class JobAgent(Agent):
 
     async def _tool_ready(self, ctx: RunContext) -> bool:
         """Wait until the sentence this step said before the tool call has played, and for what the caller is saying
-        meanwhile; False when the caller's words cut the reply off."""
+        meanwhile; False when the caller's words cut the reply off. An end_call that gives up is cut off only once per
+        call, and one that ends a placed order never is."""
+        name = ctx.function_call.name
+        gives_up = name == END_CALL and self._call.job.answerable_goodbye(_outcome(ctx.function_call.arguments))
+        if gives_up and self._call.goodbye_answered:
+            return True
         if self._step_spoke:
             await ctx.wait_for_playout()
         if (hold := self._new_hold()) is not None:
             settled = asyncio.ensure_future(hold.settled())
             await ctx.speech_handle.wait_if_not_interrupted([settled])
             settled.cancel()
-        return not ctx.speech_handle.interrupted
+        if not ctx.speech_handle.interrupted:
+            return True
+        if gives_up:
+            self._call.end_call_cut_off()
+        return name == END_CALL and not gives_up
 
     def _new_hold(self) -> ReplyHold | None:
         """A hold for a later moment of the reply now running; None when that reply has waited long enough."""

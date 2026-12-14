@@ -28,6 +28,11 @@ what keeps the empty-reply nudge identical: a tool-only step followed by an empt
 - `hangup()`: send `job.result_message(report)` to the page while it is connected, then end the channel after queued
   speech. LiveKit: `send_text(..., topic="order-agent.call_result")`, `session.shutdown(drain=True)`,
   `ctx.delete_room()`.
+- `goodbye_over()` (optional; LiveKit with audio only): returns once the goodbye has played, or was cut off, and
+  nothing the caller said over it is still being recognised. With it, a goodbye the job says may be answered
+  (`job.answerable_goodbye(outcome)`; the restaurant job's `not_ordered` ones) ends the call only then: "bye" over it
+  ends the call, other words are answered, at most once per call. Without it (Pipecat, text mode) the call ends on
+  the goodbye as before.
 
 ## Tool binding
 
@@ -36,6 +41,8 @@ what keeps the empty-reply nudge identical: a tool-only step followed by an empt
 to the LLM as JSON text).
 `tool_specs()` is re-read after each tool round; a change (e.g. `plan_order` appearing) is applied with
 `agent.update_tools()`.
+LiveKit: no reply (speech or tool calls) leaves while the caller is speaking or their words are still being recognised
+(`heads/livekit/hold.py`; at most about 6 s).
 
 ## Guarantees to test
 

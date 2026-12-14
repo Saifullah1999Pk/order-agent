@@ -182,6 +182,10 @@ class RestaurantOrderJob(Job):
         is confirmed and the call is still on; returns False when ignored, so the speech filter lets it be said again."""
         return self._end_after_goodbye_line(ORDER_END, state="confirmed")
 
+    def answerable_goodbye(self, outcome: str) -> bool:
+        """Giving up may rest on a misheard price (live call 20261214-073542); a placed order is not reopened."""
+        return outcome == "not_ordered" and self.session.state == "open"
+
     def _end_after_goodbye_line(self, end: tuple[str, str], state: str = "open") -> bool:
         if self.session.state != state or self._end_after_line is None:
             return False

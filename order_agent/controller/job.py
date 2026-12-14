@@ -106,6 +106,11 @@ class Job(Protocol):
     def llm_turn_started(self) -> None:
         """An LLM generation started (also each re-run after tool results)."""
 
+    def answerable_goodbye(self, outcome: str) -> bool:
+        """Whether a goodbye ending the call with ``outcome`` may be answered: when the caller speaks real words over it,
+        the agent answers them instead of hanging up (at most once per call, on a head that hears them)."""
+        return False
+
     def bind(self, end_after_line: Callable[[str, str], bool]) -> None:
         """Called once by the session: ``end_after_line(outcome, reason)`` ends the call after the line just said
         (False when the call has already ended or cannot be hung up)."""

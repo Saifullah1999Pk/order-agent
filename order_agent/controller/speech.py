@@ -82,6 +82,11 @@ class SpokenTextGuard:
         self._once_sentences = frozenset().union(*(sentences for sentences, _ in self._lines))
         self._reported: set[int] = set()
 
+    def forget_lines(self) -> None:
+        """The call goes on after a goodbye line: it may be said, and reported, again."""
+        self._said.clear()
+        self._reported.clear()
+
     async def __call__(self, text: str, text_type: str) -> str:
         text = speak_phone_numbers(await spoken_text_transform(text, text_type))
         if self._spoken_text is not None and text:

@@ -21,6 +21,7 @@ from livekit_fakes import NOW, RecordingHooks, ScriptedLLM
 from order_agent.controller.session import CallSession
 from order_agent.heads.livekit.agent import JobAgent
 from order_agent.heads.livekit.bridge import SessionBridge
+from order_agent.heads.livekit.hooks import LiveKitHooks
 from order_agent.heads.livekit.local_stt import WhisperSTT
 
 RATE = 16000
@@ -189,11 +190,14 @@ class Speaker(io.AudioOutput):
 
 
 class VoiceCall:
-    """One call of a job over the fakes. ``whisper`` and ``llm`` are the scripts."""
+    """One call of a job over the fakes. ``whisper`` and ``llm`` are the scripts. ``live_hooks``: the LiveKit head's own
+    hooks (the call really hangs up) instead of recording ones."""
 
-    def __init__(self, job, tmp_path, *, whisper=(), llm=(), hooks=None, **agent_options) -> None:
+    def __init__(self, job, tmp_path, *, whisper=(), llm=(), live_hooks=False, **agent_options) -> None:
         self.job = job
-        self.call = CallSession(job, reports_dir=tmp_path, now=NOW, hooks=hooks or RecordingHooks())
+        self.call = CallSession(job, reports_dir=tmp_path, now=NOW, hooks=None if live_hooks else RecordingHooks())
+        self._live_hooks = live_hooks
+        self.closed = False
         self.llm = ScriptedLLM(llm)
         self.caller, self.voice = Caller(), _Voice()
         self.speaker = Speaker(self.voice)
@@ -212,6 +216,9 @@ class VoiceCall:
 
     async def __aenter__(self):
         SessionBridge(self.call).attach(self.session)
+        self.session.on("close", lambda _ev: setattr(self, "closed", True))
+        if self._live_hooks:
+            self.call.attach_hooks(LiveKitHooks(self.session, self.agent))
         await self.session.start(self.agent)
         return self
 
