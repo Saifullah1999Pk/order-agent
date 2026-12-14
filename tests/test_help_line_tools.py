@@ -152,3 +152,68 @@ async def test_bracketed_size_is_to_be_said(tools):
     section = await tools.dispatch("lookup_menu", {"query": "Karahi"})
     assert 'Say the size: "half chicken karahi", "half mutton karahi"' in section.message
     assert "Say the size" not in (await tools.dispatch("lookup_menu", {"query": "naan"})).message
+
+
+# --- review round 2, M4 and M5
+
+async def test_a_quality_the_menu_does_not_state_is_said_to_be_unknown(tools):
+    out = await tools.dispatch("lookup_menu", {"query": "something spicy"})
+    assert out.ok and "does not say" in out.message and "spicy" in out.message
+    assert "do not have that information" in out.message and "not on the menu" not in out.message.lower()
+    assert tools.lookups[-1].found is False and tools.lookups[-1].unknown == "spicy"
+    dish = await tools.dispatch("lookup_menu", {"query": "Is the chicken karahi spicy?"})
+    assert "The menu has: chicken karahi (half)" in dish.message and "does not say" in dish.message
+
+
+async def test_the_card_and_summary_say_unknown_not_missing(tools):
+    from order_agent.jobs.help_line.job import HelpLineJob
+
+    job = HelpLineJob(tools.restaurant, clock=lambda: AT)
+    await job.dispatch("lookup_menu", {"query": "something spicy"})
+    report = job.build_report("answered", "bye", [], AT, AT)
+    assert job.result_message(report)["lines"] == [{"text": "something spicy: not stated in the menu", "amount_pkr": None}]
+    assert "something spicy (not stated in the menu)" in job.summary(report)
+    assert "no such information" in job.instructions() or "does not have that information" in job.instructions()
+
+
+@pytest.mark.parametrize("words", ["Goodbye, have a nice evening!", "Thanks for calling, bye.", "Allah Hafiz."])
+async def test_a_goodbye_in_the_agents_own_words_needs_no_second_one(tools, words):
+    from order_agent.jobs.help_line.job import HelpLineJob
+
+    job = HelpLineJob(tools.restaurant, clock=lambda: AT)
+    job.heard("Okay, thanks, bye.")
+    job.said(words, spoken=False)
+    out = await job.dispatch("end_call", {"reason": "the caller said goodbye"})
+    assert out.ok and out.end == ("answered", "the caller said goodbye")
+
+
+@pytest.mark.parametrize("words", ["You're welcome.", "Is there anything else before we say goodbye?"])
+async def test_words_that_are_no_goodbye_still_need_the_closing_line(tools, words):
+    from order_agent.jobs.help_line.job import HelpLineJob
+
+    job = HelpLineJob(tools.restaurant, clock=lambda: AT)
+    job.said("Goodbye!", spoken=False)  # before the caller's goodbye: does not count
+    job.heard("Okay, thanks, bye.")
+    job.said(words, spoken=False)
+    assert not (await job.dispatch("end_call", {"reason": "bye"})).ok
+
+
+async def test_on_livekit_the_agents_own_goodbye_and_end_call_in_one_step_end_the_call(tools, tmp_path):
+    from livekit.agents import AgentSession
+
+    from livekit_fakes import RecordingHooks, ScriptedLLM, call, settle, text
+    from order_agent.controller.session import CallSession
+    from order_agent.heads.livekit.agent import JobAgent
+    from order_agent.heads.livekit.bridge import SessionBridge
+    from order_agent.jobs.help_line.job import HelpLineJob
+
+    session = CallSession(HelpLineJob(tools.restaurant, clock=lambda: AT), reports_dir=tmp_path, hooks=RecordingHooks())
+    lk = AgentSession(llm=ScriptedLLM([(0, [text("You're welcome, goodbye!"), call("end_call", {"reason": "bye"})]),
+                                       (0, [text("Thank you for calling Bundu Khan. Goodbye.")])]))
+    SessionBridge(session, text_mode=True).attach(lk)
+    await lk.start(JobAgent(session, acknowledge=False))
+    await lk.run(user_input="Okay, thanks, bye.")
+    await settle()
+    assert [line.text for line in session.transcript if line.role == "agent"] == ["You're welcome, goodbye!"]
+    assert session.report.outcome == "answered"
+    await lk.aclose()

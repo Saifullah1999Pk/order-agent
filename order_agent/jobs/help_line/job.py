@@ -18,7 +18,7 @@ from order_agent.controller.tools import ToolOutcome
 from order_agent.jobs.help_line.guard import PriceGuard
 from order_agent.jobs.help_line.report import (ANSWERED, DROPPED, HelpLineReport, caller_transcript, result_message,
                                                summarise)
-from order_agent.jobs.help_line.tools import CLOSING_LINE, TOOL_SPECS, HelpLineTools
+from order_agent.jobs.help_line.tools import CLOSING_LINE, TOOL_SPECS, HelpLineTools, is_agents_goodbye
 from order_agent.model.report import TranscriptLine
 from order_agent.model.restaurant import Restaurant
 
@@ -38,6 +38,8 @@ section or a fee, look it up with lookup_menu, even if you think you know. You k
 give a total for several dishes.
 - If lookup_menu says something is not on the menu, say plainly that it is not on the menu, with no price. You may \
 offer a similar dish the result names, after looking it up.
+- If lookup_menu says the menu file does not say something (what is spicy or vegetarian, for example), say you have no \
+such information. Never guess it.
 - When a caller asks what a section has, name every dish in it, even if that takes a longer sentence. Say a dish's \
 size when the result gives one.
 - The menu sections are: {sections}. Delivery takes about {minutes} minutes.
@@ -113,7 +115,8 @@ class HelpLineJob(Job):
         self.tools.heard(text)
 
     def said(self, text: str, *, spoken: bool = True) -> None:
-        pass
+        if self.tools.goodbye_heard and is_agents_goodbye(text):
+            self.tools.closing_said = True  # in its own words: end_call needs no second goodbye
 
     # --- tools
 

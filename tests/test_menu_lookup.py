@@ -82,3 +82,47 @@ def test_lookup_whole_menu_only_for_a_whole_menu_question(bundu, query):
 
 def test_whats_is_a_filler_word(bundu):
     assert lookup(bundu, "What's the price of the naan?").item == "naan"
+
+
+# --- review round 2, M4
+
+@pytest.mark.parametrize("query", ["full menu with prices", "today's menu", "the whole menu today", "menu list with prices"])
+def test_more_ways_to_ask_for_the_whole_menu(bundu, query):
+    assert [name for name, _ in lookup(bundu, query).menu] == ["BBQ", "Karahi", "Breads", "Drinks"]
+
+
+@pytest.mark.parametrize(("query", "section"), [
+    ("list of drinks", "Drinks"), ("all the drinks", "Drinks"), ("full list of BBQ dishes with prices", "BBQ"),
+    ("today's breads", "Breads"), ("drinks section", "Drinks"),
+])
+def test_more_ways_to_ask_for_a_section(bundu, query, section):
+    assert lookup(bundu, query).section == section
+
+
+@pytest.mark.parametrize(("query", "trait"), [
+    ("vegetarian dishes", "vegetarian"), ("something spicy", "spicy"), ("What veg options do you have?", "veg"),
+    ("Is the food halal?", "halal"), ("gluten free", "gluten"),
+])
+def test_a_quality_the_menu_does_not_state_is_unknown(bundu, query, trait):
+    found = lookup(bundu, query)
+    assert found.found is False and found.unknown == trait and found.similar == ()
+
+
+def test_a_quality_of_a_dish_on_the_menu_is_unknown_too(bundu):
+    found = lookup(bundu, "spicy chicken karahi")
+    assert found.unknown == "spicy" and found.similar == ("chicken karahi (half)",)
+
+
+def test_a_dish_not_on_the_menu_stays_not_on_the_menu(bundu):
+    found = lookup(bundu, "vegetarian pizza")
+    assert found.found is False and found.unknown is None and found.similar == ()
+
+
+def test_a_quality_the_menu_does_state_is_found_there(bundu):
+    data = bundu.model_dump()
+    data["menu"].append({"name": "Vegetarian", "items": [{"name": "daal", "price_pkr": 300}]})
+    data["menu"][0]["items"].append({"name": "spicy wings", "price_pkr": 500})
+    menu = type(bundu)(**data)
+    assert lookup(menu, "vegetarian dishes").section == "Vegetarian"
+    assert lookup(menu, "something spicy").unknown is None and lookup(menu, "something spicy").similar == ("spicy wings",)
+    assert lookup(menu, "spicy wings").price_pkr == Decimal("500")

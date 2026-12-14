@@ -27,6 +27,7 @@ class Lookup(BaseModel):
     item: str | None
     price_pkr: Decimal | None
     at: datetime
+    unknown: str | None = None  # a quality asked about that the menu file does not state ("spicy")
 
 
 class HelpLineTranscriptLine(BaseModel):
@@ -61,14 +62,18 @@ def _found_name(lookup: Lookup) -> str:
     return str(lookup.item)
 
 
+def _missing(lookup: Lookup) -> str:
+    return "not stated in the menu" if lookup.unknown else "not on the menu"
+
+
 def _line(lookup: Lookup) -> str:
     """One lookup as the card shows it."""
-    return _found_name(lookup) if lookup.found else f"{lookup.query}: not on the menu"
+    return _found_name(lookup) if lookup.found else f"{lookup.query}: {_missing(lookup)}"
 
 
 def summarise(report: HelpLineReport, restaurant_name: str) -> str:
     asked = "; ".join(
-        f"{lk.query} (not on the menu)" if not lk.found
+        f"{lk.query} ({_missing(lk)})" if not lk.found
         else f"{lk.item} ({_rs(lk.price_pkr)})" if lk.price_pkr is not None else _found_name(lk)
         for lk in report.lookups
     )

@@ -62,6 +62,14 @@ def says_goodbye(text: str) -> bool:
     return bool(_GOODBYE.search(text)) and not _QUESTION.search(text)
 
 
+_OWN_GOODBYE = re.compile(r"\b(?:good\s*-?\s*bye|bye|(?:allah|khuda)\s+hafiz)\b", re.I)
+
+
+def is_agents_goodbye(text: str) -> bool:
+    """Whether the agent's words say goodbye; not a question about one ("before we say goodbye?")."""
+    return bool(_OWN_GOODBYE.search(text)) and "?" not in text
+
+
 def _rs(amount) -> str:
     return f"Rs {amount:f}"
 
@@ -85,6 +93,10 @@ def _message(found: MenuLookup) -> str:
                 f"{_say_sizes([name for name, _ in found.items])}")
     if found.found:
         return f"On the menu: {found.item}, {_rs(found.price_pkr)}.{_say_sizes([found.item])}"
+    if found.unknown:
+        dishes = f" The menu has: {', '.join(found.similar)}." if found.similar else ""
+        return (f"The menu file does not say what is {found.unknown}.{dishes} Tell the caller you do not have that "
+                "information; do not guess, and do not say it is missing from the menu.")
     if found.similar:  # maybe a spelling variant ("seekh kebab"): the agent decides, with the menu's names
         return (f"No exact match for {found.query}. The menu has: {', '.join(found.similar)}. If the caller meant one "
                 f"of these, look it up and give its price; otherwise say {found.query} is not on the menu, with no "
@@ -135,7 +147,7 @@ class HelpLineTools:
         found = lookup(self.restaurant, query)
         item = WHOLE_MENU if found.menu else found.section if found.section is not None else found.item
         self.lookups.append(Lookup(query=query, found=found.found, item=item, price_pkr=found.price_pkr,
-                                   at=self._clock()))
+                                   at=self._clock(), unknown=found.unknown))
         return ToolOutcome(ok=True, message=_message(found))
 
     def _end_call(self, arguments: Mapping | None) -> ToolOutcome:

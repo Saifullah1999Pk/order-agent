@@ -19,7 +19,8 @@ from order_agent.model.restaurant import Restaurant
 
 _FILLERS = normalise(
     "a an the your you do does have has got is are there what which how much price prices cost costs of for please "
-    "any some item items menu on in tell me about kind kinds sort sorts option options i we can get one plate s"  # s: "what's"
+    "any some item items menu on in tell me about kind kinds sort sorts option options i we can get one plate s "  # s: "what's"
+    "with today"  # "full menu with prices", "today's menu"
 )
 
 # A query with nothing but these words (and fillers) asks about the whole menu; a query of fillers only does when one
@@ -29,6 +30,12 @@ _WHOLE_MENU = normalise(
     "categories list available serve offer sell"
 )
 _ASKS_MENU = normalise("menu have got item items")
+
+# Qualities a caller asks about. The file holds names and prices only, so unless a dish or section name has the word, the
+# menu does not say, which is not the same as "not on the menu" (review of 2026-12-14, M4).
+_QUALITIES = ("vegetarian", "veg", "veggie", "vegan", "halal", "spicy", "mild", "hot", "healthy", "gluten", "dairy", "nut",
+              "allergy", "allergen", "boneless", "organic")
+_AROUND_QUALITIES = normalise("something free friendly good food very not too without dish really")
 
 # Fees as a caller names them -> the Restaurant field.
 _FEES = (
@@ -42,7 +49,8 @@ _FEES = (
 class MenuLookup:
     """One lookup: ``found`` with ``item`` and ``price_pkr`` for a dish or fee; ``found`` with ``section`` and its
     ``items`` (name, price) for a section; ``found`` with ``menu`` (section name, its dish names) for the whole menu; not
-    found with no item or price, and ``similar`` dish names."""
+    found with no item or price, and ``similar`` dish names; ``unknown`` is a quality asked about that the file does not
+    state ("spicy"), with the dishes it was asked about, if any, in ``similar``."""
 
     query: str
     found: bool
@@ -52,6 +60,7 @@ class MenuLookup:
     items: tuple[tuple[str, Decimal], ...] = ()
     similar: tuple[str, ...] = ()
     menu: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    unknown: str | None = None
 
 
 def _key(text: str) -> frozenset[str]:
@@ -67,6 +76,23 @@ def _without_size(name: str) -> str:
     return re.sub(r"\([^)]*\)", " ", name)
 
 
+def _unknown_quality(restaurant: Restaurant, query: str, key: frozenset[str]) -> MenuLookup | None:
+    """The result for a question about a quality no dish or section name states; None when there is none in it, or when
+    it is about a dish the menu does not have anyway ("vegetarian pizza")."""
+    stated = normalise(" ".join(restaurant.item_names() + [section.name for section in restaurant.menu]))
+    asked = [q for q in _QUALITIES if q in key and q not in stated]
+    if not asked:
+        return None
+    rest = key - set(asked) - _AROUND_QUALITIES - _WHOLE_MENU
+    similar: tuple[str, ...] = ()
+    if rest:
+        about = lookup(restaurant, " ".join(sorted(rest)))
+        if not about.found and not about.similar:
+            return None
+        similar = (about.item,) if about.item else tuple(name for name, _ in about.items) or about.similar
+    return MenuLookup(query=query, found=False, similar=similar, unknown=asked[0])
+
+
 def lookup(restaurant: Restaurant, query: str) -> MenuLookup:
     key = _key(query)
     if not key and not _asks_whole_menu(query):
@@ -76,7 +102,7 @@ def lookup(restaurant: Restaurant, query: str) -> MenuLookup:
             if key in (_key(item.name), _key(_without_size(item.name))):
                 return MenuLookup(query=query, found=True, item=item.name, price_pkr=item.price_pkr)
     for section in restaurant.menu:
-        if key == _key(section.name):
+        if _key(section.name) in (key, key - _WHOLE_MENU):  # "BBQ", "list of drinks"
             return MenuLookup(query=query, found=True, section=section.name,
                               items=tuple((item.name, item.price_pkr) for item in section.items))
     for names, field, label in _FEES:
@@ -85,6 +111,8 @@ def lookup(restaurant: Restaurant, query: str) -> MenuLookup:
     if _asks_whole_menu(query):
         return MenuLookup(query=query, found=True,
                           menu=tuple((s.name, tuple(item.name for item in s.items)) for s in restaurant.menu))
+    if (unknown := _unknown_quality(restaurant, query, key)) is not None:
+        return unknown
     similar = tuple(item.name for section in restaurant.menu for item in section.items if key & _key(item.name))
     return MenuLookup(query=query, found=False, similar=similar)
 
