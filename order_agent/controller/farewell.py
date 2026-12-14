@@ -11,9 +11,11 @@ _POLITE = frozenset("""
 """.split())
 _PHRASES = re.compile(r"\b(?:no\s+(?:problem|worries|issue)|not\s+at\s+all)\b")
 
+_NOT_ENOUGH = frozenset("sorry oh sir madam maam ma'am bhai and the then well so".split())  # "Sorry," opens a correction
+
 
 def is_farewell(text: str) -> bool:
     """Only polite closing words, no question. Nothing at all is no farewell."""
     plain = _PHRASES.sub("okay", text.lower().replace(chr(0x2019), "'"))  # a curly apostrophe
     words = re.findall(r"[a-z0-9']+", plain)
-    return bool(words) and "?" not in text and all(w in _POLITE for w in words)
+    return "?" not in text and all(w in _POLITE for w in words) and not set(words) <= _NOT_ENOUGH

@@ -138,3 +138,56 @@ async def test_a_caller_state_stuck_on_speaking_does_not_hold_forever():
     speech = CallerSpeech()
     speech.caller_state("speaking")  # e.g. steady noise, or the microphone closed while they spoke
     await asyncio.wait_for(ReplyHold(speech, speaking_limit=0.1).settled(), 1.0)
+
+
+# --- review round 2, I2: the discard wait starts only when the caller is quiet and recognised
+
+async def test_new_words_do_not_release_the_reply_while_the_caller_goes_on():
+    speech = CallerSpeech()
+    hold = ReplyHold(speech, discard_secs=0.1)
+    speech.caller_state("speaking")
+    waiting = asyncio.ensure_future(hold.settled())
+    speech.caller_state("listening")
+    speech.recognition_started()
+    speech.caller_state("speaking")  # "Sorry," ... and on
+    speech.recognition_done("Sorry,")
+    await asyncio.sleep(0.3)
+    assert not waiting.done()  # still speaking
+    speech.caller_state("listening")
+    speech.recognition_started()
+    await asyncio.sleep(0.3)
+    assert not waiting.done()  # still being recognised
+    speech.recognition_done("this is 650 rupees.")
+    quiet = time.monotonic()
+    await asyncio.wait_for(waiting, 1.0)
+    assert 0.08 <= time.monotonic() - quiet < 0.5
+
+
+async def test_the_bounds_hold_after_new_words_too():
+    for speaking in (False, True):
+        speech = CallerSpeech()
+        hold = ReplyHold(speech, limit=0.1, speaking_limit=0.1, discard_secs=0.0)
+        speech.recognition_started()
+        waiting = asyncio.ensure_future(hold.settled())
+        await asyncio.sleep(0)
+        speech.recognition_done("Sorry,")
+        speech.caller_state("speaking") if speaking else speech.recognition_started()
+        await asyncio.wait_for(waiting, 1.0)
+
+
+async def test_a_tool_call_is_not_run_while_the_caller_corrects_it(tmp_path, monkeypatch):
+    """"Sorry," (pause) "it is 45": the held set_price ran with the old value 3.5 s after the first word."""
+    written_reports(monkeypatch)
+    job = FakeJob()
+    said = "Okay, let me write that price down."
+    async with VoiceCall(job, tmp_path, whisper=[("It is 20.", 0.05), ("Sorry,", 0.1), ("it is 45.", 0.2)],
+                         llm=[(0, [text(said), call("set_price", {"price": 20})])]
+                         + [(0, [text("Forty-five, thank you.")])] * 4) as c:
+        await c.caller.say(0.2)
+        await c.until(lambda: c.speaker.started_at)
+        await asyncio.sleep(len(said) * 0.01 - 0.07)
+        await c.caller.say(0.25)
+        await asyncio.sleep(0.12)
+        await c.caller.say(4.2)
+        await c.until(lambda: "Forty-five, thank you." in c.speaker.heard)
+        assert job.calls == []

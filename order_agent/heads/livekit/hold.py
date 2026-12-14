@@ -20,7 +20,9 @@ from loguru import logger
 
 HOLD_SECS = 6.0  # the longest wait for a recognition; the time the caller is speaking does not count
 SPEAKING_SECS = 30.0  # the longest wait for a caller who keeps speaking (or steady noise taken for speech)
-DISCARD_SECS = 3.5  # LiveKit discards the reply at once, or when it commits the new words (2.5 s at the latest)
+# From when the caller is quiet and recognised: LiveKit discards the reply at once, or when it commits the new words
+# (2.5 s at the latest).
+DISCARD_SECS = 3.5
 START_SECS = 0.5  # a segment's recognition starts within this time, or never
 
 
@@ -88,7 +90,7 @@ class ReplyHold:
                  discard_secs: float = DISCARD_SECS) -> None:
         self._speech = speech
         self._words = speech.words
-        self._left = {False: limit, True: speaking_limit}  # by whether the caller is speaking
+        self._limits = {False: limit, True: speaking_limit}  # by whether the caller is speaking
         self._discard_secs = discard_secs
         self.released = False  # waited as long as it may: not held again
         self.held_secs = 0.0
@@ -106,15 +108,27 @@ class ReplyHold:
             logger.info(f"Reply held {held:.2f}s: the caller's next words were still being recognised")
 
     async def _wait(self) -> None:
-        while self._speech.words == self._words:
-            if not self._speech.pending:
+        words, quiet_since = self._speech.words, None
+        left = dict(self._limits)
+        while True:
+            superseded = self._speech.words != self._words
+            if self._speech.words != words:  # a new recognition gets its own time; speaking adds up
+                words, left[False] = self._speech.words, self._limits[False]
+            since = time.monotonic()
+            if self._speech.pending:
+                quiet_since, speaking = None, self._speech.speaking
+                if left[speaking] <= 0:
+                    logger.warning("The caller's next words are still not recognised; the reply goes on without them")
+                    break
+                await self._speech.changed(min(0.05, left[speaking]))
+                left[speaking] -= time.monotonic() - since
+                continue
+            if not superseded:
                 return
-            speaking, since = self._speech.speaking, time.monotonic()
-            await self._speech.changed(min(0.05, max(0.0, self._left[speaking])))
-            self._left[speaking] -= time.monotonic() - since
-            if self._left[speaking] <= 0 and self._speech.words == self._words:
-                logger.warning("The caller's next words are still not recognised; the reply goes on without them")
-                self.released = True
-                return
-        await asyncio.sleep(self._discard_secs)
+            # The caller is quiet and recognised: LiveKit discards this reply now, or when it commits the words.
+            quiet_since = since if quiet_since is None else quiet_since
+            remaining = quiet_since + self._discard_secs - since
+            if remaining <= 0:
+                break
+            await self._speech.changed(remaining)
         self.released = True

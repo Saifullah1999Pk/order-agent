@@ -128,7 +128,7 @@ class JobAgent(Agent):
         """The caller's turn, before its reply. While a goodbye is ending the call: "bye" needs no reply, and any other
         words are answered, so the call goes on and the goodbye lines may be said again."""
         text = new_message.text_content or ""
-        if self._call.caller_over_goodbye(text):
+        if self._call.caller_over_goodbye(text, more_coming=self._speech is not None and self._speech.pending):
             self._call.add_line("restaurant", text)  # LiveKit does not add the line of a turn without a reply
             raise StopResponse
         if self._call.goodbye_answered and not self._lines_forgotten:

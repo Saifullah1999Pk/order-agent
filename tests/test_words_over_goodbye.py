@@ -190,3 +190,40 @@ async def test_end_call_for_a_placed_order_is_run_whatever_is_said_over_it(brief
         await c.caller.say(0.2)
         await c.until(lambda: c.closed)
         assert [r.outcome for r in reports] == ["ordered"]
+
+
+# --- review round 2
+
+@pytest.mark.parametrize("first", ["Sorry,", "Okay, okay,"])
+async def test_a_correction_with_a_pause_in_it_is_answered(brief, tmp_path, monkeypatch, first):
+    """I2: "Sorry," (pause) "this is 650 rupees": the call hung up while the caller was still speaking."""
+    reports = written_reports(monkeypatch)
+    async with VoiceCall(_job(brief), tmp_path, live_hooks=True,
+                         whisper=[("Chicken tikka.", 0.05), (first, 0.2), ("this is 650 rupees.", 0.3)],
+                         llm=[(0, [text(NO_PRICES_GOODBYE)])] + [(0, [text("Oh, 650.")])] * 3) as c:
+        await c.caller.say(0.2)
+        await c.until(lambda: c.speaker.started_at)
+        await asyncio.sleep(0.15)
+        await c.caller.say(0.3)
+        await asyncio.sleep(0.12)
+        await c.caller.say(4.2)
+        await c.until(lambda: "Oh, 650." in c.speaker.heard)
+        assert reports == [] and not c.closed
+        assert ("restaurant", first) in c.lines() and ("restaurant", "this is 650 rupees.") in c.lines()
+
+
+def test_a_bare_sorry_is_the_start_of_a_correction():
+    assert not is_farewell("Sorry,") and not is_farewell("Oh sorry sir.")
+    assert is_farewell("Sorry about that, bye.")
+
+
+async def test_a_farewell_from_a_caller_who_is_still_speaking_waits_for_the_rest(tmp_path, monkeypatch):
+    reports = written_reports(monkeypatch)
+    s = CallSession(AnswerableJob(), reports_dir=tmp_path, now=NOW, hooks=PlayingHooks())
+    s.end_after_line("not_ordered", "said goodbye")
+    assert s.caller_over_goodbye("Okay,", more_coming=True)  # no reply yet
+    await settle()
+    assert reports == []
+    assert not s.caller_over_goodbye("this is 650 rupees.")  # answered: the call goes on
+    await settle()
+    assert reports == [] and s.goodbye_answered

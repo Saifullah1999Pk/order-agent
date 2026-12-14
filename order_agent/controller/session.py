@@ -221,13 +221,16 @@ class CallSession:
             outcome, reason = self._ending
             await self._end_after_goodbye(reason, outcome)
 
-    def caller_over_goodbye(self, text: str) -> bool:
+    def caller_over_goodbye(self, text: str, more_coming: bool = False) -> bool:
         """The caller's line while a goodbye is ending the call. True: only a goodbye of their own, so the call ends now
-        and needs no reply. False: the agent answers them, and the call goes on (or no goodbye was ending it)."""
+        and needs no reply; with ``more_coming`` (they are still speaking) it ends only if nothing else follows (the
+        head's goodbye_over waits for that). False: the agent answers them, and the call goes on (or no goodbye was
+        ending it)."""
         if self._ending is None:
             return False
         if is_farewell(text):
-            self._ending_decided.set()
+            if not more_coming:
+                self._ending_decided.set()
             return True
         logger.info("The caller spoke over the goodbye; the call goes on")
         self._ending = None
