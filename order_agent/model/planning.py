@@ -507,9 +507,13 @@ def plan_refusal(
     fee_text = f" and the delivery fee and tax (Rs {fees:f})" if all_in else " before fees"
     # A live plan is refused before any cart tool runs, so no cart refusal's way out is reached: the plan says it.
     end = "." if unknown is None else f"; only if nothing they offered fits your budget, {give_up}."
+    # Live call 20261214-164932: 2 tikka + a karahi was 150 over, and the agent dropped the karahi. Asked again ten times
+    # each, Gemini re-planned 7 times with "Choose fewer or cheaper items" (3 times it only talked) and 10 with this.
+    change = ("Choose fewer or cheaper items" if unknown is None else
+              "A plan can still change: lower a quantity first, then swap or drop an item")
     if all_in and cost + fees > budget:  # scored run 20261210-044437 menu_bundu_khan: planned 2890 + 400 fees > 3000
         return (f"Refused: Plan costs Rs {cost + fees:f} with the delivery fee and tax (Rs {fees:f}); your budget is "
-                f"Rs {budget:f}. Choose fewer or cheaper items{end}")
+                f"Rs {budget:f}. {change}{end}")
     if cost > budget:
         return f"Refused: Plan costs Rs {cost:f} before fees; your budget is Rs {budget:f}. Choose fewer or cheaper items."
     # Optional lines too: dropped after the order was said, they confused the restaurant (live call 20261210-120956).

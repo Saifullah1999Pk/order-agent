@@ -124,8 +124,8 @@ def test_plan_over_budget_when_all_priced(make_brief):
     s = _no_charges(_menu_session(make_brief))
     result = s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900")), PlanLine("seekh kabab", 1, Decimal("800"))])
     assert not result.ok
-    assert ("Plan costs Rs 2600 with the delivery fee and tax (Rs 0); your budget is Rs 2500. Choose fewer or cheaper "
-            "items; only if nothing they offered fits your budget, ask the restaurant once, exactly: \"Do you have "
+    assert ("Plan costs Rs 2600 with the delivery fee and tax (Rs 0); your budget is Rs 2500. A plan can still change: lower a "
+            "quantity first, then swap or drop an item; only if nothing they offered fits your budget, ask the restaurant once, exactly: \"Do you have "
             "anything without seafood or beef, or anything cheaper?\" and wait for their answer.") in result.message
     # (the goodbye comes once that was answered: live call 20261214-073952 gave up without asking)
     assert not s.planned
