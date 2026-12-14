@@ -108,7 +108,7 @@ active --call-end | two empty room checks in a row (60 s apart, from 60 s) | 30 
 `outcome: Literal["answered", "call_dropped"]` (`answered`: the caller said goodbye and the agent closed with `end_call`;
 `call_dropped`: the caller hung up first, lookups kept; spec FR-004), `reason`, `restaurant_id`, `lookups: list[Lookup]`,
 `blocked_sentences: list[str]`, `transcript`, `started_at`, `ended_at`.
-`Lookup(query: str, found: bool, item: str | None, price_pkr: Decimal | None, at: datetime)`.
+`Lookup(query: str, found: bool, item: str | None, price_pkr: Decimal | None, at: datetime, unknown: str | None = None)`; `unknown` is a quality the menu file does not state ("spicy").
 "Questions asked" = `lookups` + transcript (spec Decision 4). Pure lookup logic lives in `model/menu_lookup.py`.
 
 ## TurnLatency and StackComparisonReport (Stage 3)
