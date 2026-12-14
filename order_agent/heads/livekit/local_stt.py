@@ -2,9 +2,10 @@
 
 faster-whisper (``small``, int8, CPU, as the Pipecat head) transcribes each speech segment the session's VAD cuts:
 the STT is not streaming, so LiveKit wraps it in its stt.StreamAdapter with the session's Silero VAD by itself. The
-job's Whisper hint is the prompt. Kept as local Whisper keeps them: segments that are probably speech; then a
-transcript that is only the hint coming back, or only a Whisper silence phantom, is dropped (heads/shared/hearing.py)
-so the agent never hears words nobody said. An empty transcript is not passed on by LiveKit.
+job's Whisper hint is the prompt. Segments that are probably speech, or whose words score well, are kept, and every
+other one is logged; then a transcript that is only the hint coming back, or only a Whisper silence phantom, is
+dropped (heads/shared/hearing.py) so the agent never hears words nobody said. An empty
+transcript is not passed on by LiveKit.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, NOT_GIVEN, APIConn
 from loguru import logger
 
 from order_agent.controller.job import Job
-from order_agent.heads.shared.hearing import NO_SPEECH_PROB, as_rupees, echoes_hint, is_whisper_phantom, speech_text
+from order_agent.heads.shared.hearing import NO_SPEECH_PROB, as_rupees, confident_speech, echoes_hint, is_whisper_phantom
 
 WHISPER_RATE = 16000
 LANGUAGE = "en"
@@ -90,7 +91,10 @@ class WhisperSTT(stt.STT):
             segments, _ = model.transcribe(samples, language=LANGUAGE, initial_prompt=hint)
             return list(segments)
 
-        text = speech_text(await asyncio.to_thread(transcribe), self._no_speech_prob)
+        segments = await asyncio.to_thread(transcribe)
+        if not segments:
+            logger.warning(f"Whisper found no words in {len(samples) / WHISPER_RATE:.1f} s of audio")
+        text = confident_speech(segments, self._no_speech_prob)
         if text and hint and echoes_hint(text, hint, self._menu):
             logger.warning(f"Dropped a transcript that only echoes the prompt: {text!r}")
             text = ""

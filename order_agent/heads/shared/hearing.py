@@ -4,6 +4,8 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from loguru import logger
+
 NO_SPEECH_PROB = 0.4  # local Whisper's default threshold
 
 
@@ -14,6 +16,39 @@ def _field(segment: Any, name: str) -> Any:
 def speech_text(segments: Iterable[Any], threshold: float = NO_SPEECH_PROB) -> str:
     """The text of the segments that are probably speech, like local Whisper keeps them."""
     kept = [str(_field(s, "text") or "").strip() for s in segments if (_field(s, "no_speech_prob") or 0.0) < threshold]
+    return " ".join(t for t in kept if t)
+
+
+# Whisper itself calls a segment silence only above 0.6 no-speech probability and below -1.0 average log probability.
+# Measured on Saif's 25 recordings of 2026-12-06, clean and with added noise (faster-whisper small): his words reach
+# 0.58 ("For 150 rupees." 0.42), scoring -0.2 to -1.2; noise, hum, clicks and silence give 0.61-0.89 and -0.79 to -0.99.
+WHISPER_SILENCE_PROB = 0.6
+MAX_NO_SPEECH_PROB = 0.8  # above this a segment is dropped whatever its words score
+
+
+def _confident(segment: Any, threshold: float) -> bool:
+    no_speech, logprob = _field(segment, "no_speech_prob") or 0.0, _field(segment, "avg_logprob")
+    if no_speech < threshold:
+        return True
+    if logprob is None or no_speech > MAX_NO_SPEECH_PROB:
+        return False
+    return logprob > (-1.0 if no_speech <= WHISPER_SILENCE_PROB else -0.7)
+
+
+def confident_speech(segments: Iterable[Any], threshold: float = NO_SPEECH_PROB) -> str:
+    """speech_text, but a segment over the threshold is kept when its words score well, and every dropped one is
+    logged (live call 20261214-073703: 5.8 s of the caller's speech vanished without a trace)."""
+    kept = []
+    for segment in segments:
+        text = str(_field(segment, "text") or "").strip()
+        if _confident(segment, threshold):
+            kept.append(text)
+            continue
+        logprob = _field(segment, "avg_logprob")
+        secs = (_field(segment, "end") or 0.0) - (_field(segment, "start") or 0.0)
+        logger.warning(f"Dropped a segment as probably not speech: {text!r} (no_speech_prob "
+                       f"{_field(segment, 'no_speech_prob') or 0.0:.2f}, avg_logprob "
+                       f"{'n/a' if logprob is None else f'{logprob:.2f}'}, {secs:.1f} s)")
     return " ".join(t for t in kept if t)
 
 
