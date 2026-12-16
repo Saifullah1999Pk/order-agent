@@ -8,7 +8,7 @@ Then open http://localhost:7860/ (the call page: pick a restaurant, press Call, 
 The developer client is still at http://localhost:7860/client/ (today's brief file).
 """
 
-from order_agent.heads.livekit.web import register_livekit
+from order_agent.heads.livekit.web import close_left_open_records, register_livekit
 from order_agent.heads.voice.call_slot import register_call_slot
 from order_agent.heads.voice.page_routes import register_page
 from order_agent.heads.voice.pipeline import bot, run_bot, transport_params
@@ -22,6 +22,7 @@ def serve(app=None, main=None) -> None:
     The runner module is imported only here: importing it runs load_dotenv(override=True), which a plain
     `import bot` (tests) must not do."""
     if app is None or main is None:
+        close_left_open_records()  # a real start: phone calls cut off by the last stop get a finished record
         from pipecat.runner import run
 
         app = app if app is not None else run.app

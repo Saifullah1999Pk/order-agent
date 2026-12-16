@@ -1,0 +1,440 @@
+"""Phone calls on the web app (spec 012 T006, T007): the request, the watcher's pass, status, cancelling, records and
+the safety checks. Fake LiveKit API and clock: no network, nothing dialled."""
+
+import asyncio
+import json
+from datetime import datetime
+from pathlib import Path
+
+import jwt
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from livekit_web_fakes import TEST_KEY, TEST_SECRET, TEST_URL, FakeClock, FakeLiveKitApi, asgi, settle
+from order_agent.config import Settings
+from order_agent.heads.livekit.web import (
+    CEILING_SECS,
+    FIRST_CHECK_SECS,
+    RECHECK_SECS,
+    RESERVE_SECS,
+    UNAVAILABLE_TEXT,
+    InternalCallEnd,
+    InternalPhoneStatus,
+    JobsApi,
+    JoinApi,
+    LiveKitCalls,
+    PhoneCallApi,
+    PhoneCallItemApi,
+    close_left_open_records,
+    register_livekit,
+)
+from order_agent.heads.shared.call_slot import BUSY_TEXT, CallSlot
+from order_agent.jobs.registry import JobRegistry
+
+ROOT = Path(__file__).resolve().parent.parent
+PHONES = """phones:
+  - {id: robot, name: Test restaurant, to: "sip:robot@203.0.113.5:5070", purpose: restaurant}
+  - {id: desk, name: Front desk, to: "sip:desk@203.0.113.6", purpose: staff}
+"""
+TOKEN = "unit-test-internal"
+
+
+def _noon() -> datetime:
+    return datetime(2026, 12, 9, 12, 0)
+
+
+class Rig:
+    def __init__(self, tmp_path, phones: str | None = PHONES, **settings) -> None:
+        if phones is not None:
+            (tmp_path / "phones.yaml").write_text(phones, encoding="utf-8")
+        self.settings = Settings(**{**dict(
+            livekit_url=TEST_URL, livekit_api_key=TEST_KEY, livekit_api_secret=TEST_SECRET, internal_token=TOKEN,
+            phones_path=tmp_path / "phones.yaml", reports_dir=tmp_path / "reports"), **settings})
+        self.slot, self.lk, self.clock = CallSlot(), FakeLiveKitApi(), FakeClock()
+        self.registry = JobRegistry(ROOT / "restaurants")
+        self.calls = LiveKitCalls(lambda: self.settings, self.registry, slot=self.slot, api_factory=self.lk.factory,
+                                  clock=_noon, sleep=self.clock.sleep)
+
+    def body(self, phone_id="robot", job=0, **overrides) -> dict:
+        page = self.registry.page_data(_noon())[job]
+        choice = page["choices"][0]["id"]
+        return {"job_id": page["job_id"], "choice_id": choice, "fields": dict(page["defaults"][choice]),
+                "phone_id": phone_id, **overrides}
+
+    async def call(self, body=None):
+        return await asgi(PhoneCallApi(self.calls), "POST", "/api/livekit/phone-call",
+                          json.dumps(self.body() if body is None else body).encode(),
+                          {"content-type": "application/json"})
+
+    async def item(self, method: str, call_id: str):
+        return await asgi(PhoneCallItemApi(self.calls), method, f"/api/livekit/phone-call/{call_id}",
+                          path_params={"call_id": call_id})
+
+    async def _internal(self, endpoint, data: dict, **body):
+        return await asgi(endpoint(self.calls), "POST", "/internal/livekit/x",
+                          json.dumps({"call_id": data["call_id"], "room": data["room"], **body}).encode(),
+                          {"x-order-agent-token": TOKEN})
+
+    async def status(self, data, status, attempt=1, result="", detail=""):
+        return (await self._internal(InternalPhoneStatus, data, status=status, attempt=str(attempt), result=result,
+                                     detail=detail)).status
+
+    async def end(self, data, outcome="no_report", report=""):
+        response = await self._internal(InternalCallEnd, data, outcome=outcome, report=report)
+        await settle()
+        return response.status
+
+    async def active(self) -> dict:
+        data = (await self.call()).json()
+        assert self.calls.call_started(data["call_id"], data["room"], "restaurant_order")
+        return data
+
+    async def talking(self) -> dict:
+        data = await self.active()
+        assert await self.status(data, "dialling") == 200
+        assert await self.status(data, "answered") == 200
+        return data
+
+    def records(self) -> list[dict]:
+        folder = self.settings.reports_dir / "phone"
+        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
+
+
+# --- starting a call
+
+
+async def test_a_phone_call_reserves_the_slot_and_dispatches_with_the_phone_id(tmp_path):
+    rig = Rig(tmp_path)
+    response = await rig.call()
+    assert response.status == 200
+    data = response.json()
+    assert set(data) == {"url", "token", "room", "call_id"}
+    assert rig.slot.busy
+    dispatch = rig.lk.calls("create_dispatch")[0]
+    metadata = json.loads(dispatch.metadata)
+    assert metadata["phone_id"] == "robot" and metadata["call_id"] == data["call_id"]
+    assert set(metadata) == {"call_id", "job_id", "choice_id", "fields", "phone_id"}
+    assert "203.0.113.5" not in dispatch.metadata + response.body.decode()  # an address never leaves the server
+    (record,) = rig.records()
+    assert (record["call_id"], record["state"], record["phone"]["name"]) == (data["call_id"], "open", "Test restaurant")
+
+
+async def test_the_room_outlives_the_waits_between_attempts(tmp_path):
+    """With the page closed only the agent is in the room between two attempts; LiveKit must not close it."""
+    rig = Rig(tmp_path)
+    await rig.call()
+    room = rig.lk.calls("create_room")[0]
+    assert room.empty_timeout == room.departure_timeout >= 3 * 30 + 2 * 30
+    assert room.max_participants >= 4  # agent, watcher, the phone and one it replaces
+
+
+async def test_the_watcher_pass_is_hidden_and_listen_only(tmp_path):
+    rig = Rig(tmp_path)
+    data = (await rig.call()).json()
+    claims = jwt.decode(data["token"], TEST_SECRET, algorithms=["HS256"])
+    assert claims["sub"] == "watcher-" + data["call_id"]
+    assert claims["exp"] - claims["nbf"] == 60
+    assert claims["video"] == {"roomJoin": True, "room": data["room"], "canPublish": False, "canSubscribe": True,
+                               "canPublishData": False, "hidden": True}
+
+
+@pytest.mark.parametrize("change", [{"phone_id": "nope"}, {"phone_id": "desk"}, {"phone_id": None}, {"phone_id": 5},
+                                    {"phone_id": "sip:me@203.0.113.9"}, {"choice_id": "nope"}])
+async def test_only_a_saved_restaurant_phone_can_be_called(tmp_path, change):
+    rig = Rig(tmp_path)
+    response = await rig.call(rig.body(**change))
+    assert response.status == 400 and response.json()["error"] == "bad_request"
+    assert not rig.slot.busy and rig.lk.log == [] and rig.records() == []
+
+
+async def test_an_address_in_the_request_is_ignored(tmp_path):
+    rig = Rig(tmp_path)
+    assert (await rig.call(rig.body(to="sip:me@203.0.113.9"))).status == 200
+    assert "203.0.113.9" not in rig.lk.calls("create_dispatch")[0].metadata
+
+
+async def test_the_help_line_does_not_phone_anybody(tmp_path):
+    rig = Rig(tmp_path)
+    assert (await rig.call(rig.body(job=1))).status == 400
+    assert not rig.slot.busy
+
+
+@pytest.mark.parametrize("case", ["no livekit", "broken file", "room fails", "number without a phone company"])
+async def test_phone_calls_unavailable(tmp_path, case):
+    phones = {"broken file": "phones: 1", "number without a phone company":
+              'phones:\n  - {id: robot, name: X, to: "tel:+15550100123", purpose: restaurant}\n'}.get(case, PHONES)
+    rig = Rig(tmp_path, phones, **({"livekit_url": None} if case == "no livekit" else {}))
+    if case == "room fails":
+        rig.lk.fail["create_room"] = OSError("down")
+    response = await rig.call()
+    assert response.status == 503
+    assert response.json() == {"error": "unavailable", "message": UNAVAILABLE_TEXT}
+    assert not rig.slot.busy
+    if case == "room fails":
+        assert rig.records()[0]["result"] == "fault"  # one finished record, also for this one
+
+
+async def test_one_call_at_a_time_also_for_phones(tmp_path):
+    rig = Rig(tmp_path)
+    first, second = await asyncio.gather(rig.call(), rig.call())  # the button pressed twice
+    assert sorted((first.status, second.status)) == [200, 409]
+    assert len(rig.lk.calls("create_dispatch")) == 1 and len(rig.records()) == 1
+    browser = await asgi(JoinApi(rig.calls), "POST", "/api/livekit/join", json.dumps(rig.body()).encode(),
+                         {"content-type": "application/json"})
+    assert (browser.status, browser.json()["message"]) == (409, BUSY_TEXT)
+
+
+async def test_the_request_rules_of_the_join_pass_hold(tmp_path):
+    rig = Rig(tmp_path)
+    api = PhoneCallApi(rig.calls)
+    assert (await asgi(api, "GET", "/x")).status == 405
+    assert (await asgi(api, "POST", "/x", b"{}", {"content-type": "text/plain"})).status == 415
+    assert (await asgi(api, "POST", "/x", b" " * 20000, {"content-type": "application/json"})).status == 413
+    assert (await asgi(api, "POST", "/x", b"nope", {"content-type": "application/json"})).status == 400
+
+
+# --- what the page sees
+
+
+async def test_the_page_gets_only_the_names_of_restaurant_phones(tmp_path):
+    rig = Rig(tmp_path)
+    response = await asgi(JobsApi(rig.calls), "GET", "/api/livekit/jobs")
+    order, help_line = response.json()
+    assert order["phones"] == [{"id": "robot", "name": "Test restaurant"}]
+    assert "phones" not in help_line
+    assert "203.0.113" not in response.body.decode()
+
+
+@pytest.mark.parametrize("phones", [None, "phones: 1", PHONES.replace("purpose: restaurant", "purpose: staff")])
+async def test_without_restaurant_phones_the_page_is_as_before(tmp_path, phones):
+    rig = Rig(tmp_path, phones)
+    response = await asgi(JobsApi(rig.calls), "GET", "/api/livekit/jobs")
+    assert response.status == 200 and response.json() == rig.registry.page_data(_noon())
+
+
+async def test_the_page_follows_the_call_to_its_result(tmp_path):
+    rig = Rig(tmp_path)
+    data = await rig.active()
+
+    async def seen():
+        response = await rig.item("GET", data["call_id"])
+        assert response.status == 200
+        return response.json()
+
+    assert (await seen()) == {"phone": "Test restaurant", "step": "starting", "attempt": 0, "attempts": 3, "result": "",
+                              "how_ended": "", "outcome": "no_report"}
+    await rig.status(data, "dialling")
+    await rig.status(data, "ringing")
+    assert ((await seen())["step"], (await seen())["attempt"]) == ("ringing", 1)
+    await rig.status(data, "waiting_retry", result="busy", detail="sip 486")
+    assert ((await seen())["step"], (await seen())["result"]) == ("waiting_retry", "busy")
+    await rig.status(data, "dialling", 2)
+    assert ((await seen())["attempt"], (await seen())["result"]) == (2, "")
+    await rig.status(data, "finished", 2, result="declined", detail="sip 603")
+    await rig.end(data)
+    assert ((await seen())["step"], (await seen())["result"]) == ("finished", "declined")  # also after the call
+    assert (await rig.item("GET", "nope")).status == 404
+    assert (await rig.item("POST", data["call_id"])).status == 405
+
+
+# --- the agent's status posts
+
+
+async def test_status_posts_need_the_token_and_the_current_call(tmp_path):
+    rig = Rig(tmp_path)
+    data = (await rig.call()).json()
+    assert await rig.status(data, "dialling") == 409  # not started yet
+    assert rig.calls.call_started(data["call_id"], data["room"], "restaurant_order")
+    response = await asgi(InternalPhoneStatus(rig.calls), "POST", "/x", b"{}", {})
+    assert response.status == 403
+    assert await rig.status({**data, "call_id": "other"}, "dialling") == 409
+    assert await rig.status(data, "nonsense") == 400
+    assert await rig.status(data, "dialling", "x") == 400
+    assert await rig.status(data, "finished", 1, result="nonsense") == 400
+    assert await rig.status(data, "dialling") == 200
+
+
+async def test_call_end_closes_the_record_deletes_the_room_then_frees_the_slot(tmp_path):
+    rig = Rig(tmp_path)
+    data = await rig.talking()
+    held = []
+    delete = rig.lk.room.delete_room
+
+    async def deleting(req):
+        held.append(rig.slot.busy)
+        return await delete(req)
+
+    rig.lk.room.delete_room = deleting
+    assert await rig.end(data, "ordered", "r.json") == 200
+    assert held == [True] and not rig.slot.busy  # the phone's line is released before the next call may start
+    (record,) = rig.records()
+    assert (record["state"], record["result"], record["outcome"], record["report"]) == (
+        "finished", "answered", "ordered", "r.json")
+    assert await rig.end(data, "ordered", "r.json") == 200  # a repeated call-end changes nothing
+    assert len(rig.lk.calls("delete_room")) == 1
+
+
+async def test_a_room_that_cannot_be_deleted_still_frees_the_slot(tmp_path):
+    rig = Rig(tmp_path)
+    data = await rig.talking()
+    rig.lk.fail["delete_room"] = OSError("down")
+    await rig.end(data, "ordered", "r.json")
+    assert not rig.slot.busy
+
+
+# --- cancelling
+
+
+async def test_cancel_deletes_the_room_and_refuses_the_next_dialling(tmp_path):
+    rig = Rig(tmp_path)
+    data = await rig.active()
+    await rig.status(data, "dialling")
+    await rig.status(data, "waiting_retry", result="busy")
+    response = await rig.item("DELETE", data["call_id"])
+    assert response.status == 200 and response.json()["result"] == "cancelled"
+    assert [r.room for r in rig.lk.calls("delete_room")] == [data["room"]] and not rig.slot.busy
+    assert await rig.status(data, "dialling", 2) == 409  # US2 scenario 5: no further call is made
+    (record,) = rig.records()
+    assert (record["result"], len(record["attempts"])) == ("cancelled", 1)
+
+
+async def test_cancel_refuses_dialling_while_the_room_is_still_being_deleted(tmp_path):
+    rig = Rig(tmp_path)
+    data = await rig.active()
+    gate = asyncio.Event()
+    delete = rig.lk.room.delete_room
+
+    async def slow(req):
+        await gate.wait()
+        return await delete(req)
+
+    rig.lk.room.delete_room = slow
+    cancelling = asyncio.ensure_future(rig.item("DELETE", data["call_id"]))
+    await settle()
+    assert rig.slot.busy and await rig.status(data, "dialling") == 409
+    assert await rig.end(data, "call_dropped", "r.json") == 200
+    gate.set()
+    assert (await cancelling).status == 200
+    assert not rig.slot.busy and len(rig.lk.calls("delete_room")) == 1
+    assert rig.records()[0]["report"] == "r.json"
+
+
+async def test_cancel_before_the_agent_started(tmp_path):
+    rig = Rig(tmp_path)
+    data = (await rig.call()).json()
+    assert (await rig.item("DELETE", data["call_id"])).status == 200
+    assert rig.calls.call_started(data["call_id"], data["room"], "restaurant_order") is False
+    await rig.clock.advance(RESERVE_SECS + 1)
+    assert len(rig.lk.calls("delete_room")) == 1 and rig.records()[0]["result"] == "cancelled"
+
+
+async def test_the_report_of_a_conversation_the_tester_ended_is_still_noted(tmp_path):
+    rig = Rig(tmp_path)
+    data = await rig.talking()
+    await rig.item("DELETE", data["call_id"])
+    await rig.end(data, "call_dropped", "r.json")
+    (record,) = rig.records()
+    assert (record["result"], record["outcome"], record["report"]) == ("cancelled", "call_dropped", "r.json")
+
+
+async def test_cancel_takes_only_a_phone_call_by_its_id(tmp_path):
+    rig = Rig(tmp_path)
+    joined = await asgi(JoinApi(rig.calls), "POST", "/api/livekit/join", json.dumps(rig.body()).encode(),
+                        {"content-type": "application/json"})
+    assert (await rig.item("DELETE", joined.json()["call_id"])).status == 404  # a browser call hangs up itself
+    assert (await rig.item("DELETE", "nope")).status == 404 and rig.slot.busy
+
+
+async def test_cancelling_a_finished_call_shows_its_result(tmp_path):
+    rig = Rig(tmp_path)
+    data = await rig.talking()
+    await rig.end(data, "ordered", "r.json")
+    response = await rig.item("DELETE", data["call_id"])
+    assert (response.status, response.json()["result"]) == (200, "answered")
+
+
+# --- safety checks (T007)
+
+
+async def _checks(rig, count: int) -> None:
+    await rig.clock.advance(FIRST_CHECK_SECS + (count - 1) * RECHECK_SECS)
+
+
+async def test_nobody_in_the_room_is_normal_while_dialling_and_waiting(tmp_path):
+    rig = Rig(tmp_path)
+    data = await rig.active()
+    await rig.status(data, "dialling")
+    rig.lk.participants = ["agent-1"]  # the page is closed and no phone has answered
+    await _checks(rig, 3)
+    assert rig.slot.busy
+    await rig.status(data, "waiting_retry", result="busy")
+    await rig.clock.advance(3 * RECHECK_SECS)
+    assert rig.slot.busy
+
+
+async def test_the_page_closing_does_not_end_the_talk(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.talking()
+    rig.lk.participants = ["agent-1", "phone"]
+    await _checks(rig, 4)
+    assert rig.slot.busy
+
+
+@pytest.mark.parametrize("participants", [["agent-1", "watcher-x"], ["watcher-x", "phone"], ["watcher-x"], None],
+                         ids=["no phone", "no agent", "only the watcher", "room gone"])
+async def test_the_watcher_is_not_the_caller(tmp_path, participants):
+    rig = Rig(tmp_path)
+    data = await rig.talking()
+    rig.lk.participants = participants
+    await _checks(rig, 1)
+    assert rig.slot.busy
+    await rig.clock.advance(RECHECK_SECS)
+    assert not rig.slot.busy
+    assert [r.room for r in rig.lk.calls("delete_room")] == [data["room"]]  # also hangs up a phone left alone
+    (record,) = rig.records()
+    assert (record["state"], record["result"], record["attempts"][0]["result"]) == ("finished", "fault", "answered")
+
+
+async def test_an_agent_that_crashes_while_dialling_is_noticed(tmp_path):
+    rig = Rig(tmp_path)
+    data = await rig.active()
+    await rig.status(data, "dialling")
+    rig.lk.participants = ["watcher-x"]
+    await _checks(rig, 2)
+    assert not rig.slot.busy and rig.records()[0]["result"] == "fault"
+
+
+async def test_an_agent_that_never_starts_closes_the_record(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.call()
+    await rig.clock.advance(RESERVE_SECS)
+    assert not rig.slot.busy and rig.records()[0]["result"] == "fault"
+
+
+async def test_the_30_minute_limit_ends_a_phone_call(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.talking()
+    rig.lk.participants = ["agent-1", "phone"]
+    await rig.clock.advance(CEILING_SECS)
+    assert not rig.slot.busy
+    (record,) = rig.records()
+    assert (record["result"], record["how_ended"]) == ("answered", "time_limit")
+
+
+async def test_records_left_open_are_closed_at_start_up(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.talking()  # ... and the web app is killed
+    close_left_open_records(lambda: rig.settings)
+    assert rig.records()[0]["result"] == "fault"
+
+
+def test_the_routes_are_registered(tmp_path):
+    rig = Rig(tmp_path)
+    app = FastAPI()
+    register_livekit(app, calls=rig.calls)
+    client = TestClient(app)
+    assert client.post("/api/livekit/phone-call", json=rig.body(phone_id="nope")).status_code == 400
+    assert client.get("/api/livekit/phone-call/nope").status_code == 404
+    assert client.delete("/api/livekit/phone-call/nope").status_code == 404
+    assert client.post("/internal/livekit/phone-status", json={}).status_code == 403

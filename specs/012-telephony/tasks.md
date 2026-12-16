@@ -15,9 +15,9 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
 - [x] T004 `phone/dialer.py`: attempts, waits, ringing limit, status posts, cancel during dialling and during a wait;
   API, clock and sleep injected (US2)
 - [x] T005 `phone/records.py`: one record per call, atomic writes, closing open records at start-up, names only (FR-011)
-- [ ] T006 `web.py`: `POST`/`DELETE /api/livekit/phone-call`, `/internal/livekit/phone-status`, the watcher pass, phones
+- [x] T006 `web.py`: `POST`/`DELETE /api/livekit/phone-call`, `/internal/livekit/phone-status`, the watcher pass, phones
   in the page data; double press makes one call; busy (FR-002, FR-008)
-- [ ] T007 `web.py` safety checks for phone calls: dialling, waiting and talking; the watcher is not the caller; the page
+- [x] T007 `web.py` safety checks for phone calls: dialling, waiting and talking; the watcher is not the caller; the page
   closing doesn't end the call
 - [ ] T008 `server.py`: dial before the session, start it on answer, link it to the phone participant; failed calls end
   without a conversation report (FR-001, FR-003, FR-010)
