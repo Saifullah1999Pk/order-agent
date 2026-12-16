@@ -1,0 +1,91 @@
+"""What the robot phone does, by the user name it is called with: ``robot-busy`` plays the case "busy" (spec 012 T012).
+
+A restaurant script needs no understanding of the agent: it says the next line after each of the agent's turns, and the
+last one again for every turn after that. That works because there is only one possible order (research R7): one dish,
+whose second portion would be over the 3000 budget of the sample restaurant's goal. So the total is known beforehand."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+
+@dataclass(frozen=True)
+class Script:
+    greeting: str  # said when the call is answered
+    lines: tuple[str, ...] = ()  # one after each turn of the far end
+    then: str = ""  # after every further turn
+    beep: bool = False  # after the greeting
+    hang_up_in_turn: int | None = None  # hang up while the far end is speaking its turn of this number
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    answer: Literal["answer", "busy", "declined", "no_answer"] = "answer"
+    script: Script | None = field(default=None, repr=False)
+    busy_first: bool = False  # busy for the first call, then answers the next one
+    dish_price: int = 0
+    fees: int = 0
+    total: int = 0  # of the one possible order; 0: there is none
+
+
+GREETING = "Hello, Bundu Khan restaurant. How can I help you?"
+
+KARAHI = Script(
+    greeting=GREETING,
+    lines=(
+        "Tonight we only have one dish left, the half chicken karahi. One half chicken karahi is one thousand four "
+        "hundred and fifty rupees. Nothing else is available.",
+        "The delivery fee is one hundred and fifty rupees, the tax is two hundred and fifty rupees, and there is no "
+        "minimum order.",
+    ),
+    then="Okay. One half chicken karahi. With the delivery fee and the tax, the total is one thousand eight hundred and "
+         "fifty rupees. It will be there in forty five minutes.",
+)
+MUTTON = Script(
+    greeting="Good evening, Bundu Khan.",
+    lines=(
+        "We are almost sold out. The only dish left is the half mutton karahi, and one is two thousand four hundred "
+        "rupees. The delivery fee is one hundred and fifty rupees, the tax is two hundred and fifty rupees, and there "
+        "is no minimum order.",
+    ),
+    then="Yes. One half mutton karahi. With the delivery fee and the tax, the total is two thousand eight hundred rupees. "
+         "Delivery takes forty five minutes.",
+)
+VOICEMAIL = Script(
+    greeting="You have reached Bundu Khan. We cannot take your call right now. Please leave a message after the tone.",
+    beep=True,
+)
+HANG_UP = Script(greeting=GREETING, lines=("Please wait, let me check what we have tonight.",), hang_up_in_turn=2)
+
+CASES = {case.name: case for case in (
+    Case("order-karahi", script=KARAHI, dish_price=1450, fees=400, total=1850),
+    Case("order-mutton", script=MUTTON, dish_price=2400, fees=400, total=2800),
+    Case("busy-once", script=KARAHI, busy_first=True, dish_price=1450, fees=400, total=1850),
+    Case("busy", answer="busy"),
+    Case("declined", answer="declined"),
+    Case("no-answer", answer="no_answer"),
+    Case("voicemail", script=VOICEMAIL),
+    Case("hang-up", script=HANG_UP),
+)}
+
+
+def case_of(user: str, base: str) -> Case | None:
+    """The case a called user name asks for; None: the call is not meant for this robot."""
+    prefix = base + "-"
+    return CASES.get(user[len(prefix):]) if user.startswith(prefix) else None
+
+
+def all_lines() -> list[str]:
+    """Every line any case says, once."""
+    lines = [line for case in CASES.values() if case.script
+             for line in (case.script.greeting, *case.script.lines, case.script.then) if line]
+    return list(dict.fromkeys(lines))
+
+
+def voice_file(folder: Path, line: str) -> Path:
+    """Where a line's sound is kept: named after the words, so a changed line is never played with an old voice."""
+    return Path(folder) / f"{hashlib.sha256(line.encode('utf-8')).hexdigest()[:16]}.wav"
