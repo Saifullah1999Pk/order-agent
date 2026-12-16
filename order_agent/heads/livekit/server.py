@@ -38,6 +38,7 @@ from order_agent.heads.livekit.callbacks import WebAppCallbacks
 from order_agent.heads.livekit.live_session import MODELS_KEY, start_live_session
 from order_agent.heads.livekit.phone.dialer import Dialer
 from order_agent.heads.livekit.phone.line import PHONE_IN
+from order_agent.heads.livekit.phone.logs import hide_callers
 from order_agent.heads.livekit.phone.phones import find_phone, load_phones
 from order_agent.heads.livekit.phone.results import ANSWERED, FAULT, NO_ANSWER, fault_text
 from order_agent.heads.livekit.phone.rooms import free_room as free_livekit_room
@@ -393,6 +394,7 @@ def _call_server() -> CallServer:
 
 
 def prewarm(proc: Any) -> None:
+    hide_callers()
     settings = load_settings()
     proc.userdata[MODELS_KEY] = load_speech_models(settings)  # Whisper, Kokoro, Silero VAD
     if settings.turn == "v1-mini":
@@ -413,6 +415,7 @@ async def entrypoint(ctx: Any) -> None:
 def build_server(settings: Settings) -> Any:
     from livekit.agents import AgentServer
 
+    hide_callers()
     agent_server = AgentServer(
         ws_url=settings.livekit_url,
         api_key=settings.livekit_api_key,
