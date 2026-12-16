@@ -1,4 +1,5 @@
-"""What the robot phone does, by the user name it is called with: ``robot-busy`` plays the case "busy" (spec 012 T012).
+"""What the robot phone does, by the user name it is called with: ``robot-busy`` plays the case "busy" (spec 012 T012); and
+what it does when it phones the help line itself (CALLS, T023).
 
 A restaurant script needs no understanding of the agent: it says the next line after each of the agent's turns, and the
 last one again for every turn after that. That works because there is only one possible order (research R7): one dish,
@@ -15,7 +16,7 @@ from typing import Literal
 
 @dataclass(frozen=True)
 class Script:
-    greeting: str  # said when the call is answered
+    greeting: str = ""  # said when the call is answered; none: the far end speaks first
     lines: tuple[str, ...] = ()  # one after each turn of the far end
     then: str = ""  # after every further turn
     beep: bool = False  # after the greeting
@@ -74,6 +75,20 @@ CASES = {case.name: case for case in (
 )}
 
 
+# The robot phones the help line of the sample restaurant: a dish and its price, something it does not sell, and a whole
+# section. The answers are checked in what it heard (evaltools/phone_checks.py).
+ASK = Script(lines=("How much is the malai boti?", "Do you have any pizza?", "What do you have in the barbecue section?",
+                    "Thanks, bye."))
+
+CALLS = {case.name: case for case in (
+    Case("ask", script=ASK),
+    Case("wrong-password"),  # it must not get in
+    Case("busy"),  # nor the second of two callers
+    Case("hang-up", script=Script(lines=("What do you have in the barbecue section?",), hang_up_in_turn=2)),
+    Case("silent", script=Script()),
+)}
+
+
 def case_of(user: str, base: str) -> Case | None:
     """The case a called user name asks for; None: the call is not meant for this robot."""
     prefix = base + "-"
@@ -82,7 +97,7 @@ def case_of(user: str, base: str) -> Case | None:
 
 def all_lines(cases: Iterable[Case] | None = None) -> list[str]:
     """Every line these cases (all there are) say, once."""
-    lines = [line for case in cases or CASES.values() if case.script
+    lines = [line for case in cases or (*CASES.values(), *CALLS.values()) if case.script
              for line in (case.script.greeting, *case.script.lines, case.script.then) if line]
     return list(dict.fromkeys(lines))
 

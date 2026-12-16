@@ -1,11 +1,12 @@
-"""The few SIP messages an answering phone needs (RFC 3261), as plain text over UDP. Headers the caller has to get back
-are repeated exactly as they came."""
+"""The few SIP messages a phone needs to answer and to make a call (RFC 3261), as plain text over UDP. Headers the caller has
+to get back are repeated exactly as they came."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 _SHORT = {"v": "via", "f": "from", "t": "to", "i": "call-id", "m": "contact", "l": "content-length", "c": "content-type"}
 _START = re.compile(r"(?P<method>[A-Z]+) sips?:(?P<user>[^@;>\s]+)@\S+ SIP/2\.0")
@@ -70,11 +71,89 @@ def bye(invite: Message, *, tag: str, via: str) -> bytes:
     """Our hang-up of the call this INVITE started: the two ends change places, and it takes the recorded route."""
     target = re.search(r"<([^>]+)>", invite.header("contact"))
     lines = [f"BYE {target[1] if target else invite.header('contact')} SIP/2.0",
-             f"Via: SIP/2.0/UDP {via};branch=z9hG4bK{secrets.token_hex(8)};rport", "Max-Forwards: 70"]
+             f"Via: SIP/2.0/UDP {via};branch={_new_branch()};rport", "Max-Forwards: 70"]
     lines += [f"Route: {route}" for route in invite.headers("record-route")]
     lines += [f"From: {invite.header('to')};tag={tag}", f"To: {invite.header('from')}",
               f"Call-ID: {invite.header('call-id')}", "CSeq: 1 BYE"]
     return _finish(lines, "")
+
+
+def digest_answer(challenge: str, *, method: str, uri: str, user: str, password: str, cnonce: str = "") -> str:
+    """The value of an Authorization header for this challenge (RFC 2617, MD5)."""
+
+    def md5(text: str) -> str:
+        return hashlib.md5(text.encode("utf-8")).hexdigest()
+
+    asked = {name.lower(): quoted or plain for name, quoted, plain in
+             re.findall(r'(\w+)=(?:"([^"]*)"|([^\s,"]+))', challenge)}
+    realm, nonce = asked.get("realm", ""), asked.get("nonce", "")
+    secret, request = md5(f"{user}:{realm}:{password}"), md5(f"{method}:{uri}")
+    fields = [f'username="{user}"', f'realm="{realm}"', f'nonce="{nonce}"', f'uri="{uri}"']
+    if "auth" in asked.get("qop", "").split(","):
+        cnonce = cnonce or secrets.token_hex(8)
+        proof = md5(f"{secret}:{nonce}:00000001:{cnonce}:auth:{request}")
+        fields += ["qop=auth", "nc=00000001", f'cnonce="{cnonce}"']
+    else:
+        proof = md5(f"{secret}:{nonce}:{request}")
+    fields += [f'response="{proof}"', "algorithm=MD5"]
+    if "opaque" in asked:
+        fields.append(f'opaque="{asked["opaque"]}"')
+    return "Digest " + ", ".join(fields)
+
+
+@dataclass
+class Dialog:
+    """The requests of one call that we make to ``uri``."""
+
+    uri: str
+    host: str  # our public address
+    port: int
+    call_id: str = field(default_factory=lambda: secrets.token_hex(12))
+    tag: str = field(default_factory=lambda: secrets.token_hex(6))
+    cseq: int = 0
+    _branch: str = ""  # of the last INVITE
+    _to: str = ""  # with the far end's tag once it has answered
+    _target: str = ""
+    _routes: tuple[str, ...] = ()
+
+    @property
+    def contact(self) -> str:
+        return f"sip:robot-caller@{self.host}:{self.port}"
+
+    def invite(self, sdp: str, login: str = "") -> bytes:
+        """``login``: a whole Authorization header. The Call-ID stays: the far end's nonce belongs to it."""
+        self.cseq += 1
+        self._branch = _new_branch()
+        lines = self._request("INVITE", self.uri, self.cseq, self._branch, f"<{self.uri}>")
+        return _finish([*lines, f"Contact: <{self.contact}>", *([login] if login else [])], sdp)
+
+    def cancel(self) -> bytes:
+        return _finish(self._request("CANCEL", self.uri, self.cseq, self._branch, f"<{self.uri}>"), "")
+
+    def answered(self, answer: Message) -> None:
+        """The far end picked up: later requests go to its contact, along the recorded route (last recorded first)."""
+        contact = re.search(r"<([^>]+)>", answer.header("contact"))
+        self._to, self._target = answer.header("to"), contact[1] if contact else self.uri
+        routes = [one.strip() for line in answer.headers("record-route") for one in re.split(r",(?=\s*<)", line)]
+        self._routes = tuple(reversed(routes))
+
+    def ack(self, answer: Message) -> bytes:
+        if answer.status == 200:
+            return _finish(self._request("ACK", self._target, self.cseq, _new_branch(), self._to, self._routes), "")
+        return _finish(self._request("ACK", self.uri, self.cseq, self._branch, answer.header("to")), "")
+
+    def bye(self) -> bytes:
+        return _finish(self._request("BYE", self._target, self.cseq + 1, _new_branch(), self._to, self._routes), "")
+
+    def _request(self, method: str, target: str, cseq: int, branch: str, to: str, routes: tuple[str, ...] = ()) -> list[str]:
+        return [f"{method} {target} SIP/2.0", f"Via: SIP/2.0/UDP {self.host}:{self.port};branch={branch};rport",
+                "Max-Forwards: 70", *(f"Route: {route}" for route in routes),
+                f"From: <sip:robot-caller@{self.host}>;tag={self.tag}", f"To: {to}", f"Call-ID: {self.call_id}",
+                f"CSeq: {cseq} {method}"]
+
+
+def _new_branch() -> str:
+    return f"z9hG4bK{secrets.token_hex(8)}"
 
 
 def _finish(lines: list[str], sdp: str) -> bytes:
