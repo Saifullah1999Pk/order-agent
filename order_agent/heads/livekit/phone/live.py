@@ -51,6 +51,9 @@ class LineWatch:
         self._silence = NudgeScheduler(self._nobody_there, delay=SILENCE_SECS, sleep=sleep)
         self._live: LiveSession | None = None
         self._ending: asyncio.Task | None = None
+        self._asked = False  # the agent has asked something and was not cut off
+        self._answering = False  # the far end has started to speak since then
+        self.person_answered = False
 
     def attach(self, live: LiveSession) -> None:
         self._live = live
@@ -65,6 +68,18 @@ class LineWatch:
         """The far end is a voicemail: nothing it says is answered."""
         return self._screen.found
 
+    def item_added(self, ev: Any) -> None:
+        """LiveKit's conversation_item_added event: what the agent said, once it was played."""
+        item = ev.item
+        if getattr(item, "type", None) == "message" and item.role == "assistant" and not item.interrupted:
+            self._asked = self._asked or "?" in (item.text_content or "")
+
+    def caller_state(self, ev: Any) -> None:
+        """LiveKit's user_state_changed event. A recorded greeting talks over the agent or on past it; a person waits for
+        the question and then answers."""
+        if ev.new_state == "speaking" and self._asked:
+            self._answering = True
+
     def transcribed(self, ev: Any) -> None:
         """LiveKit's user_input_transcribed event: it comes before the reply to the words is spoken."""
         if not ev.is_final or not ev.transcript.strip():
@@ -76,6 +91,9 @@ class LineWatch:
             self.stop()
             self._live.session.interrupt(force=True)
             self._ending = asyncio.ensure_future(self._end("Voicemail answered; no message was left.", VOICEMAIL))
+        elif self._answering:
+            self.person_answered = True  # the first real exchange: from now on nothing sounds like a voicemail
+            self._screen.person()
 
     async def _nobody_there(self) -> None:
         if self._call.finished:
@@ -152,6 +170,8 @@ class PhoneLine:
         live = wire(self._ctx, call, self._settings, self._parts, delete_room=self.hang_up_phone, machine=watch.machine)
         watch.attach(live)
         live.session.on("user_input_transcribed", watch.transcribed)
+        live.session.on("conversation_item_added", watch.item_added)
+        live.session.on("user_state_changed", watch.caller_state)
         live.session.on("close", lambda _ev: watch.stop())
         await live.session.start(live.agent, room=room, room_options=phone_room_options())
         if not hung_up:

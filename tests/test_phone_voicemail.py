@@ -10,7 +10,7 @@ from livekit_fakes import FakeJob, text, written_reports
 from livekit_web_fakes import FakeClock, settle
 from order_agent.heads.livekit.hooks import LiveKitHooks
 from order_agent.heads.livekit.phone.live import SILENCE_SECS, LineWatch
-from order_agent.heads.livekit.phone.voicemail import FIRST_LINES, VoicemailScreen
+from order_agent.heads.livekit.phone.voicemail import VoicemailScreen
 
 
 @pytest.mark.parametrize("greeting", [
@@ -25,6 +25,14 @@ from order_agent.heads.livekit.phone.voicemail import FIRST_LINES, VoicemailScre
     "The person you are trying to reach is currently powered off.",
     "We're closed now. Please leave us a brief message after the beep.",
     "leave a short message",
+    "If you would like to leave a message, please stay on the line.",
+    "No one is available to take your call.",
+    "The person you're trying to reach is not available.",
+    "The number you've dialed is not in service.",
+    "We are not available right now. Please leave a short voice message.",
+    "You have reached the automated voice messaging system.",
+    "We can't get to the phone right now.",
+    "Please leave your name and number and we'll get back to you.",
 ])
 def test_a_voicemail_greeting(greeting):
     assert VoicemailScreen().heard(greeting)
@@ -41,6 +49,17 @@ def test_a_voicemail_greeting(greeting):
     "What number can we reach you on?",
     "Can I take a message?",
     "We have chicken karahi, half is 1450.",
+    "Could you leave your name and address please?",
+    "Could you leave your name and address please",  # the recogniser may lose the question mark
+    "Please leave your number and I will confirm the order.",
+    "Can you leave me your number in case the line drops?",
+    "Did you leave a message earlier?",
+    "Did you leave a message earlier",
+    "Sorry, our voicemail was on. How can I help?",
+    "Would you like to leave a message for the manager?",
+    "The manager can't come to the phone, but I can take your order.",
+    "The number you called is our Gulberg branch, but we deliver there too.",
+    "We are not available for delivery after eleven.",
     "Your order will be at the door when you hear the bell, please leave the gate open.",
     "",
 ])
@@ -55,10 +74,25 @@ def test_the_words_may_come_in_pieces():
     assert screen.found
 
 
-def test_only_the_first_lines_of_a_call_are_looked_at():
+def test_the_telling_words_may_come_late():
     screen = VoicemailScreen()
-    for number in range(FIRST_LINES):
-        assert not screen.heard(f"We have dish number {number}.")
+    for line in ("Hello.", "You have reached Bundu Khan.", "We are open from noon.", "Until midnight, every day.",
+                 "On Fridays we open at two."):
+        assert not screen.heard(line)
+    assert screen.heard("Please leave a message.")
+
+
+def test_ordinary_lines_never_add_up_to_a_voicemail():
+    screen = VoicemailScreen()
+    for line in ("You've reached Bundu Khan.", "Sorry, our voicemail was on.", "How can I help?",
+                 "Could you leave your name and address please"):
+        assert not screen.heard(line), line
+
+
+def test_after_a_real_exchange_nothing_is_looked_at():
+    screen = VoicemailScreen()
+    assert not screen.heard("Hello, Bundu Khan.")
+    screen.person()
     assert not screen.heard("Please leave a message after the tone.") and not screen.found
 
 
@@ -85,6 +119,13 @@ class Rig:
     async def hangup(self):
         self.log.append(("hangup",))
 
+    def says(self, words, interrupted=False):
+        self.watch.item_added(SimpleNamespace(item=SimpleNamespace(type="message", role="assistant", text_content=words,
+                                                                   interrupted=interrupted)))
+
+    def speaks(self):
+        self.watch.caller_state(SimpleNamespace(new_state="speaking"))
+
     def hears(self, words, is_final=True):
         self.watch.transcribed(SimpleNamespace(transcript=words, is_final=is_final))
 
@@ -99,6 +140,37 @@ async def test_voicemail_hangs_up_without_a_word():
     rig.hears("Beep.")  # once
     await settle()
     assert len(rig.log) == 4
+
+
+async def test_an_answer_to_the_agents_question_is_a_person():
+    """The screen stops at the first real exchange, not after a number of recogniser segments (review I3)."""
+    rig = Rig()
+    rig.hears("Hello.")
+    rig.says("Hello, what do you have in BBQ?", interrupted=True)  # a greeting that talks on cuts the agent off
+    rig.speaks()
+    rig.hears("We open at noon.")
+    rig.says("I would like to order.")  # no question
+    rig.speaks()
+    rig.hears("On Fridays at two.")
+    assert not rig.watch.person_answered
+    rig.says("What do you have in BBQ?")
+    rig.hears("Until midnight.")  # recognised late: it was said before the question ended
+    assert not rig.watch.person_answered
+    rig.speaks()
+    rig.hears("We have malai boti.")
+    assert rig.watch.person_answered
+    rig.hears("Please leave a message after the tone.")
+    await settle()
+    assert rig.log == [] and not rig.watch.machine()
+
+
+async def test_a_machine_answering_the_agents_question_is_still_a_machine():
+    rig = Rig()
+    rig.says("Hello, what do you have in BBQ?")
+    rig.speaks()
+    rig.hears("Please leave a message after the tone.")
+    await settle()
+    assert rig.watch.machine() and not rig.watch.person_answered
 
 
 async def test_two_minutes_without_recognised_words_end_the_call_politely():
