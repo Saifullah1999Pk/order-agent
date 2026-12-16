@@ -206,6 +206,10 @@ class PhoneLine:
         self._request.add_done_callback(lambda done: done.cancelled() or done.exception())
         await asyncio.shield(self._request)
 
+    @property
+    def handed_over(self) -> bool:
+        return self._handed_over
+
     async def release(self) -> None:
         """Nobody talks on this line any more: whatever is in the room or still on its way into it is hung up. A request
         that LiveKit takes after the room was deleted opens the room again, with the phone in it. After a handover two

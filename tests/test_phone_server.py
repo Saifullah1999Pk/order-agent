@@ -22,6 +22,8 @@ PHONES = 'phones:\n  - {id: robot, name: Test restaurant, to: "sip:robot@203.0.1
 class FakeLine:
     """Stands in for phone/live.py's PhoneLine: outcomes as in test_phone_dialer."""
 
+    handed_over = False
+
     def __init__(self, log, *outcomes) -> None:
         self.log, self.outcomes = log, list(outcomes)
         self.talk_error = None

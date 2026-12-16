@@ -107,7 +107,8 @@ class CallReservation:
     agent_done: asyncio.Event = field(default_factory=asyncio.Event)
     checked_in: bool = False
     silent_secs: float = 0.0
-    handed_over: bool = False  # the agent has left the caller with a person
+    handed_over: bool = False  # the agent has said that the caller is with a person
+    agent_left: bool = False  # and has then said its call-end: from now on the call is ours alone
 
 
 def livekit_api(settings: Settings) -> Any:
@@ -330,9 +331,12 @@ class LiveKitCalls:
         if current.record is None:
             self._clear(current)
             return True
-        if current.handed_over:  # only the agent's part is over
+        if current.handed_over and outcome == HANDED_OVER:  # only the agent's part is over
+            current.agent_left = True
             self._records().keep_report(current.record, outcome, report)
             return True
+        if current.handed_over:  # it never heard our answer: to the agent nobody was handed over
+            self._take_back(current)
         self._records().close(current.record, outcome=outcome, report=report)
         self._end_phone_call(current, wait_for_agent=False)
         return True
@@ -406,11 +410,16 @@ class LiveKitCalls:
                 raise Refused(400, "bad_request", "There is no such staff phone.")
             records.staff_rings(current.record, staff)
         elif status == "staff_finished":
+            self._take_back(current)  # if we took the call over, the agent has not heard so and goes on with it
             records.staff_finished(current.record, result, detail)
         else:
             current.handed_over = True
             records.hand_over(current.record)
             logger.info(f"Phone call {current.call_id} is handed over to a person")
+
+    def _take_back(self, current: CallReservation) -> None:
+        current.handed_over = False
+        self._records().take_back(current.record)
 
     def phone_view(self, call_id: str) -> dict | None:
         """What the page shows of a phone call, during it and after it; None for any other id. It is ``finished`` only
@@ -586,7 +595,7 @@ class LiveKitCalls:
             reservation.silent_secs += PHONE_TICK_SECS
             if elapsed >= CEILING_SECS:
                 why = f"started {CEILING_SECS / 60:.0f} minutes ago"
-            elif reservation.handed_over:
+            elif reservation.handed_over and (reservation.agent_left or reservation.silent_secs >= AGENT_SILENT_SECS):
                 if await self._phones_there(reservation) in (0, 1):
                     why = "one of the two has hung up"
             elif reservation.silent_secs >= (AGENT_SILENT_SECS if reservation.checked_in else AGENT_START_SECS):

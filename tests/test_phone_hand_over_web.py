@@ -93,7 +93,7 @@ async def test_the_agents_call_end_may_come_last(tmp_path):
     rig = HandRig(tmp_path)
     data = await rig.handed_over(report=False)
     rig.lk.participants = ["staff"]
-    await rig.clock.advance(5)
+    await rig.clock.advance(25)
     await rig.end(data, "handed_over", "r.json")
     (record,) = rig.records()
     assert (record["how_ended"], record["outcome"], record["report"]) == ("handed_over", "handed_over", "r.json")
@@ -101,10 +101,65 @@ async def test_the_agents_call_end_may_come_last(tmp_path):
 
 async def test_an_agent_that_is_still_in_the_room_is_not_a_phone(tmp_path):
     rig = HandRig(tmp_path)
-    await rig.handed_over(report=False)
+    await rig.handed_over()
     rig.lk.participants = ["agent-1", "staff"]
     await rig.clock.advance(5)
     assert not rig.slot.busy
+
+
+async def test_an_agent_that_is_gone_without_a_word_has_left_too(tmp_path):
+    """Killed after its post: no call-end comes, and no check-ins."""
+    rig = HandRig(tmp_path)
+    await rig.handed_over(report=False)
+    await rig.clock.advance(60)
+    assert rig.slot.busy and rig.records()[0]["state"] == "open"
+    rig.lk.participants = ["staff"]
+    await rig.clock.advance(5)
+    assert not rig.slot.busy and rig.records()[0]["how_ended"] == "handed_over"
+
+
+async def _our_answer_was_lost(rig) -> dict:
+    """We took the call over, but the agent has not heard so: it is still there, checks in, and the staff hang up."""
+    data = await rig.handed_over(report=False)
+    rig.lk.participants = ["agent-1", "sip_0a1b"]
+    await rig.run(data, 10)
+    return data
+
+
+async def test_a_lost_answer_does_not_end_the_customers_call(tmp_path):
+    """Review M4."""
+    rig = HandRig(tmp_path)
+    data = await _our_answer_was_lost(rig)
+    assert rig.slot.busy and rig.lk.calls("delete_room") == []
+    assert await rig.status(data, "staff_finished", result="no_answer", detail="left") == 200
+    await rig.run(data, 60)  # the agent goes on helping
+    assert rig.slot.busy
+    await rig.end(data, "answered", "r.json")
+    (record,) = rig.records()
+    assert (record["handed_over"], record["how_ended"], record["outcome"]) == (False, "completed", "answered")
+    assert [(a["result"], a["detail"]) for a in record["staff_attempts"]] == [("no_answer", "left")]
+    assert not rig.slot.busy
+
+
+async def test_a_lost_answer_and_the_customer_leaves(tmp_path):
+    rig = HandRig(tmp_path)
+    data = await _our_answer_was_lost(rig)
+    await rig.end(data, "call_dropped", "r.json")  # an agent that has handed the call over says so
+    (record,) = rig.records()
+    assert (record["state"], record["handed_over"], record["how_ended"]) == ("finished", False, "dropped")
+    assert not rig.slot.busy
+
+
+async def test_an_attempt_that_is_over_is_not_changed(tmp_path):
+    """The agent reports the end of a try whose beginning we may never have noted."""
+    rig = HandRig(tmp_path)
+    data = await rig.talking_to_agent()
+    assert await rig.status(data, "staff_finished", result="fault", detail="not confirmed") == 200
+    assert rig.records()[0]["staff_attempts"] == []
+    await rig.status(data, "staff_dialling", detail="desk")
+    await rig.status(data, "staff_finished", result="busy", detail="sip 486")
+    await rig.status(data, "staff_finished", attempt=2, result="fault", detail="not confirmed")
+    assert [a["result"] for a in rig.records()[0]["staff_attempts"]] == ["busy"]
 
 
 async def test_a_restarted_web_app_ends_it(tmp_path):

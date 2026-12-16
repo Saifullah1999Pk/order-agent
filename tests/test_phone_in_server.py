@@ -37,6 +37,8 @@ class Callbacks(FakeCallbacks):
 
 
 class FakeLine:
+    handed_over = False
+
     def __init__(self, log) -> None:
         self.log, self.identity, self.answer_error, self.connects = log, "sip_1234", None, True
 
@@ -325,3 +327,17 @@ async def test_a_browser_call_does_not_hold_the_spare_process(tmp_path):
     assert "hold" not in rig.steps() and "accept" in rig.steps()
     await rig.server.on_request(FakeRequest(_metadata(phone_id="robot"), log=rig.log))
     assert "hold" in rig.steps()
+
+
+async def test_the_agent_says_that_it_handed_the_call_over_also_without_a_report(tmp_path, monkeypatch):
+    """The web app would otherwise take its call-end for the end of the call (review M4)."""
+    rig = Rig(tmp_path)
+    rig.line.handed_over = True
+    await rig.server.entrypoint(rig.ctx)
+
+    async def fails():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(rig.log[1][1], "drop", fails)
+    await rig.ctx.run_shutdown()
+    assert rig.log[-1] == ("call_end", CALL, ROOM, "handed_over", "")

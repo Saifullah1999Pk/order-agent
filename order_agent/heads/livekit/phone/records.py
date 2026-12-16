@@ -144,7 +144,7 @@ class PhoneRecords:
 
     def staff_finished(self, record: PhoneRecord, result: str, detail: str) -> None:
         """Nobody was free."""
-        if record.staff_attempts:
+        if record.staff_attempts and record.staff_attempts[-1].ended_at is None:
             last = record.staff_attempts[-1]
             last.ended_at, last.result, last.detail = self._stamp(), result or FAULT, detail
             self._write(record)
@@ -156,6 +156,14 @@ class PhoneRecords:
             last = record.staff_attempts[-1]
             last.answered_at, last.result = self._stamp(), ANSWERED
         self._write(record)
+
+    def take_back(self, record: PhoneRecord) -> None:
+        """The agent did not hear that the call was ours, and goes on with it."""
+        if record.handed_over:
+            record.handed_over = False
+            if record.staff_attempts and record.staff_attempts[-1].ended_at is None:
+                record.staff_attempts[-1].result = ""
+            self._write(record)
 
     def keep_report(self, record: PhoneRecord, outcome: str, report: str) -> None:
         """The conversation with the agent is over; the call is not."""

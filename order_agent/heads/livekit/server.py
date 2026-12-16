@@ -40,6 +40,7 @@ from order_agent.heads.livekit.phone.dialer import Dialer
 from order_agent.heads.livekit.phone.line import PHONE_IN
 from order_agent.heads.livekit.phone.logs import hide_callers
 from order_agent.heads.livekit.phone.phones import PhonesError, SavedPhone, find_phone, load_phones, staff_phone
+from order_agent.heads.livekit.phone.records import HANDED_OVER
 from order_agent.heads.livekit.phone.results import ANSWERED, FAULT, NO_ANSWER, fault_text
 from order_agent.heads.livekit.phone.rooms import free_room as free_livekit_room
 from order_agent.heads.livekit.phone.rooms import incoming_call_id
@@ -252,7 +253,8 @@ class CallServer:
                 await self._hang_up(phone_call, room)
             if phone_in and not calls and not phone_call.result_posted:  # the caller gave up first, at whatever moment
                 await self.callbacks.phone_status(call_id, room, "finished", attempt=1, result=NO_ANSWER)
-            await self._ended(calls[0] if calls else None, call_id, room)
+            with_a_person = phone_call is not None and phone_call.line is not None and phone_call.line.handed_over
+            await self._ended(calls[0] if calls else None, call_id, room, HANDED_OVER if with_a_person else "")
 
         ctx.add_shutdown_callback(ended)  # before the job is built: however the job ends, call-end is posted
         if phone_in:
@@ -392,7 +394,8 @@ class CallServer:
         except Exception as exc:
             logger.error(f"The phone's room could not be deleted: {fault_text(exc)}")
 
-    async def _ended(self, call: CallSession | None, call_id: str, room: str) -> None:
+    async def _ended(self, call: CallSession | None, call_id: str, room: str, outcome: str = "") -> None:
+        """``outcome``: what the web app must hear whatever the report says, or if there is none."""
         if call is None:  # the job was never built
             await self.callbacks.call_end(call_id, room, "no_report", "")
             return
@@ -401,7 +404,7 @@ class CallServer:
         except Exception:
             logger.exception("Could not write the call_dropped report")
         report = call.report
-        outcome = getattr(report, "outcome", None) or "no_report"
+        outcome = outcome or getattr(report, "outcome", None) or "no_report"
         name = call.report_path.name if call.report_path is not None else ""
         await self.callbacks.call_end(call_id, room, outcome, name)
 
