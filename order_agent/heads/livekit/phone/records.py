@@ -72,6 +72,7 @@ class PhoneRecords:
     def __init__(self, folder: Path, *, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
         self._folder = Path(folder)
         self._now = now
+        self._left: list[PhoneRecord] = []  # open ones from before this start, until they are closed
         self._last: PhoneRecord | None = None  # the current or last call, also when it could not be written
 
     def open(self, call_id: str, phone: SavedPhone, *, job_id: str, choice_id: str, attempts_allowed: int,
@@ -153,9 +154,13 @@ class PhoneRecords:
         self._write(record)
 
     def late_report(self, call_id: str, outcome: str, report: str) -> None:
-        """The conversation report of a call that was closed before the agent could say it had one."""
-        record = self._last
-        if record is not None and record.call_id == call_id and record.state == "finished" and not record.report:
+        """The conversation report of a call that is not going on any more: closed before the agent could say it had one,
+        or left behind by the web app before this one."""
+        known = (self._last, *self._left)
+        record = next((r for r in known if r is not None and r.call_id == call_id), None)
+        if record is None and (data := self.find(call_id)) is not None:
+            record = self._from(data)
+        if record is not None and not record.report and (record.state == "finished" or record in self._left):
             record.outcome, record.report = outcome, report
             self._write(record)
 
@@ -173,20 +178,26 @@ class PhoneRecords:
 
     def left_open(self) -> list[PhoneRecord]:
         """The calls nobody finished: the web app stopped during them."""
-        left = []
+        self._left = []
         for path in sorted(self._folder.glob("*.json")):
             data = self._read(path)
             if data is None or data.get("state") != "open":
                 continue
-            try:
-                left.append(PhoneRecord(**{**data, "attempts": [Attempt(**a) for a in data["attempts"]]}))
-            except (KeyError, TypeError):
-                logger.warning(f"Phone record {path.name} cannot be read; left as it is")
-        return left
+            if (record := self._from(data)) is not None:
+                self._left.append(record)
+        return list(self._left)
+
+    @staticmethod
+    def _from(data: dict) -> PhoneRecord | None:
+        try:
+            return PhoneRecord(**{**data, "attempts": [Attempt(**a) for a in data["attempts"]]})
+        except (KeyError, TypeError):
+            logger.warning(f"The phone record of call {data['call_id']} cannot be read; left as it is")
+            return None
 
     def close_left(self, record: PhoneRecord) -> None:
         """Closes one of them as a fault. How long people talked is not known."""
-        self.close(record, how_ended=FAULT)
+        self.close(record, how_ended=FAULT, outcome=record.outcome, report=record.report)
         record.talk_secs = None
         self._write(record)
 

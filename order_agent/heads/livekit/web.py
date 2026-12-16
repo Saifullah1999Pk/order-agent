@@ -320,8 +320,8 @@ class LiveKitCalls:
         if current is None or current.call_id != call_id or current.room != room or current.state == "ending":
             if current is not None and current.call_id == call_id:
                 current.agent_done.set()
-            if report and self._phone_records is not None:
-                self._phone_records.late_report(call_id, outcome, report)
+            if report:
+                self._records().late_report(call_id, outcome, report)
             return False
         logger.info(f"LiveKit call {call_id} ended")
         if current.record is None:

@@ -103,7 +103,7 @@ On the help line, the customer asks for a person, or the agent can't help. The a
 
 ### User Story 5 - Knowing what happened on every call (Priority: P5)
 
-For every phone call there is one record: direction, which saved phone, the job, when it started, each attempt and its result, how long people talked, whether it was handed over, how it ended, and the matching conversation report.
+For every phone call there is one record (the calls that leave none are listed in FR-011): direction, which saved phone, the job, when it started, each attempt and its result, how long people talked, whether it was handed over, how it ended, and the matching conversation report.
 
 **Why this priority**: It covers "webhooks" and "reconciliation". Stories 1 to 4 already work without it, but nobody could audit them.
 
@@ -140,7 +140,7 @@ For every phone call there is one record: direction, which saved phone, the job,
 - **FR-008**: The one-call-at-a-time rule MUST cover browser calls, outgoing calls (including waits between attempts) and incoming calls. An incoming call while busy MUST get a busy signal.
 - **FR-009**: The help line MUST be able to hand a caller over to a saved staff phone, and MUST come back to the caller if staff don't answer. Code, not the language model, MUST decide which phone is rung.
 - **FR-010**: When either side hangs up, the call MUST end on the other side and the line MUST be freed.
-- **FR-011**: Each phone call MUST have one record as described in User Story 5. Records and logs MUST NOT contain phone passwords, and MUST show saved names instead of full numbers.
+- **FR-011**: Each phone call MUST have one record as described in User Story 5. Records and logs MUST NOT contain phone passwords, and MUST show saved names instead of full numbers. Calls that never reach our web app leave no record: a wrong name or password (LiveKit refuses them), no free minutes left, a line set up for a job or restaurant that does not exist, and calls while our agent or web app is down (the caller hears busy, at once or after 40 seconds of ringing). LiveKit's own call list has those.
 - **FR-012**: Moving to a phone company later MUST need only settings and no change to the jobs or the core.
 - **FR-013**: A robot phone MUST be able to play every case above automatically: answer with a script, busy, declined, no answer, voicemail, hang up mid-call, call in, and act as staff. These tests MUST NOT need a person or the local simulator model.
 - **FR-014**: Automated phone tests MUST NOT disturb the version Awais uses: test calls MUST only reach the test agent, and live calls only the live agent.

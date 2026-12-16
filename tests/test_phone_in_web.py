@@ -172,3 +172,29 @@ def test_the_app_serves_it(tmp_path):
     app = FastAPI()
     register_livekit(app, calls=InRig(tmp_path).calls)
     assert TestClient(app).post("/internal/livekit/phone-in", json={}).status_code == 403
+
+
+@pytest.mark.parametrize("when", ["before the recovery is done", "after it"])
+async def test_a_report_that_comes_after_a_restart_is_still_attached(tmp_path, when):
+    """Review M8: the agent hears 409 from the new web app, writes its report and posts call-end."""
+    before = InRig(tmp_path)
+    await before.ring()
+    await before.status(_call(), "answered")
+    rig = InRig(tmp_path)
+    rig.lk.rooms = [ROOM]
+    rig.lk.fail["delete_room"] = OSError("down")
+    rig.calls.recover_wanted = True
+    rig.calls.recover()
+    await settle()
+    if when == "after it":
+        rig.lk.fail.clear()
+        await rig.clock.advance(5)
+        assert rig.records()[0]["state"] == "finished"
+    await rig.end(_call(), "call_dropped", "late.json")
+    rig.lk.fail.clear()
+    await rig.clock.advance(5)
+    (record,) = rig.records()
+    assert (record["state"], record["result"], record["how_ended"]) == ("finished", "fault", "fault")
+    assert (record["outcome"], record["report"]) == ("call_dropped", "late.json")
+    await rig.end(_call(), "answered", "other.json")  # only the first one counts
+    assert rig.records()[0]["report"] == "late.json"
