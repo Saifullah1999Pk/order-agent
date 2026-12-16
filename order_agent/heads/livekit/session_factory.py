@@ -23,6 +23,7 @@ from livekit.agents import APIConnectOptions, AgentSession, SessionConnectOption
 from livekit.agents.voice import room_io
 from livekit.agents.voice.turn import TurnHandlingOptions
 from livekit.plugins import google, silero
+from loguru import logger
 
 from order_agent.config import Settings, pick_model, require_google_key
 from order_agent.controller.job import Job
@@ -80,8 +81,11 @@ def build_llm(settings: Settings, model: str) -> HedgedLLM:
                          http_options=genai_types.HttpOptions(**genai_http_options())) for name in names]
     # Gemini refuses to go on after a tool call without its signature, and the plugin keeps them per model: one shared
     # store lets either model go on after the other's call (phone call 20261216-174201).
-    for other in models[1:]:
-        other._thought_signatures = models[0]._thought_signatures
+    try:
+        for other in models[1:]:
+            other._thought_signatures = models[0]._thought_signatures
+    except AttributeError:  # private to the plugin: a later version may keep them elsewhere
+        logger.warning("The Gemini plugin has no _thought_signatures; a model may refuse to go on after the other's tool call")
     return HedgedLLM(models, hedge_secs=LLM_HEDGE_SECS, limit_secs=LLM_TIMEOUT_SECS)
 
 

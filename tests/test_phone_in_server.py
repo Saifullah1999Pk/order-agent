@@ -6,6 +6,7 @@ import math
 from types import SimpleNamespace
 
 import pytest
+from loguru import logger
 
 from livekit_web_fakes import FakeClock, settle
 from order_agent.config import Settings
@@ -297,3 +298,30 @@ def test_the_browser_call_has_no_such_tool():
     server = CallServer(Settings(), registry=registry, callbacks=Callbacks())
     call = server._new_call(registry.parse_request({"job_id": "help_line", "choice_id": "bundu_khan"}, None))
     assert "hand_over" not in [spec.name for spec in call.job.tool_specs()]
+
+
+@pytest.mark.parametrize("pool", [SimpleNamespace(), SimpleNamespace(set_target_idle_processes=lambda: None)])
+async def test_another_sdk_without_the_private_method_stops_no_call(pool):
+    """Review M2: it is said once in the log, and the spare process just starts at once."""
+    clock, lines = FakeClock(), []
+    spare = SpareProcess(SimpleNamespace(_proc_pool=pool), sleep=clock.sleep)
+    sink = logger.add(lines.append, level="WARNING")
+    try:
+        for _ in range(3):
+            spare.hold()
+            await clock.advance(30)
+    finally:
+        logger.remove(sink)
+    assert len(lines) == 1
+
+
+async def test_a_browser_call_does_not_hold_the_spare_process(tmp_path):
+    """Review M3."""
+    from test_livekit_server import _metadata
+
+    rig = Rig(tmp_path)
+    rig.server.accepted = lambda: rig.log.append(("hold",))
+    await rig.server.on_request(FakeRequest(_metadata(), log=rig.log))
+    assert "hold" not in rig.steps() and "accept" in rig.steps()
+    await rig.server.on_request(FakeRequest(_metadata(phone_id="robot"), log=rig.log))
+    assert "hold" in rig.steps()

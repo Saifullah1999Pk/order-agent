@@ -117,20 +117,30 @@ class SpareProcess:
         self._agent_server = agent_server
         self._sleep = sleep
         self._again: asyncio.Task | None = None
+        self._told = False
 
     def hold(self) -> None:
-        pool = getattr(self._agent_server, "_proc_pool", None)
-        if pool is None:
-            return
         if self._again is not None:
             self._again.cancel()
-        pool.set_target_idle_processes(0)
+        if not self._keep(0):
+            return
 
         async def again() -> None:
             await self._sleep(CALL_START_SECS)
-            pool.set_target_idle_processes(1)
+            self._keep(1)
 
         self._again = asyncio.ensure_future(again())
+
+    def _keep(self, processes: int) -> bool:
+        """The SDK has no public way to say so. Without this one the spare process starts at once: no call needs it."""
+        try:
+            self._agent_server._proc_pool.set_target_idle_processes(processes)
+            return True
+        except Exception as exc:
+            if not self._told:
+                self._told = True
+                logger.warning(f"The spare process cannot be held back with this LiveKit version ({type(exc).__name__})")
+            return False
 
 
 @dataclass
@@ -189,7 +199,8 @@ class CallServer:
         else:
             status = await self.callbacks.call_start_status(call_id, room, request.job_id)
         if status == 200:
-            self.accepted()
+            if phone_in or read_phone_id(req.job.metadata) is not None:  # on a browser call nobody waits for a greeting
+                self.accepted()
             try:
                 await req.accept(name="Agent")
             except Exception:

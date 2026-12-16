@@ -194,3 +194,17 @@ async def test_whisper_and_kokoro_by_default(monkeypatch):
     assert isinstance(s.tts, tts.StreamAdapter) and isinstance(s.tts._wrapped_tts, KokoroTTS)
     assert isinstance(s.tts._sentence_tokenizer, ClauseTokenizer)
     assert isinstance(s.vad, FakeVAD)
+
+
+def test_a_plugin_without_the_private_signature_store_still_makes_a_model(monkeypatch):
+    """Spec 012 review M2: then each model keeps its own again."""
+
+    class Bare:
+        def __init__(self, *, model, **_options) -> None:
+            self.model = model
+
+    given = []
+    monkeypatch.setattr(session_factory.google, "LLM", Bare)
+    monkeypatch.setattr(session_factory, "HedgedLLM", lambda models, **_options: given.append(models) or "hedged")
+    assert build_llm(Settings(google_api_key="test-key"), "gemini-3.5-flash-lite") == "hedged"
+    assert len(given[0]) == 2
