@@ -581,6 +581,17 @@ async def _respond_json(scope, send, status: int, data: Any, cache: bytes = b"no
     await _respond(scope, send, status, "application/json", json.dumps(data).encode("utf-8"), cache)
 
 
+def _from_another_site(scope) -> bool:
+    """A browser says which site's page sends a POST or DELETE (Origin); ours is the one the request was sent to. A
+    request without Origin does not come from a page."""
+    origin = _header(scope, b"origin")
+    return origin is not None and origin.partition(b"://")[2].lower() != (_header(scope, b"host") or b"").lower()
+
+
+async def _refuse_other_site(scope, send) -> None:
+    await _respond_json(scope, send, 403, {"error": "forbidden", "message": "This page may not do that."})
+
+
 class _CallStart:
     """The checks both ways of starting a call share, then ``start`` with the request's body."""
 
@@ -594,6 +605,9 @@ class _CallStart:
         if scope.get("method") != "POST":
             await _respond(scope, send, 405, "text/plain; charset=utf-8", b"Method not allowed",
                            extra=[(b"allow", b"POST")])
+            return
+        if _from_another_site(scope):
+            await _refuse_other_site(scope, send)
             return
         content_type = (_header(scope, b"content-type") or b"").split(b";")[0].strip().lower()
         if content_type != b"application/json":
@@ -644,6 +658,9 @@ class PhoneCallItemApi:
         if scope.get("method") == "GET":
             view = self.calls.phone_view(call_id)
         elif scope.get("method") == "DELETE":
+            if _from_another_site(scope):
+                await _refuse_other_site(scope, send)
+                return
             view = await self.calls.cancel_phone_call(call_id)
         else:
             await _respond(scope, send, 405, "text/plain; charset=utf-8", b"Method not allowed",

@@ -214,6 +214,27 @@ async def test_the_request_rules_of_the_join_pass_hold(tmp_path):
     assert (await asgi(start, "POST", "/x", b"nope", {"content-type": "application/json"})).status == 400
 
 
+@pytest.mark.parametrize("origin, allowed", [
+    ("https://calls.example.com", True), ("http://calls.example.com", True), (None, True),
+    ("https://evil.example", False), ("null", False), ("https://calls.example.com.evil.example", False),
+    ("https://calls.example.com:8443", False),
+])
+async def test_another_site_cannot_start_or_stop_a_call(tmp_path, origin, allowed):
+    """Review M4. Browsers send Origin with every POST and DELETE; the proxy passes Host on as it came."""
+    rig = Rig(tmp_path)
+    headers = {"host": "calls.example.com", "content-type": "application/json", **({"origin": origin} if origin else {})}
+    body = json.dumps(rig.body()).encode()
+    started = await asgi(PhoneCallApi(rig.calls), "POST", "/api/livekit/phone-call", body, headers)
+    assert started.status == (200 if allowed else 403) and rig.slot.busy is allowed
+    if not allowed:
+        assert (await asgi(JoinApi(rig.calls), "POST", "/api/livekit/join", body, headers)).status == 403
+        assert started.json()["error"] == "forbidden" and not rig.slot.busy
+        data = (await rig.call()).json()
+        stopped = await asgi(PhoneCallItemApi(rig.calls), "DELETE", "/x", headers=headers,
+                             path_params={"call_id": data["call_id"]})
+        assert stopped.status == 403 and rig.slot.busy
+
+
 # --- what the page sees
 
 
