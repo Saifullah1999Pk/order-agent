@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-16
 
-**Status**: Draft, waiting for Saif's approval. Saif chose the approach on 2026-12-16 ("use whatever we can automate, so im guessing 1 here").
+**Status**: Approved by Saif 2026-12-16 ("yes, make sure it's all free"). Approach chosen the same day ("use whatever we can automate, so im guessing 1 here").
 
 **Input**: User description: "Telephony: the agent makes and takes real phone-style (SIP) calls through LiveKit, for free, with as much of the testing automated as possible."
 
