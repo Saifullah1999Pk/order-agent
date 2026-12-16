@@ -293,6 +293,19 @@ async def test_hangs_up_while_the_far_end_is_speaking(robot):
     assert entry["ended_by"] == "robot"
 
 
+async def test_hangs_up_when_the_far_end_says_too_little_to_count(robot):
+    """Live calls 2026-12-16 17:14 and 17:18: "Take your time." was too short, and the robot never hung up."""
+    robot.timing.hang_up_after = 0.5
+    async with SipCaller(robot.port, "robot-hang-up") as caller:
+        caller.invite()
+        await caller.final()
+        await asyncio.sleep(0.5)
+        await caller.speak(0.2)  # its first turn; then nothing more
+        await caller.until(lambda: caller.requests)
+        (entry,) = await _logged(robot)
+    assert entry["ended_by"] == "robot" and len(entry["lines_said"]) == 2
+
+
 async def test_a_repeated_invite_gets_the_same_answer_and_no_second_call(robot):
     async with SipCaller(robot.port, ack=False) as caller:
         caller.invite()

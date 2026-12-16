@@ -41,6 +41,7 @@ class Timing:
     min_turn: float = 0.8  # the agent's "Okay." is shorter than this and gets no answer
     turn_gap: float = 1.6  # longer than the agent's pauses between two sentences
     repeat_after: float = 25.0  # nobody answered our last line: say it again
+    hang_up_after: float = 12.0  # hang-up case: it goes even if the far end says next to nothing
     longest_call: float = 240.0
     resend: float = 0.5  # SIP's T1: the first wait before an unanswered message is sent again
 
@@ -257,7 +258,8 @@ class RobotPhone:
         sequence, stamp, source = secrets.randbelow(2**15), secrets.randbelow(2**31), secrets.token_bytes(4)
         tick = 0
         while (now := time.monotonic()) - start <= timing.longest_call:
-            if script.hang_up_in_turn == call.turns + 1 and not waiting and far.speaking():
+            if script.hang_up_in_turn == call.turns + 1 and not waiting and (
+                    far.speaking() or now - own_end > timing.hang_up_after):
                 return "robot"
             if not waiting:
                 if not call.said:
