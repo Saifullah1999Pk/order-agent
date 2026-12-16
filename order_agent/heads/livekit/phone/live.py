@@ -259,7 +259,7 @@ class PhoneLine:
         self._ctx.room.on("participant_connected", self._late_staff)
         hung_up = self._end_with(identity)
         opening = call.job.opening
-        sound = await make_sound(self._parts, opening.line) if opening is not None and opening.line else None
+        sound = await self._sound(opening.line) if opening is not None and opening.line else None
         live, watch = await self._start(call, LineWatch(call, note, they_called=True), identity, opening_sound=sound,
                                         ringing=True)
         if await self._connected(identity):
@@ -289,8 +289,7 @@ class PhoneLine:
                     self._watch.start()
 
     async def _connect_with(self, staff: SavedPhone, words: HandOver, post: Callable[..., Awaitable[int | None]]) -> bool:
-        introduction = asyncio.ensure_future(make_sound(self._parts, words.introduction))
-        introduction.add_done_callback(lambda done: done.cancelled() or done.exception())
+        introduction = asyncio.ensure_future(self._sound(words.introduction))
         dialled = False
         try:
             await self._unless_caller_leaves(self._say(words.wait))
@@ -402,6 +401,14 @@ class PhoneLine:
 
     def _both_there(self) -> bool:
         return {self._customer, STAFF_IDENTITY} <= set(self._ctx.room.remote_participants)
+
+    async def _sound(self, line: str) -> list[rtc.AudioFrame] | None:
+        """None: it cannot be made beforehand, and is made when it is said."""
+        try:
+            return await make_sound(self._parts, line)
+        except Exception as exc:
+            logger.error(f"A fixed line could not be made beforehand: {fault_text(exc)}")
+            return None
 
     async def _connected(self, identity: str) -> bool:
         """Whether LiveKit has connected the phone, as long as it lets it ring."""

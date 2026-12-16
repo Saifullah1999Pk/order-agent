@@ -321,3 +321,12 @@ async def test_the_silence_limit_waits_meanwhile(desk):
     trying_again.set()
     await trying
     assert watch._silence.pending
+
+
+async def test_an_introduction_whose_sound_cannot_be_made_beforehand_is_still_said(desk, monkeypatch):
+    async def fails(_parts, _text):
+        raise RuntimeError("no voice")
+
+    monkeypatch.setattr(live, "make_sound", fails)
+    assert await desk.hand_over() is True
+    assert ("say", WORDS.introduction, False) in desk.log

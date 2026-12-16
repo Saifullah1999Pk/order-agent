@@ -286,3 +286,15 @@ async def test_the_greeting_is_ready_before_the_phone_is_answered(incoming, monk
     await incoming.answer()
     assert order == [("sound", "Hello, this is us."), "answered"]
     assert incoming.options["opening_sound"] == ["frame"]
+
+
+async def test_a_greeting_that_cannot_be_made_is_left_to_the_llm(incoming, monkeypatch):
+    """Review M7: the phone is answered all the same."""
+    incoming.call.job.opening = Opening(0.0, "Say hello.", line="Hello, this is us.")
+
+    async def fails(_parts, _text):
+        raise RuntimeError("no voice")
+
+    monkeypatch.setattr(live, "make_sound", fails)
+    await incoming.answer()
+    assert incoming.options["opening_sound"] is None and incoming.opened == [True]
