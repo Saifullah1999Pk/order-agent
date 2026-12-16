@@ -27,7 +27,7 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
   card as watcher; no microphone asked for (US1). Browser calls unchanged (FR-015)
 - [x] T012 Robot phone, answering side: answer with a script, busy, declined, no answer, busy then answer, voicemail,
   hang up mid-call; its own JSON log. Tested on 127.0.0.1 against a test SIP caller (FR-013)
-- [ ] T013 `phone_tests.py`: runs the Stage 1 cases and compares records with the robot's log (SC-001, SC-002, SC-005);
+- [x] T013 `phone_tests.py`: runs the Stage 1 cases and compares records with the robot's log (SC-001, SC-002, SC-005);
   counts SIP minutes (SC-008)
 - [ ] T014 README, constitution-free docs, architecture layer rules for the new modules
 - [ ] T015 Independent review; fixes
