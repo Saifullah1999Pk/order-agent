@@ -1,5 +1,7 @@
 """Deleting a phone call's room (spec 012 review I1, I2)."""
 
+from types import SimpleNamespace
+
 from livekit import api
 
 from livekit_web_fakes import FakeLiveKitApi
@@ -40,3 +42,28 @@ def test_an_incoming_call_is_known_by_its_room_without_naming_it():
     assert incoming_call_id(room) == incoming_call_id(room) != incoming_call_id(room + "4")
     assert len(incoming_call_id(room)) == 36 and "helpline" not in incoming_call_id(room)
     assert incoming_room_prefix(Settings()) != incoming_room_prefix(settings)
+
+
+async def test_one_phone_is_hung_up_for_sure(monkeypatch):
+    """Review I3: with retries, as a room is deleted; a phone that is not there is hung up already."""
+    results = [OSError("down"), api.ServerError(api.ServerErrorCode.UNAVAILABLE, "", status=503), None]
+    asked, slept = [], []
+
+    async def remove_participant(request):
+        asked.append((request.room, request.identity))
+        if (result := results.pop(0)) is not None:
+            raise result
+
+    async def aclose():
+        pass
+
+    async def sleep(secs):
+        slept.append(secs)
+
+    lk = SimpleNamespace(room=SimpleNamespace(remove_participant=remove_participant), aclose=aclose)
+    monkeypatch.setattr(rooms.api, "LiveKitAPI", lambda *_args: lk)
+    await rooms.hang_up(Settings(), "r", "staff", sleep=sleep)
+    assert asked == [("r", "staff")] * 3 and len(slept) == 2
+    results[:] = [api.ServerError(api.ServerErrorCode.NOT_FOUND, "", status=404)]
+    await rooms.hang_up(Settings(), "r", "staff", sleep=sleep)
+    assert len(asked) == 4

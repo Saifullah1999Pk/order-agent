@@ -95,3 +95,13 @@ async def test_nobody_free_goes_on_and_is_tried_twice_at_most(bundu):
     assert not second.ok and "hand_over" not in [s.name for s in job.tool_specs()]
     third = await job.dispatch("hand_over", {})
     assert not third.ok and len(desk.asked) == 2
+
+
+async def test_a_head_that_fails_means_nobody_is_free(bundu):
+    """Review I3: the caller gets the same answer, not a tool that "could not be run"."""
+
+    async def breaks(_words):
+        raise RuntimeError("broken")
+
+    outcome = await HelpLineJob(bundu, reach_person=breaks).dispatch("hand_over", {})
+    assert not outcome.ok and "Nobody is free" in outcome.message and outcome.run_llm

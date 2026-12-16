@@ -116,7 +116,7 @@ async def test_not_connected_the_caller_stays_with_the_agent(desk, outcome, verd
     desk.outcome, desk.verdict = outcome, verdict
     assert await desk.hand_over() is False
     assert ("staff_finished", 1, result, detail) in desk.log
-    assert (("hang up", "staff") in desk.log) is (outcome is None)  # that leg only
+    assert ("hang up", "staff") in desk.log  # that leg only, and always: LiveKit may still be ringing it
     assert WORDS.introduction not in [entry[1] for entry in desk.log if entry[0] == "say"]
     assert desk.ctx.shutdowns == [] and not desk.options["machine"]()
     desk.outcome, desk.verdict = None, "answered"
@@ -146,6 +146,107 @@ async def test_the_caller_hanging_up_stops_the_staff_phone_at_once(desk):
     desk.outcome.set()
     assert await trying is False
     assert "handed_over" not in _kinds(desk.log)
+
+
+@pytest.mark.parametrize("moment", ["the line", "the post"])
+async def test_a_caller_who_leaves_before_the_dialling_rings_nobody(desk, moment):
+    """Review I1: "One moment please" takes two seconds, in which some callers change their minds."""
+    waiting = asyncio.Event()
+    say = desk.session.say
+
+    class Slow:
+        async def wait_for_playout(self):
+            await waiting.wait()
+
+    def slow_say(text, **options):
+        say(text, **options)
+        return Slow()
+
+    async def slow_post(status, **values):
+        desk.log.append((status, values))
+        await waiting.wait()
+        return 200
+
+    if moment == "the line":
+        desk.session.say = slow_say
+        trying = asyncio.ensure_future(desk.hand_over())
+    else:
+        trying = asyncio.ensure_future(desk.line.hand_over(STAFF, WORDS, slow_post))
+    await settle()
+    desk.room.hang_up(CUSTOMER)
+    waiting.set()
+    assert await asyncio.wait_for(trying, 1) is False
+    await settle()
+    assert "dial" not in _kinds(desk.log)
+
+
+async def test_a_caller_who_left_at_the_very_last_moment(desk):
+    async def post(status, **_values):
+        if status == "staff_dialling":
+            desk.room.hang_up(CUSTOMER)  # and the answer is there already
+        desk.log.append((status,))
+        return 200
+
+    assert await desk.line.hand_over(STAFF, WORDS, post) is False
+    assert "dial" not in _kinds(desk.log)
+
+
+async def test_the_attempt_of_a_caller_who_left_is_cancelled(desk):
+    """Review M5: not a fault of LiveKit's, which is what the deleted room looks like."""
+    desk.outcome = asyncio.Event()
+    trying = asyncio.ensure_future(desk.hand_over())
+    await settle()
+    desk.room.hang_up(CUSTOMER)
+    assert await asyncio.wait_for(trying, 1) is False
+    assert ("staff_finished", 1, "no_answer", "cancelled") in desk.log
+
+
+@pytest.mark.parametrize("broken", ["listening", "verdict", "introduction", "post"])
+async def test_whatever_fails_after_the_dialling_hangs_the_staff_up(desk, monkeypatch, broken):
+    """Review I3: the customer would be left with a stranger and an agent that says nothing."""
+    say = desk.session.say
+
+    async def fails(*_args, **_values):
+        raise RuntimeError("broken")
+
+    async def verdict():
+        return "answered"
+
+    def no_ear(*_args):
+        raise RuntimeError("broken")
+
+    def say_once(text, **options):
+        if text == WORDS.introduction:
+            raise RuntimeError("the session is closing")
+        return say(text, **options)
+
+    post_error = {"handed_over"} if broken == "post" else set()
+
+    async def post(status, *, attempt=0, result="", detail=""):
+        desk.log.append((status, attempt, result, detail))
+        if status in post_error:
+            raise RuntimeError("broken")
+        return 200
+
+    if broken == "listening":
+        monkeypatch.setattr(live, "listen_to", no_ear)
+    elif broken == "verdict":
+        monkeypatch.setattr(live, "listen_to", lambda *_a: SimpleNamespace(verdict=fails, stop=fails, machine=False))
+    elif broken == "introduction":
+        desk.session.say = say_once
+    assert await desk.line.hand_over(STAFF, WORDS, post) is False
+    assert ("hang up", "staff") in desk.log and ("staff_finished", 1, "fault", "RuntimeError") in desk.log
+    assert not desk.options["machine"]()
+
+
+async def test_a_staff_phone_that_comes_late_is_hung_up(desk):
+    """Our request to LiveKit broke off, but it went on ringing."""
+    desk.outcome = OSError("connection lost")
+    assert await desk.hand_over() is False
+    desk.log.clear()
+    desk.room.emit("participant_connected", SimpleNamespace(identity="staff", attributes={}))
+    await settle()
+    assert desk.log == [("hang up", "staff")]
 
 
 async def test_staff_who_leave_during_the_introduction(desk):
@@ -179,6 +280,8 @@ async def test_nothing_is_dialled_without_the_web_apps_word(desk):
         desk.statuses["staff_dialling"] = [answer]
         assert await desk.hand_over() is False
         assert "dial" not in _kinds(desk.log)
+        # no answer: the web app may have noted the attempt all the same; a refusal notes none
+        assert ("staff_finished" in _kinds(desk.log)) is (answer is None)
 
 
 async def test_the_agent_stays_until_the_web_app_has_taken_the_call(desk):

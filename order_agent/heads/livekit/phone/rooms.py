@@ -40,17 +40,24 @@ async def delete_room(lk: Any, room: str) -> bool:
     return False
 
 
-async def hang_up(settings: Settings, room: str, identity: str) -> None:
-    """Takes one phone off the line and leaves the others in the room."""
+async def hang_up(settings: Settings, room: str, identity: str,
+                  *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+    """Takes one phone off the line, or stops its ringing, and leaves the others in the room. A few tries, as free_room."""
     lk = api.LiveKitAPI(settings.livekit_url, settings.livekit_api_key, settings.livekit_api_secret)
     try:
-        await asyncio.wait_for(
-            lk.room.remove_participant(api.RoomParticipantIdentity(room=room, identity=identity)), DELETE_SECS)
-    except api.ServerError as exc:
-        if exc.code != api.ServerErrorCode.NOT_FOUND:
-            logger.warning(f"A phone was not hung up ({exc.code})")
-    except Exception as exc:
-        logger.warning(f"A phone was not hung up ({type(exc).__name__})")
+        for number in range(FREE_TRIES):
+            if number:
+                await sleep(1.0)
+            try:
+                await asyncio.wait_for(
+                    lk.room.remove_participant(api.RoomParticipantIdentity(room=room, identity=identity)), DELETE_SECS)
+                return
+            except api.ServerError as exc:
+                if exc.code == api.ServerErrorCode.NOT_FOUND:
+                    return
+                logger.warning(f"A phone was not hung up ({exc.code})")
+            except Exception as exc:
+                logger.warning(f"A phone was not hung up ({type(exc).__name__})")
     finally:
         await lk.aclose()
 

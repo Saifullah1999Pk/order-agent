@@ -12,6 +12,8 @@ import re
 from collections.abc import Callable, Mapping
 from datetime import datetime
 
+from loguru import logger
+
 from order_agent.controller.job import HandOver, ReachPerson
 from order_agent.controller.tools import HAND_OVER, ToolOutcome
 from order_agent.controller.toolspecs import ToolSpec
@@ -174,7 +176,12 @@ class HelpLineTools:
         if not self.can_hand_over:
             return ToolOutcome(ok=False, message=f"Refused: you have tried that {MAX_HAND_OVERS} times. {nobody}")
         self._hand_overs += 1
-        if not await self._reach_person(HandOver(WAIT_LINE, introduction(self._lines))):
+        try:
+            connected = await self._reach_person(HandOver(WAIT_LINE, introduction(self._lines)))
+        except Exception as exc:  # noqa: BLE001 - to the caller it is the same
+            logger.error(f"Nobody could be reached ({type(exc).__name__})")
+            connected = False
+        if not connected:
             return ToolOutcome(ok=False, message=nobody)
         self.ended = True
         return ToolOutcome(ok=True, message="The caller is talking to a person now. Say nothing more.", run_llm=False,
