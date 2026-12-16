@@ -10,7 +10,7 @@ import pytest
 
 from order_agent.config import Settings
 from order_agent.heads.livekit import server
-from order_agent.heads.livekit.server import AGENT_NAME, CallServer, read_dispatch
+from order_agent.heads.livekit.server import CallServer, read_dispatch
 from order_agent.jobs.registry import JobRegistry
 from order_agent.jobs.restaurant_order.job import RestaurantOrderJob
 
@@ -235,7 +235,6 @@ async def test_session_start_failure_still_ends_the_call(tmp_path):
 def test_server_options(monkeypatch):
     built = server.build_server(Settings(livekit_url="ws://localhost:7880", livekit_api_key="devkey",
                                          livekit_api_secret="unit-test-signing-key"))
-    assert AGENT_NAME == "order-agent"
     assert built._agent_name == "order-agent"  # explicit dispatch only (research R1)
     assert built._num_idle_processes == 1
     assert built.setup_fnc is server.prewarm
@@ -250,6 +249,13 @@ def test_server_options(monkeypatch):
     server.prewarm(proc)
     assert loads == [("speech", "tiny"), ("turn",)]  # Whisper, Kokoro and VAD in one load, then the turn detector
     assert proc.userdata[server.MODELS_KEY] == "models"
+
+
+def test_the_agent_registers_under_the_name_in_the_settings():
+    """Spec 012 FR-014: a test agent has its own dispatch name, so test calls never reach the live one."""
+    built = server.build_server(Settings(livekit_url="ws://localhost:7880", livekit_api_key="devkey",
+                                         livekit_api_secret="unit-test-signing-key", livekit_name="order-agent-test"))
+    assert built._agent_name == "order-agent-test"
 
 
 def test_prewarm_skips_the_turn_detector_with_vad_turns(monkeypatch):

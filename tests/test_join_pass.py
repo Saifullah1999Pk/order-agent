@@ -13,7 +13,6 @@ from livekit_web_fakes import TEST_KEY, TEST_SECRET, TEST_URL, FakeClock, FakeLi
 from order_agent.config import Settings
 from order_agent.heads.shared.call_slot import BUSY_TEXT, BusyStartMiddleware, CallSlot
 from order_agent.heads.livekit.web import (
-    AGENT_NAME,
     CEILING_SECS,
     FIRST_CHECK_SECS,
     RECHECK_SECS,
@@ -78,13 +77,20 @@ async def test_join_returns_pass_and_creates_room_then_dispatch():
     room_req = rig.lk.calls("create_room")[0]
     assert (room_req.name, room_req.empty_timeout, room_req.max_participants) == (data["room"], 30, 2)
     dispatch = rig.lk.calls("create_dispatch")[0]
-    assert (dispatch.agent_name, dispatch.room) == (AGENT_NAME, data["room"]) == ("order-agent", data["room"])
+    assert (dispatch.agent_name, dispatch.room) == ("order-agent", data["room"])
 
     reservation = rig.calls.reservation
     assert (reservation.call_id, reservation.room, reservation.state) == (data["call_id"], data["room"], "reserved")
     assert reservation.job_id == "restaurant_order"
     assert reservation.reserved_at is not None and reservation.started_at is None
     assert response.headers["cache-control"] == "no-store"
+
+
+async def test_the_dispatch_goes_to_the_agent_named_in_the_settings():
+    """Spec 012 FR-014: the test web app dispatches to the test agent only."""
+    rig = Rig(_settings(livekit_name="order-agent-test"))
+    assert (await rig.join()).status == 200
+    assert rig.lk.calls("create_dispatch")[0].agent_name == "order-agent-test"
 
 
 async def test_token_grants_one_room_ttl_60_and_no_data_publish():

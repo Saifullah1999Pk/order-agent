@@ -5,7 +5,7 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
 
 ## Stage 1: the agent phones the restaurant
 
-- [ ] T001 Settings in `order_agent/config.py`: `livekit_name` (default `order-agent`), `phones_path` (default
+- [x] T001 Settings in `order_agent/config.py`: `livekit_name` (default `order-agent`), `phones_path` (default
   `phones.yaml`), `sip_host`, `sip_user`, `sip_password` (`repr=False`), `sip_from`, `phone_attempts` 3,
   `phone_retry_secs` 30, `phone_ring_secs` 30. `server.py` and `web.py` use `livekit_name` (FR-014)
 - [ ] T002 `order_agent/heads/livekit/phone/phones.py`: read and check `phones.yaml`; `phones.example.yaml`; git-ignore

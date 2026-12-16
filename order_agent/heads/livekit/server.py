@@ -1,7 +1,7 @@
 """The LiveKit agent server: one AgentServer with one entrypoint, explicit dispatch only (spec 011, research R1/R9,
 contracts/agent-callbacks.md, FR-013).
 
-The web app creates each call's room and a dispatch to "order-agent" whose metadata is the call request
+The web app creates each call's room and a dispatch to the agent's name (settings.livekit_name) whose metadata is the call request
 ({"call_id", "job_id", "choice_id", "fields"}); a SIP dispatch rule could set the same metadata. For each job request
 the server asks the web app first (call-start): only the call that holds the one-call slot is accepted. The
 entrypoint builds the job from the metadata and starts the call; however the call ends (normal end, the caller left,
@@ -29,7 +29,6 @@ from order_agent.heads.livekit.session_factory import load_speech_models
 from order_agent.heads.shared.call_request import karachi_now
 from order_agent.jobs.registry import CallRequest, JobRegistry
 
-AGENT_NAME = "order-agent"
 MODELS_KEY = "speech_models"
 CALLER_JOIN_SECS = 60.0  # the join pass is valid for 60 s; a caller who has not joined by then never will
 
@@ -230,7 +229,7 @@ def build_server(settings: Settings) -> Any:
         num_idle_processes=1,
         setup_fnc=prewarm,
     )
-    agent_server.rtc_session(entrypoint, agent_name=AGENT_NAME, on_request=on_request)
+    agent_server.rtc_session(entrypoint, agent_name=settings.livekit_name, on_request=on_request)
     return agent_server
 
 

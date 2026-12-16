@@ -41,6 +41,18 @@ class Settings(BaseModel):
     # End-of-turn detection on LiveKit: the local v1-mini model, or Silero VAD alone (open item O3's fallback).
     turn: Literal["v1-mini", "vad"] = "v1-mini"
 
+    # The agent's dispatch name on LiveKit; a test agent and its web app use another one (spec 012 FR-014).
+    livekit_name: str = "order-agent"
+    # Phone calls (spec 012). The saved phones; the trunk is only needed for real numbers (tel: addresses).
+    phones_path: Path = Path("phones.yaml")
+    sip_host: str | None = None
+    sip_user: str | None = None
+    sip_password: str | None = Field(default=None, repr=False)
+    sip_from: str | None = None  # the caller's number or name the phone shows
+    phone_attempts: int = Field(default=3, ge=1, le=3)  # in total; never more than 3 (FR-005)
+    phone_retry_secs: int = Field(default=30, ge=0, le=600)  # the wait between two attempts
+    phone_ring_secs: int = Field(default=30, ge=1, le=80)  # how long one attempt rings
+
     @property
     def livekit_configured(self) -> bool:
         """True when the LiveKit URL, key and secret are all set (else the LiveKit head answers 503)."""
@@ -79,6 +91,15 @@ def load_settings() -> Settings:
         "internal_token": os.getenv("ORDER_AGENT_INTERNAL_TOKEN"),
         "web_url": os.getenv("ORDER_AGENT_WEB_URL"),
         "turn": os.getenv("ORDER_AGENT_TURN"),
+        "livekit_name": os.getenv("ORDER_AGENT_LIVEKIT_NAME"),
+        "phones_path": os.getenv("ORDER_AGENT_PHONES"),
+        "sip_host": os.getenv("ORDER_AGENT_SIP_HOST"),
+        "sip_user": os.getenv("ORDER_AGENT_SIP_USER"),
+        "sip_password": os.getenv("ORDER_AGENT_SIP_PASSWORD"),
+        "sip_from": os.getenv("ORDER_AGENT_SIP_FROM"),
+        "phone_attempts": os.getenv("ORDER_AGENT_PHONE_ATTEMPTS"),
+        "phone_retry_secs": os.getenv("ORDER_AGENT_PHONE_RETRY_SECS"),
+        "phone_ring_secs": os.getenv("ORDER_AGENT_PHONE_RING_SECS"),
     }
     return Settings(**{k: v for k, v in values.items() if v})
 

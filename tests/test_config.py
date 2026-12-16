@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from order_agent.config import load_settings, pick_model
+from order_agent.config import Settings, load_settings, pick_model
 
 
 def _clean(monkeypatch):
@@ -118,3 +118,47 @@ def test_settings_repr_hides_livekit_secret_and_token(monkeypatch):
     for text in (repr(s), str(s)):
         assert "very-secret-value" not in text
         assert "very-secret-token" not in text
+
+
+# --- phone calls (spec 012)
+
+_PHONE_VARS = ("ORDER_AGENT_LIVEKIT_NAME", "ORDER_AGENT_PHONES", "ORDER_AGENT_SIP_HOST", "ORDER_AGENT_SIP_USER",
+               "ORDER_AGENT_SIP_PASSWORD", "ORDER_AGENT_SIP_FROM", "ORDER_AGENT_PHONE_ATTEMPTS",
+               "ORDER_AGENT_PHONE_RETRY_SECS", "ORDER_AGENT_PHONE_RING_SECS")
+
+
+def _no_phone_env(monkeypatch):
+    _no_livekit_env(monkeypatch)
+    for name in _PHONE_VARS:
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_phone_settings_defaults(monkeypatch):
+    _no_phone_env(monkeypatch)
+    s = load_settings()
+    assert s.livekit_name == "order-agent"
+    assert str(s.phones_path) == "phones.yaml"
+    assert (s.sip_host, s.sip_user, s.sip_password, s.sip_from) == (None, None, None, None)
+    assert (s.phone_attempts, s.phone_retry_secs, s.phone_ring_secs) == (3, 30, 30)
+
+
+def test_phone_settings_read_from_env_and_the_password_is_hidden(monkeypatch):
+    _no_phone_env(monkeypatch)
+    for name, value in zip(_PHONE_VARS, ("order-agent-test", "other.yaml", "sip.example.com", "agent",
+                                         "very-secret-phone", "+15550100", "2", "5", "12")):
+        monkeypatch.setenv(name, value)
+    s = load_settings()
+    assert (s.livekit_name, str(s.phones_path), s.sip_host, s.sip_user, s.sip_from) == (
+        "order-agent-test", "other.yaml", "sip.example.com", "agent", "+15550100")
+    assert s.sip_password == "very-secret-phone" and "very-secret-phone" not in repr(s)
+    assert (s.phone_attempts, s.phone_retry_secs, s.phone_ring_secs) == (2, 5, 12)
+
+
+def test_phone_attempts_are_never_more_than_three():
+    """FR-005: at most 3 attempts in total, whatever the settings say."""
+    import pytest
+    from pydantic import ValidationError
+
+    for wrong in ({"phone_attempts": 4}, {"phone_attempts": 0}, {"phone_ring_secs": 0}, {"phone_retry_secs": -1}):
+        with pytest.raises(ValidationError):
+            Settings(**wrong)

@@ -35,7 +35,6 @@ from order_agent.heads.shared.call_request import karachi_now
 from order_agent.heads.shared.call_slot import BUSY_TEXT, CALL_SLOT, CallSlot, read_body
 from order_agent.jobs.registry import CallRequest, JobRegistry
 
-AGENT_NAME = "order-agent"  # the agent server's explicit-dispatch name (server.py)
 TOKEN_TTL = timedelta(seconds=60)
 ROOM_EMPTY_TIMEOUT_SECS = 30
 ROOM_MAX_PARTICIPANTS = 2  # the caller and the agent
@@ -177,7 +176,7 @@ class LiveKitCalls:
             await lk.room.create_room(api.CreateRoomRequest(
                 name=room, empty_timeout=ROOM_EMPTY_TIMEOUT_SECS, max_participants=ROOM_MAX_PARTICIPANTS))
             await lk.agent_dispatch.create_dispatch(api.CreateAgentDispatchRequest(
-                agent_name=AGENT_NAME, room=room, metadata=json.dumps(metadata)))
+                agent_name=settings.livekit_name, room=room, metadata=json.dumps(metadata)))
         finally:
             await lk.aclose()
 
