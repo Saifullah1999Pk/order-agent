@@ -13,7 +13,7 @@ UNREACHABLE = "unreachable"  # no robot there at all; it cannot be told apart fr
 ORDERS = ("order-karahi", "order-mutton", "order-karahi", "order-mutton", "order-karahi")  # SC-001
 FAILED = ("busy", "no-answer", "declined", "voicemail", "hang-up", UNREACHABLE)  # SC-002: each 3 times
 METER_MIN_SECS = 10.0  # LiveKit counts at least this much per call
-TALK_TOLERANCE_SECS = 5.0
+TALK_TOLERANCE_SECS = 10.0  # our time runs until the agent has closed the call, up to about 6 s after the phone left
 SILENT_SECS = 0.2  # a click on the line is not speech
 _AS_THE_ROBOT_SAW_IT = {"answered": "answered", "voicemail": "answered", "busy": "busy", "declined": "declined",
                         "no_answer": "cancelled"}

@@ -30,9 +30,9 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
 - [x] T013 `phone_tests.py`: runs the Stage 1 cases and compares records with the robot's log (SC-001, SC-002, SC-005);
   counts SIP minutes (SC-008)
 - [x] T014 README, constitution-free docs, architecture layer rules for the new modules
-- [ ] T015 Independent review; fixes
-- [ ] T016 [LIVE] One answered order with the robot phone on the server and the test agent on the PC
-- [ ] T017 [LIVE] The whole Stage 1 set: 5 orders, each failed-call case 3 times; open item P1
+- [x] T015 Independent review; fixes
+- [x] T016 [LIVE] One answered order with the robot phone on the server and the test agent on the PC
+- [x] T017 [LIVE] The whole Stage 1 set: 5 orders, each failed-call case 3 times; open item P1
 - [ ] T018 [SAIF] One order on a real phone app (SC-007); then push, PR, deploy, each with Saif's OK
 
 ## Stage 2: phoning the help line
