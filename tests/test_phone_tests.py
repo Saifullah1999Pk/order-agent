@@ -103,6 +103,11 @@ def test_minutes_count_every_attempt_and_at_least_ten_seconds():
     assert sip_minutes([record]) == pytest.approx((10 + 110) / 60)
 
 
+def test_minutes_of_a_damaged_record_do_not_stop_the_run():
+    lost = {**_attempt("no_answer"), "ended_at": None, "result": ""}
+    assert sip_minutes([_record(lost, result="no_answer", how_ended="not_answered")]) == pytest.approx(10 / 60)
+
+
 # --- phone_tests.py
 
 

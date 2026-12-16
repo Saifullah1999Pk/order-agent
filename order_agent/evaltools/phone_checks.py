@@ -110,6 +110,7 @@ def sip_minutes(records: list[dict]) -> float:
     """The phone minutes these calls used at most: every attempt, ringing included (SC-008)."""
     secs = 0.0
     for attempt in (a for record in records for a in record["attempts"]):
-        lasted = datetime.fromisoformat(attempt["ended_at"]) - datetime.fromisoformat(attempt["started_at"])
+        ended = attempt["ended_at"] or attempt["started_at"]
+        lasted = datetime.fromisoformat(ended) - datetime.fromisoformat(attempt["started_at"])
         secs += max(METER_MIN_SECS, lasted.total_seconds())
     return secs / 60

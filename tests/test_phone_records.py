@@ -66,6 +66,20 @@ def test_a_call_nobody_answered(tmp_path):
     assert len(saved["attempts"]) == 3 and saved["report"] == ""
 
 
+def test_an_attempt_whose_end_was_never_posted_is_closed_by_the_next_one(tmp_path):
+    """Review M1: the waiting_retry post got lost."""
+    rig = Rig(tmp_path)
+    record = rig.open()
+    rig.records.status(record, "dialling", 1)
+    rig.after(40)
+    rig.records.status(record, "dialling", 2)
+    first = record.attempts[0]
+    assert (first.result, first.detail) == ("no_answer", "status lost") and first.ended_at is not None
+    rig.records.status(record, "answered", 2)
+    rig.records.close(record, outcome="ordered", report="x.json")
+    assert [a.result for a in record.attempts] == ["no_answer", "answered"]
+
+
 def test_voicemail_replaces_the_answered_result(tmp_path):
     rig = Rig(tmp_path)
     record = rig.open()

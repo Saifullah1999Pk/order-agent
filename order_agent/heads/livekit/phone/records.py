@@ -76,6 +76,9 @@ class PhoneRecords:
             return
         now = self._stamp()
         if status == "dialling" and len(record.attempts) < attempt:
+            if record.attempts and record.attempts[-1].ended_at is None:  # the post about its end was lost
+                before = record.attempts[-1]
+                before.ended_at, before.result, before.detail = now, NO_ANSWER, "status lost"
             record.attempts.append(Attempt(len(record.attempts) + 1, now))
         last = record.attempts[-1] if record.attempts else None
         if status == "ringing" and record.step != "dialling":
