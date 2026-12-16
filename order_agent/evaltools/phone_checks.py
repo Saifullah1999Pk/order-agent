@@ -3,8 +3,10 @@ conversation's report, and the robot phone's own log, all plain JSON. Code decid
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from order_agent.evaltools.robot_phone.scripts import CASES
@@ -114,3 +116,75 @@ def sip_minutes(records: list[dict]) -> float:
         lasted = datetime.fromisoformat(ended) - datetime.fromisoformat(attempt["started_at"])
         secs += max(METER_MIN_SECS, lasted.total_seconds())
     return secs / 60
+
+
+# --- customers phoning the help line (T023, SC-003)
+
+BUSY_SECS = 4.0  # from the caller's first message to the busy signal; about 2 s of it are ours
+CLOCKS_SECS = 10.0  # the robot's machine and ours may disagree by this much
+INCOMING = {  # by case; wrong-password never reaches us
+    "ask": Expected(("answered",), "completed", "answered"),
+    "busy": Expected(("busy",), "not_answered"),
+    "hang-up": Expected(("answered",), "dropped", "call_dropped"),
+    "silent": Expected(("answered",), "silence", "call_dropped"),
+}
+_HEARD = {  # what the answers to the robot's questions must contain, as a recogniser writes it
+    "the greeting": r"\breached\b",
+    "the price of malai boti, 790": r"\b790\b|seven hundred (?:and )?ninety",
+    "that pizza is not on the menu": r"(?:\bnot?\b|n't\b)[^.?!]{0,60}\b(?:menu|pizza|have|sell)|pizza[^.?!]{0,60}(?:\bnot?\b|n't\b)",
+    "chicken in the BBQ list": r"\bchicken\b", "mutton in the BBQ list": r"\bmutton\b",
+    "beef in the BBQ list": r"\bbeef\b",
+    "the goodbye": r"\bgood\s?-?bye\b",
+}
+
+
+def heard_problems(text: str) -> list[str]:
+    """Which answers of the case "ask" are missing in what the robot heard."""
+    return [f"not heard: {what}" for what, words in _HEARD.items() if not re.search(words, text, re.I)]
+
+
+def incoming_records(log: list[dict], records: list[dict]) -> list[dict]:
+    """Of all records, those of the calls in this log, by when they came in."""
+    first = min(datetime.fromisoformat(e["started_at"]) for e in log) - timedelta(seconds=CLOCKS_SECS)
+    last = max(datetime.fromisoformat(e["ended_at"]) for e in log) + timedelta(seconds=CLOCKS_SECS)
+    ours = [r for r in records if r["direction"] == "incoming" and first <= datetime.fromisoformat(r["started_at"]) <= last]
+    return sorted(ours, key=lambda r: r["started_at"])
+
+
+def check_incoming(log: list[dict], records: list[dict], report_of: Callable[[str], dict | None],
+                   hear: Callable[[str], str] | None) -> list[tuple[str, list[str]]]:
+    """(case, what is wrong with it) for every call in the robot caller's log. ``records``: ours of the same calls, in
+    order; ``hear``: the words in one of the robot's sound files, None: not checked by ear."""
+    results, waiting = [], list(records)
+    for seen in sorted(log, key=lambda e: e["started_at"]):
+        case = seen["case"]
+        if case == "wrong-password":
+            refused = (seen["result"], seen["code"]) == ("refused", 401)
+            results.append((case, [] if refused else [f"{seen['result']} {seen['code']}, must be refused 401"]))
+            continue
+        record = waiting.pop(0) if waiting else None
+        report = report_of(record["report"]) if record and record["report"] else None
+        problems = check_call(INCOMING[case], record, report)
+        want = "busy" if case == "busy" else "answered"
+        if seen["result"] != want:
+            problems.append(f"the robot: {seen['result']} {seen['code']}, must be {want}")
+        elif case == "busy":
+            if seen["reply_secs"] > BUSY_SECS:
+                problems.append(f"the busy signal came after {seen['reply_secs']} s")
+        else:
+            if seen["ended_by"] != _ENDED_BY.get(case, "far_end"):
+                problems.append(f"the robot says {seen['ended_by']!r} ended the call")
+            if record is not None and abs(seen["talk_secs"] - (record["talk_secs"] or 0)) > TALK_TOLERANCE_SECS:
+                problems.append(f"{record['talk_secs']} s of talk, the robot says {seen['talk_secs']}")
+        if case == "ask" and report is not None:
+            found = {(look["item"], look["price_pkr"]) for look in report["lookups"] if look["found"]}
+            if not any(item == "malai boti" and price is not None and Decimal(price) == 790 for item, price in found):
+                problems.append("the price of malai boti was not looked up")
+            if not any(item == "BBQ" for item, _ in found):
+                problems.append("the BBQ section was not looked up")
+        if case == "ask" and hear is not None and want == seen["result"]:
+            problems += heard_problems(hear(seen["sound"]))
+        results.append((case, problems))
+    if waiting:
+        results.append(("records", [f"{len(waiting)} record(s) of calls the robot did not make"]))
+    return results

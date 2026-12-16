@@ -3,6 +3,7 @@
     uv run python phone_tests.py voices                             # once: the robot's lines, spoken by Kokoro
     uv run python phone_tests.py phones --robot 203.0.113.5:5070    # writes phones.robot.yaml, one phone per case
     uv run python phone_tests.py run [--only busy,voicemail] [--repeat 3] [--robot-log robot.jsonl]
+    uv run python phone_tests.py incoming --robot-log caller.jsonl --sound heard
 
 A run needs the robot phone (order_agent.evaltools.robot_phone) on a public address, and the test web app and test agent
 on this machine, all three started with the same settings:
@@ -11,7 +12,10 @@ on this machine, all three started with the same settings:
 
 so test calls reach only the test agent (FR-014). It uses LiveKit phone minutes and, for calls that are answered, free
 Gemini requests; it stops at --max-minutes. With --robot-log it also compares our records with what the robot saw; start
-the robot with a new log for each run. --fetch-log runs a command first that brings the log here."""
+the robot with a new log for each run. --fetch-log runs a command first that brings the log here.
+
+``incoming`` makes no call: the robot caller (order_agent.evaltools.robot_phone.caller) has phoned the help line, and its
+log and sound are compared with the records and reports of the test web app and agent on this machine."""
 
 from __future__ import annotations
 
@@ -31,8 +35,10 @@ from order_agent.config import Settings, load_settings
 from order_agent.evaltools.phone_checks import (
     UNREACHABLE,
     check_call,
+    check_incoming,
     compare_with_robot,
     expectations,
+    incoming_records,
     plan,
     sip_minutes,
 )
@@ -143,6 +149,54 @@ class Run:
         return check_call(self.expected[case], record, report)
 
 
+def listener(settings: Settings) -> Callable[[Path], str]:
+    """What is said in a sound file, by the agent's own local recogniser."""
+    import numpy as np
+
+    from order_agent.evaltools.robot_phone.audio import read_wav
+    from order_agent.heads.livekit.local_stt import load_whisper_model
+
+    model = load_whisper_model(settings.whisper_model)
+
+    def listen(path: Path) -> str:
+        samples = read_wav(path) / 32768
+        at_16k = np.interp(np.arange(2 * len(samples)) / 2, np.arange(len(samples)), samples).astype(np.float32)
+        segments, _ = model.transcribe(at_16k, language="en", vad_filter=True)  # a call is full of pauses
+        return " ".join(segment.text.strip() for segment in segments)
+
+    return listen
+
+
+def _robot_log(args: argparse.Namespace) -> list[dict]:
+    if args.fetch_log:
+        subprocess.run(args.fetch_log, shell=True, check=True)  # the tester's own command
+    return [json.loads(line) for line in args.robot_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def incoming(args: argparse.Namespace, settings: Settings, sleep: Callable[[float], None]) -> int:
+    log = _robot_log(args)
+    if not log:
+        raise SystemExit("The robot caller's log is empty")
+    sleep(BETWEEN_CALLS_SECS)  # the last call's record is closed a moment after the robot has gone
+    saved = [r for path in (settings.reports_dir / "phone").glob("*.json") if (r := _json(path)) is not None]
+    records = incoming_records(log, saved)
+    if args.sound:
+        if lost := [e["sound"] for e in log if e["sound"] and not (args.sound / e["sound"]).is_file()]:
+            print(f"FAIL: missing in {args.sound}: {', '.join(lost)}")
+            return 1
+        listen = listener(settings)
+    else:
+        print("The answers are not checked by ear: no --sound")
+    results = check_incoming(log, records, lambda name: _json(settings.reports_dir / name),
+                             (lambda name: listen(args.sound / name)) if args.sound else None)
+    for case, problems in results:
+        print(f"{case}: {'pass' if not problems else 'FAIL: ' + '; '.join(problems)}")
+    passed = sum(not problems for _, problems in results)
+    print(f"{passed} of {len(results)} calls went as they must")
+    print(f"at most {sip_minutes(records):.1f} phone minutes used")
+    return 0 if passed == len(results) else 1
+
+
 def run(args: argparse.Namespace, settings: Settings, request: Request | None, sleep: Callable[[float], None]) -> int:
     if settings.livekit_name == Settings.model_fields["livekit_name"].default:
         raise SystemExit("Set ORDER_AGENT_LIVEKIT_NAME (for example order-agent-test) for this command, the test web app "
@@ -167,11 +221,8 @@ def run(args: argparse.Namespace, settings: Settings, request: Request | None, s
     print(f"{passed} of {len(cases)} calls went as they must")
     print(f"at most {sip_minutes([record for _, record in tests.calls]):.1f} phone minutes used")
     agree = True
-    if args.fetch_log:
-        subprocess.run(args.fetch_log, shell=True, check=True)  # the tester's own command
     if args.robot_log:
-        log = [json.loads(line) for line in args.robot_log.read_text(encoding="utf-8").splitlines() if line.strip()]
-        differences = compare_with_robot(tests.calls, log)
+        differences = compare_with_robot(tests.calls, _robot_log(args))
         agree = not differences
         print("our records and the robot's log agree" if agree else "\n".join(["our records differ from the robot's log:",
                                                                               *differences]))
@@ -195,6 +246,10 @@ def main(argv: list[str] | None = None, *, settings: Settings | None = None, req
     runs.add_argument("--max-minutes", type=float, default=60.0, help="no new call once this many phone minutes are used")
     runs.add_argument("--robot-log", type=Path, help="the robot's log of exactly this run")
     runs.add_argument("--fetch-log", help="a command that brings the robot's log to --robot-log after the calls")
+    calls_in = commands.add_parser("incoming", help="check the calls the robot caller has made to the help line")
+    calls_in.add_argument("--robot-log", type=Path, required=True, help="the robot caller's log of exactly this run")
+    calls_in.add_argument("--sound", type=Path, help="the folder with what it heard, to check the answers by ear (Whisper)")
+    calls_in.add_argument("--fetch-log", help="a command that first brings both here")
     args = parser.parse_args(argv)
     if args.command == "voices":
         print(f"{make_voices(args.out)} voice(s) made in {args.out}")
@@ -203,6 +258,8 @@ def main(argv: list[str] | None = None, *, settings: Settings | None = None, req
         args.out.write_text(phones_file(args.robot, args.user), encoding="utf-8")
         print(f"Wrote {args.out}")
         return 0
+    if args.command == "incoming":
+        return incoming(args, settings or load_settings(), sleep)
     return run(args, settings or load_settings(), request, sleep)
 
 
