@@ -10,7 +10,7 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
   `phone_retry_secs` 30, `phone_ring_secs` 30. `server.py` and `web.py` use `livekit_name` (FR-014)
 - [x] T002 `order_agent/heads/livekit/phone/phones.py`: read and check `phones.yaml`; `phones.example.yaml`; git-ignore
   `phones.yaml` (FR-002)
-- [ ] T003 `phone/results.py`: LiveKit errors → attempt result, for every code in research R2; which results are retried
+- [x] T003 `phone/results.py`: LiveKit errors → attempt result, for every code in research R2; which results are retried
   (FR-004, FR-005)
 - [ ] T004 `phone/dialer.py`: attempts, waits, ringing limit, status posts, cancel during dialling and during a wait;
   API, clock and sleep injected (US2)
