@@ -21,6 +21,7 @@ from order_agent.config import Settings
 CALL_START_PATH = "/internal/livekit/call-start"
 CALL_END_PATH = "/internal/livekit/call-end"
 PHONE_STATUS_PATH = "/internal/livekit/phone-status"
+PHONE_IN_PATH = "/internal/livekit/phone-in"
 TOKEN_HEADER = "X-Order-Agent-Token"
 TIMEOUT_SECS = 3.0
 CALL_END_RETRIES = 3
@@ -75,6 +76,11 @@ class WebAppCallbacks:
         if status != 200:
             logger.warning(f"Call start refused by the web app (status {status}); the job is rejected")
         return status
+
+    async def phone_in(self, room: str, job_id: str, choice_id: str) -> int | None:
+        """A customer's call rings in this room (spec 012): 200, it has the slot; 409, another call does, so they must
+        hear busy; None: the app did not answer (it may still have given us the slot)."""
+        return await self._send(PHONE_IN_PATH, {"room": room, "job_id": job_id, "choice_id": choice_id})
 
     async def phone_status(self, call_id: str, room: str, status: str, *, attempt: int = 0, result: str = "",
                            detail: str = "") -> int | None:

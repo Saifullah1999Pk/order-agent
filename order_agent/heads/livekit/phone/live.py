@@ -1,6 +1,6 @@
-"""The agent's end of an outgoing phone call on a live LiveKit room (spec 012 T008): everything slow is ready before the
-phone rings, so the conversation starts the moment it is answered, linked to the phone and not to the page that
-watches. Whatever way the phone leaves, the call is over."""
+"""The agent's end of a phone call on a live LiveKit room (spec 012 T008, T021). Everything slow is ready before the phone
+rings, or before a customer's call is answered, so the conversation starts at once, linked to the phone and not to the page
+that watches. Whatever way the phone leaves, the call is over."""
 
 from __future__ import annotations
 
@@ -24,7 +24,9 @@ from order_agent.heads.livekit.phone.rooms import free_room as free_livekit_room
 from order_agent.heads.livekit.phone.voicemail import VoicemailScreen
 
 CALL_STATUS = "sip.callStatus"  # LiveKit's attribute on a phone's participant: dialing, ringing, active, hangup
-PHONE_JOIN_SECS = 5.0  # an answered phone is in the room already, unless it hung up again
+PHONE_JOIN_SECS = 5.0  # a phone that was answered, or that rings here, is in the room already, unless it hung up again
+ANSWER_SECS = 5.0  # LiveKit answers a customer's phone this soon after our sound is in the room
+ANSWER_TICK_SECS = 0.05
 SILENCE_SECS = 120.0  # no recognised words from the phone for this long (nobody there, hold music): the call ends
 REQUEST_END_SECS = 5.0  # a dial request whose room was deleted fails within this time, or is given up
 LAST_WORDS_SECS = 0.7  # speech that was played here is still on its way to the phone
@@ -36,20 +38,23 @@ class Note(Protocol):
     async def __call__(self, result: str, detail: str = "") -> object: ...
 
 
-def phone_room_options() -> room_io.RoomOptions:
-    return room_io.RoomOptions(participant_identity=PHONE_IDENTITY, close_on_disconnect=True,
+def phone_room_options(identity: str) -> room_io.RoomOptions:
+    return room_io.RoomOptions(participant_identity=identity, close_on_disconnect=True,
                                participant_kinds=[rtc.ParticipantKind.PARTICIPANT_KIND_SIP])
 
 
 class LineWatch:
     """What only a phone call has to notice about the far end, from its recognised words: a voicemail (hang up without a
-    word, FR-006) and nobody speaking for a long time (say goodbye and hang up)."""
+    word, FR-006) and nobody speaking for a long time (say goodbye and hang up). ``they_called``: a customer phoned us, and
+    so is a person from the start."""
 
-    def __init__(self, call: CallSession, note: Note,
-                 *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+    def __init__(self, call: CallSession, note: Note, *, they_called: bool = False,
+                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
         self._call = call
         self._note = note
         self._screen = VoicemailScreen()
+        if they_called:
+            self._screen.person()
         self._silence = NudgeScheduler(self._nobody_there, delay=SILENCE_SECS, sleep=sleep)
         self._live: LiveSession | None = None
         self._ending: asyncio.Task | None = None
@@ -168,35 +173,72 @@ class PhoneLine:
 
     async def talk(self, call: CallSession, note: Note) -> None:
         """The phone was answered: start the conversation."""
-        room = self._ctx.room
-        hung_up = False
-
-        def left(participant: Any) -> None:
-            nonlocal hung_up
-            if participant.identity == PHONE_IDENTITY and not hung_up:
-                hung_up = True
-                logger.info("The phone hung up")
-                self._ctx.shutdown(reason="the phone hung up")
-
-        room.on("participant_disconnected", left)
+        hung_up = self._end_with(PHONE_IDENTITY)
         try:
             await asyncio.wait_for(self._ctx.wait_for_participant(
                 identity=PHONE_IDENTITY, kind=rtc.ParticipantKind.PARTICIPANT_KIND_SIP), PHONE_JOIN_SECS)
         except asyncio.TimeoutError:
-            if not hung_up:
+            if not hung_up():
                 self._ctx.shutdown(reason="the phone hung up")
             return
-        watch = LineWatch(call, note)
+        live, watch = await self._start(call, LineWatch(call, note), PHONE_IDENTITY)
+        if not hung_up():
+            live.bridge.channel_up()
+            watch.start()
+
+    async def caller(self) -> str | None:
+        """The customer's phone that rings in this room; None: it has given up."""
+        try:
+            phone = await asyncio.wait_for(self._ctx.wait_for_participant(
+                kind=rtc.ParticipantKind.PARTICIPANT_KIND_SIP), PHONE_JOIN_SECS)
+        except (asyncio.TimeoutError, RuntimeError):  # RuntimeError: the room was closed
+            return None
+        return phone.identity
+
+    async def answer(self, call: CallSession, note: Note, identity: str,
+                     answered: Callable[[], Awaitable[object]]) -> None:
+        """Pick up a customer's call and start the conversation. LiveKit answers the phone because the session brings sound
+        into the room; nothing is said before it has."""
+        hung_up = self._end_with(identity)
+        live, watch = await self._start(call, LineWatch(call, note, they_called=True), identity)
+        await self._until_connected(identity)
+        if not hung_up():
+            live.bridge.channel_up()
+            watch.start()
+            await answered()
+
+    async def _until_connected(self, identity: str) -> None:
+        for _ in range(round(ANSWER_SECS / ANSWER_TICK_SECS)):
+            phone = self._ctx.room.remote_participants.get(identity)
+            if phone is None or phone.attributes.get(CALL_STATUS) == "active":
+                return
+            await self._sleep(ANSWER_TICK_SECS)
+        logger.warning("LiveKit has not said that the phone is connected; speaking anyway")
+
+    def _end_with(self, identity: str) -> Callable[[], bool]:
+        """The job ends when this phone leaves; the answer says whether it has."""
+        gone = False
+
+        def left(participant: Any) -> None:
+            nonlocal gone
+            if participant.identity == identity and not gone:
+                gone = True
+                logger.info("The phone hung up")
+                self._ctx.shutdown(reason="the phone hung up")
+
+        self._ctx.room.on("participant_disconnected", left)
+        return lambda: gone
+
+    async def _start(self, call: CallSession, watch: LineWatch, identity: str) -> tuple[LiveSession, LineWatch]:
+        """The session on this call, linked to this phone; it says nothing until the channel is up."""
         live = wire(self._ctx, call, self._settings, self._parts, delete_room=self.hang_up_phone, machine=watch.machine)
         watch.attach(live)
         live.session.on("user_input_transcribed", watch.transcribed)
         live.session.on("conversation_item_added", watch.item_added)
         live.session.on("user_state_changed", watch.caller_state)
         live.session.on("close", lambda _ev: watch.stop())
-        await live.session.start(live.agent, room=room, room_options=phone_room_options())
-        if not hung_up:
-            live.bridge.channel_up()
-            watch.start()
+        await live.session.start(live.agent, room=self._ctx.room, room_options=phone_room_options(identity))
+        return live, watch
 
     async def hang_up_phone(self) -> None:
         """Deleting the room hangs up the phone, once it has played what was said last."""

@@ -11,6 +11,10 @@ tells the web app (call-end), so the slot is freed.
 When the metadata also names a saved phone ("phone_id", spec 012), the agent phones it: the dialler rings it, with its
 retries, and only an answered phone gets a conversation.
 
+A customer who phones the help line is already ringing in a room LiveKit made; that dispatch comes from the line's rule
+({"phone_in": job, "choice_id"}, phone/line.py). Here the web app is asked for the slot (phone-in, instead of call-start).
+Without it the room is deleted at once, in this process: the caller hears the busy signal.
+
 Each process loads Whisper, Kokoro, Silero VAD and the turn detector once (setup_fnc), and only one idle process is
 kept (LiveKit's default would load the speech models once per CPU).
 """
@@ -20,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -32,9 +37,11 @@ from order_agent.controller.session import CallSession
 from order_agent.heads.livekit.callbacks import WebAppCallbacks
 from order_agent.heads.livekit.live_session import MODELS_KEY, start_live_session
 from order_agent.heads.livekit.phone.dialer import Dialer
+from order_agent.heads.livekit.phone.line import PHONE_IN
 from order_agent.heads.livekit.phone.phones import find_phone, load_phones
-from order_agent.heads.livekit.phone.results import ANSWERED, FAULT, fault_text
+from order_agent.heads.livekit.phone.results import ANSWERED, FAULT, NO_ANSWER, fault_text
 from order_agent.heads.livekit.phone.rooms import free_room as free_livekit_room
+from order_agent.heads.livekit.phone.rooms import incoming_call_id
 from order_agent.heads.livekit.session_factory import load_speech_models
 from order_agent.heads.shared.call_request import karachi_now
 from order_agent.jobs.registry import CallRequest, JobRegistry
@@ -57,6 +64,22 @@ def read_dispatch(metadata: str, registry: JobRegistry) -> tuple[str, CallReques
     if not isinstance(call_id, str) or not call_id:
         raise ValueError("the dispatch metadata has no call_id")
     return call_id, registry.parse_request(data, None)
+
+
+def _is_phone_in(metadata: str) -> bool:
+    """Whether a dispatch, valid or not, is a customer's call: their phone is ringing then."""
+    try:
+        data = json.loads(metadata)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(data, dict) and PHONE_IN in data
+
+
+def read_phone_in(metadata: str, room: str, registry: JobRegistry) -> tuple[str, CallRequest]:
+    """read_dispatch for a customer's call, whose id follows from its room."""
+    data = json.loads(metadata)
+    request = registry.parse_request({"job_id": data[PHONE_IN], "choice_id": data.get("choice_id")}, None)
+    return incoming_call_id(room), request
 
 
 def read_phone_id(metadata: str) -> str | None:
@@ -117,14 +140,19 @@ class CallServer:
         but a clear 409 (another call), the app may hold the slot for this call: if the job is then not run (the
         accept fails, or it is rejected) call-end is posted at once, so the slot is not held until the app's safety
         net frees it."""
+        room, phone_in = req.room.name, _is_phone_in(req.job.metadata)
         try:
-            call_id, request = read_dispatch(req.job.metadata, self.registry)
+            call_id, request = self._read(req.job.metadata, room)
         except ValueError as exc:
             logger.warning(f"Job request rejected: {exc}")
+            if phone_in:
+                await self._turn_away(room)
             await req.reject()
             return
-        room = req.room.name
-        status = await self.callbacks.call_start_status(call_id, room, request.job_id)
+        if phone_in:
+            status = await self.callbacks.phone_in(room, request.job_id, request.choice_id)
+        else:
+            status = await self.callbacks.call_start_status(call_id, room, request.job_id)
         if status == 200:
             try:
                 await req.accept(name="Agent")
@@ -132,12 +160,26 @@ class CallServer:
                 logger.exception("The job could not be accepted; freeing the call's slot")
                 await self._free(call_id, room)
             return
+        if phone_in:
+            await self._turn_away(room)
         try:
             await req.reject()
         except Exception:
             logger.exception("The job could not be rejected")
         if status != 409:
             await self._free(call_id, room)
+
+    def _read(self, metadata: str, room: str) -> tuple[str, CallRequest]:
+        if _is_phone_in(metadata):
+            return read_phone_in(metadata, room, self.registry)
+        return read_dispatch(metadata, self.registry)
+
+    async def _turn_away(self, room: str) -> None:
+        """A phone that rings and will not be answered: deleting its room gives the caller the busy signal."""
+        try:
+            await self._free_room(self.settings, room)
+        except Exception as exc:
+            logger.error(f"A caller could not be turned away: {fault_text(exc)}")
 
     async def _free(self, call_id: str, room: str) -> None:
         try:
@@ -148,14 +190,15 @@ class CallServer:
     async def entrypoint(self, ctx: Any) -> None:
         room = ctx.room.name
         try:
-            call_id, request = read_dispatch(ctx.job.metadata, self.registry)
+            call_id, request = self._read(ctx.job.metadata, room)
         except ValueError as exc:
             logger.error(f"Call not started: {exc}")
             ctx.shutdown(reason="bad call request")
             return
         calls: list[CallSession] = []
         phone_id = read_phone_id(ctx.job.metadata)
-        phone_call = _PhoneCall() if phone_id is not None else None
+        phone_in = _is_phone_in(ctx.job.metadata)
+        phone_call = _PhoneCall() if phone_in or phone_id is not None else None
 
         async def ended() -> None:
             if phone_call is not None:
@@ -163,6 +206,9 @@ class CallServer:
             await self._ended(calls[0] if calls else None, call_id, room)
 
         ctx.add_shutdown_callback(ended)  # before the job is built: however the job ends, call-end is posted
+        if phone_in:
+            await self._incoming_call(ctx, call_id, request, calls, phone_call)
+            return
         if phone_call is not None:
             await self._phone_call(ctx, call_id, request, phone_id, calls, phone_call)
             return
@@ -199,13 +245,7 @@ class CallServer:
         async def note(result: str, detail: str = "") -> None:
             await post("finished", attempt=attempt, result=result, detail=detail)
 
-        def stop() -> None:
-            logger.warning("The web app does not know this phone call any more; hanging up")
-            if phone_call.dialer is not None:
-                phone_call.dialer.cancel()
-            ctx.shutdown(reason="not the current call")
-
-        phone_call.check_in = asyncio.ensure_future(self._check_in(post, stop))
+        phone_call.check_in = asyncio.ensure_future(self._check_in(post, ctx, phone_call))
         try:
             phone = find_phone(load_phones(self.settings.phones_path), phone_id, "restaurant")
             if phone is None:
@@ -234,12 +274,42 @@ class CallServer:
             await note(ANSWERED, FAULT)
             ctx.shutdown(reason="call setup failed")
 
-    async def _check_in(self, post: Callable[..., Awaitable[int | None]], stop: Callable[[], None]) -> None:
+    async def _incoming_call(self, ctx: Any, call_id: str, request: CallRequest, calls: list[CallSession],
+                             phone_call: _PhoneCall) -> None:
+        """Answers a customer's call once the agent is ready to speak; it rings until then. ``calls`` gets the conversation
+        only if they are still there."""
+        post = functools.partial(self.callbacks.phone_status, call_id, ctx.room.name)
+
+        async def note(result: str, detail: str = "") -> None:
+            await post("finished", attempt=1, result=result, detail=detail)
+
+        phone_call.check_in = asyncio.ensure_future(self._check_in(post, ctx, phone_call))
+        try:
+            line = phone_call.line = await self._open_line(ctx, self.settings)
+            caller = await line.caller()
+            if caller is None:
+                logger.info(f"Phone call {call_id}: the caller gave up before it was answered")
+                await note(NO_ANSWER)
+                ctx.shutdown(reason="the caller gave up")
+                return
+            call = self._new_call(request)
+            calls.append(call)
+            logger.info(f"Phone call {call_id} is answered ({request.job_id})")
+            await line.answer(call, note, caller, functools.partial(post, ANSWERED, attempt=1))
+        except Exception as exc:
+            logger.error(f"The phone call could not be answered: {fault_text(exc)}")
+            await note(FAULT)
+            ctx.shutdown(reason="call setup failed")
+
+    async def _check_in(self, post: Callable[..., Awaitable[int | None]], ctx: Any, phone_call: _PhoneCall) -> None:
         """Tells the web app that this phone call is alive, until the job ends; its 409 ends the call. No answer (it
         restarts) changes nothing."""
         while await post("alive") != 409:
             await self._sleep(CHECK_IN_SECS)
-        stop()
+        logger.warning("The web app does not know this phone call any more; hanging up")
+        if phone_call.dialer is not None:
+            phone_call.dialer.cancel()
+        ctx.shutdown(reason="not the current call")
 
     async def _hang_up(self, phone_call: _PhoneCall, room: str) -> None:
         """However the job ends, no phone stays connected with nobody on the line (FR-010)."""
@@ -302,6 +372,9 @@ def build_server(settings: Settings) -> Any:
         api_key=settings.livekit_api_key,
         api_secret=settings.livekit_api_secret,
         num_idle_processes=1,
+        # LiveKit would offer no job above a CPU load that one call can reach, and a second caller would ring unheard
+        # instead of getting the busy signal. The web app's one-call slot is the limit.
+        load_threshold=math.inf,
         setup_fnc=prewarm,
     )
     agent_server.rtc_session(entrypoint, agent_name=settings.livekit_name, on_request=on_request)

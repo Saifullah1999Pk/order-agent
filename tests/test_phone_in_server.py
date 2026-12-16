@@ -1,0 +1,189 @@
+"""A customer phones the help line: the agent server's side (spec 012 T021, FR-008, FR-010). Fakes only."""
+
+import json
+import math
+
+import pytest
+
+from livekit_web_fakes import FakeClock, settle
+from order_agent.config import Settings
+from order_agent.heads.livekit.phone.rooms import incoming_call_id
+from order_agent.heads.livekit.server import CallServer, build_server
+from order_agent.jobs.help_line.job import HelpLineJob
+from order_agent.jobs.registry import JobRegistry
+from test_livekit_server import NOW, RESTAURANTS, FakeCallbacks, FakeCtx, FakeRequest
+
+ROOM = "order-agent-phone-in_helpline_abc"
+CALL = incoming_call_id(ROOM)
+METADATA = json.dumps({"phone_in": "help_line", "choice_id": "bundu_khan"})
+
+
+class Callbacks(FakeCallbacks):
+    phone_in_status, alive_status = 200, 200
+
+    async def phone_in(self, room, job_id, choice_id):
+        self.log.append(("phone_in", room, job_id, choice_id))
+        return self.phone_in_status
+
+    async def phone_status(self, call_id, room, status, *, attempt=0, result="", detail=""):
+        assert (call_id, room) == (CALL, ROOM)
+        if status == "alive":
+            return self.alive_status
+        self.log.append(("status", status, attempt, result, detail))
+        return 200
+
+
+class FakeLine:
+    def __init__(self, log) -> None:
+        self.log, self.identity, self.answer_error = log, "sip_1234", None
+
+    async def caller(self):
+        return self.identity
+
+    async def answer(self, call, note, identity, answered):
+        self.log.append(("answer", call, identity))
+        self.note = note
+        if self.answer_error is not None:
+            raise self.answer_error
+        await answered()
+
+    async def release(self):
+        self.log.append(("release",))
+
+
+class Rig:
+    def __init__(self, tmp_path) -> None:
+        self.callbacks = Callbacks()
+        self.log = self.callbacks.log
+        self.line, self.clock = FakeLine(self.log), FakeClock()
+        self.open_error = None
+
+        async def open_line(ctx, settings):
+            self.log.append(("open",))
+            if self.open_error is not None:
+                raise self.open_error
+            return self.line
+
+        async def free_room(_settings, room):
+            self.log.append(("free_room", room))
+
+        async def no_browser_session(*_args):
+            raise AssertionError("a phone call must not start the browser session")
+
+        self.server = CallServer(Settings(reports_dir=tmp_path / "reports"), registry=JobRegistry(RESTAURANTS),
+                                 callbacks=self.callbacks, start_session=no_browser_session, open_line=open_line,
+                                 free_room=free_room, clock=lambda: NOW, sleep=self.clock.sleep)
+        self.ctx = FakeCtx(METADATA, room=ROOM)
+
+    async def offer(self, metadata=METADATA):
+        await self.server.on_request(FakeRequest(metadata, room=ROOM, log=self.log))
+
+    def steps(self) -> list[str]:
+        return [e[1] if e[0] == "status" else e[0] for e in self.log]
+
+
+async def test_a_free_line_accepts_the_call_without_a_call_start(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.offer()
+    assert rig.log[0] == ("phone_in", ROOM, "help_line", "bundu_khan") and rig.steps() == ["phone_in", "accept"]
+
+
+async def test_busy_the_room_is_deleted_while_it_rings(tmp_path):
+    """That gives the caller 486 (research R3). No job process is started for it, so it takes no time."""
+    rig = Rig(tmp_path)
+    rig.callbacks.phone_in_status = 409
+    await rig.offer()
+    assert rig.steps() == ["phone_in", "free_room", "reject"] and rig.log[1] == ("free_room", ROOM)
+
+
+@pytest.mark.parametrize("status", [None, 400, 403])
+async def test_no_clear_answer_from_the_web_app_also_hangs_up(tmp_path, status):
+    rig = Rig(tmp_path)
+    rig.callbacks.phone_in_status = status
+    await rig.offer()
+    assert rig.steps()[:3] == ["phone_in", "free_room", "reject"]
+    assert rig.log[-1] == ("call_end", CALL, ROOM, "no_report", "")  # it may have given us the slot
+
+
+@pytest.mark.parametrize("metadata", [json.dumps({"phone_in": "help_line", "choice_id": "nope"}),
+                                      json.dumps({"phone_in": "nope"}), json.dumps({"phone_in": 5})])
+async def test_a_line_set_up_wrongly_does_not_ring_for_ever(tmp_path, metadata):
+    rig = Rig(tmp_path)
+    await rig.offer(metadata)
+    assert rig.steps() == ["free_room", "reject"]
+
+
+async def test_a_failed_accept_frees_the_slot(tmp_path):
+    rig = Rig(tmp_path)
+    request = FakeRequest(METADATA, room=ROOM, log=rig.log)
+    request.accept_error = RuntimeError("gone")
+    await rig.server.on_request(request)
+    assert rig.log[-1] == ("call_end", CALL, ROOM, "no_report", "")
+
+
+async def test_the_call_is_answered_once_everything_is_ready(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.server.entrypoint(rig.ctx)
+    assert rig.steps() == ["open", "answer", "answered"]  # open: the models are loaded, then the room is joined
+    call, identity = rig.log[1][1:]
+    assert isinstance(call.job, HelpLineJob) and identity == "sip_1234"
+    assert rig.log[-1][2] == 1 and rig.ctx.shutdowns == []
+    await rig.ctx.run_shutdown()
+    assert rig.log[-2] == ("release",)
+    assert rig.log[-1][:4] == ("call_end", CALL, ROOM, "call_dropped") and rig.log[-1][4].endswith(".json")
+
+
+async def test_a_caller_who_gave_up_gets_no_conversation_and_no_report(tmp_path):
+    rig = Rig(tmp_path)
+    rig.line.identity = None
+    await rig.server.entrypoint(rig.ctx)
+    assert rig.steps() == ["open", "finished"] and rig.log[-1][2:4] == (1, "no_answer") and rig.ctx.shutdowns
+    await rig.ctx.run_shutdown()
+    assert rig.log[-1] == ("call_end", CALL, ROOM, "no_report", "")
+    assert not (tmp_path / "reports").exists()
+
+
+async def test_faults_hang_up(tmp_path):
+    rig = Rig(tmp_path)
+    rig.open_error = RuntimeError("no model")
+    await rig.server.entrypoint(rig.ctx)
+    assert rig.log[-1] == ("status", "finished", 1, "fault", "") and rig.ctx.shutdowns
+    await rig.ctx.run_shutdown()
+    assert rig.log[-2] == ("free_room", ROOM)
+    rig = Rig(tmp_path)
+    rig.line.answer_error = RuntimeError("no session")
+    await rig.server.entrypoint(rig.ctx)
+    assert rig.log[-1] == ("status", "finished", 1, "fault", "") and rig.ctx.shutdowns
+
+
+async def test_the_agent_checks_in_and_a_409_hangs_up(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.server.entrypoint(rig.ctx)
+    await rig.clock.advance(30)
+    assert rig.ctx.shutdowns == []
+    rig.callbacks.alive_status = 409
+    await rig.clock.advance(10)
+    assert len(rig.ctx.shutdowns) == 1
+    await settle()
+
+
+def test_a_busy_machine_is_still_offered_calls():
+    """LiveKit offers no job to an agent over its load limit, and speech recognition may reach it: a second caller would
+    ring until they give up instead of hearing busy. The one-call slot is what limits the work."""
+    server = build_server(Settings(livekit_url="ws://x", livekit_api_key="k", livekit_api_secret="s" * 32))
+    assert math.isinf(server._load_threshold)
+
+
+async def test_the_callback_asks_with_the_room_and_the_job():
+    from order_agent.heads.livekit.callbacks import WebAppCallbacks
+
+    sent = []
+
+    async def post(url, _headers, body, _timeout):
+        sent.append((url, body))
+        return 409
+
+    callbacks = WebAppCallbacks("http://app", "token", post=post)
+    assert await callbacks.phone_in(ROOM, "help_line", "bundu_khan") == 409
+    assert sent == [("http://app/internal/livekit/phone-in",
+                     {"room": ROOM, "job_id": "help_line", "choice_id": "bundu_khan"})]
