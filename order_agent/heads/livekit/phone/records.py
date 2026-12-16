@@ -1,0 +1,203 @@
+"""One JSON record per phone call, in ``reports/phone/`` (spec 012 US5, FR-011). Only the web app writes them: it
+outlives an agent that crashes, so every record gets closed. A record names the saved phone, never its address.
+
+how_ended: completed, dropped (the restaurant hung up, or the job gave up without an ending), silence, voicemail,
+not_answered, cancelled (the tester stopped it), time_limit or fault.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+from loguru import logger
+
+from order_agent.heads.livekit.phone.phones import SavedPhone
+from order_agent.heads.livekit.phone.results import ANSWERED, CANCELLED, FAULT, NO_ANSWER, VOICEMAIL
+
+NO_REPORT = "no_report"
+_CALL_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+@dataclass
+class Attempt:
+    number: int
+    started_at: str
+    answered_at: str | None = None
+    ended_at: str | None = None
+    result: str = ""  # one of ATTEMPT_RESULTS once it has ended or was answered
+    detail: str = ""  # the SIP or LiveKit code behind a failure
+
+
+@dataclass
+class PhoneRecord:
+    call_id: str
+    direction: str
+    phone: dict  # {"id", "name"}
+    job_id: str
+    choice_id: str
+    attempts_allowed: int
+    started_at: str
+    state: str = "open"  # open | finished
+    step: str = "starting"  # what the page shows: starting, then the agent's last status
+    attempts: list[Attempt] = field(default_factory=list)
+    result: str = ""
+    how_ended: str = ""
+    talk_secs: float | None = None
+    handed_over: bool = False
+    outcome: str = NO_REPORT  # the conversation's own report
+    report: str = ""
+    ended_at: str | None = None
+
+
+class PhoneRecords:
+    def __init__(self, folder: Path, *, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
+        self._folder = Path(folder)
+        self._now = now
+        self._last: PhoneRecord | None = None  # the current or last call, also when it could not be written
+
+    def open(self, call_id: str, phone: SavedPhone, *, job_id: str, choice_id: str, attempts_allowed: int,
+             direction: str = "outgoing") -> PhoneRecord:
+        record = PhoneRecord(call_id, direction, {"id": phone.id, "name": phone.name}, job_id, choice_id,
+                             attempts_allowed, self._stamp())
+        self._last = record
+        self._write(record)
+        return record
+
+    def status(self, record: PhoneRecord, status: str, attempt: int, result: str = "", detail: str = "") -> None:
+        """The agent's status post. ``finished`` after an answer says what the call turned out to be."""
+        if record.state != "open":
+            return
+        now = self._stamp()
+        if status == "dialling" and len(record.attempts) < attempt:
+            record.attempts.append(Attempt(len(record.attempts) + 1, now))
+        last = record.attempts[-1] if record.attempts else None
+        if status == "ringing" and record.step != "dialling":
+            return  # it came late: the attempt is already over or answered
+        if last is not None and status == ANSWERED:
+            last.answered_at, last.result = now, ANSWERED
+        elif last is not None and status in ("waiting_retry", "finished"):
+            last.ended_at = now
+            last.result, last.detail = result or last.result or FAULT, detail
+        if status == "finished":
+            record.result = result or FAULT
+        record.step = status
+        self._write(record)
+
+    def close(self, record: PhoneRecord, *, outcome: str = NO_REPORT, report: str = "", how_ended: str = "") -> None:
+        """The call is over; the first close counts. Without ``how_ended`` it follows from what was posted."""
+        if record.state != "open":
+            return
+        record.outcome, record.report = outcome, report
+        last = record.attempts[-1] if record.attempts else None
+        talked = outcome not in ("", NO_REPORT)
+        if last is not None and not last.result:  # still dialling, or the post that said "answered" was lost
+            last.result = ANSWERED if talked else NO_ANSWER if how_ended == CANCELLED else FAULT
+            last.detail = last.detail or (how_ended if not talked else "")
+        record.how_ended = how_ended or self._ending(record, last, outcome, talked)
+        if record.how_ended in (FAULT, CANCELLED):
+            record.result = record.how_ended
+        elif not record.result:
+            record.result = last.result if last is not None else FAULT
+        record.ended_at = self._stamp()
+        if last is not None:
+            last.ended_at = last.ended_at or record.ended_at
+        record.talk_secs = self._talked(last)
+        record.state = record.step = "finished"
+        self._write(record)
+
+    def late_report(self, call_id: str, outcome: str, report: str) -> None:
+        """The conversation report of a call that was closed before the agent could say it had one."""
+        record = self._last
+        if record is not None and record.call_id == call_id and record.state == "finished" and not record.report:
+            record.outcome, record.report = outcome, report
+            self._write(record)
+
+    def current(self, call_id: str) -> dict | None:
+        """The record of the current or last call, from memory, else the saved one."""
+        if self._last is not None and self._last.call_id == call_id:
+            return asdict(self._last)
+        return self.find(call_id)
+
+    def find(self, call_id: str) -> dict | None:
+        """The saved record of this call."""
+        if not _CALL_ID.fullmatch(call_id):
+            return None
+        return next((r for p in self._folder.glob(f"*-{call_id}.json") if (r := self._read(p)) is not None), None)
+
+    def close_left_open(self) -> int:
+        """Start-up: calls nobody finished (the web app stopped during them) are closed as a fault."""
+        closed = 0
+        for path in self._folder.glob("*.json"):
+            data = self._read(path)
+            if data is None or data.get("state") != "open":
+                continue
+            try:
+                record = PhoneRecord(**{**data, "attempts": [Attempt(**a) for a in data["attempts"]]})
+            except (KeyError, TypeError):
+                logger.warning(f"Phone record {path.name} cannot be read; left as it is")
+                continue
+            self.close(record, how_ended=FAULT)
+            record.talk_secs = None  # when it really ended is not known
+            self._write(record)
+            closed += 1
+        if closed:
+            logger.warning(f"{closed} phone record(s) were left open; closed as a fault")
+        return closed
+
+    @staticmethod
+    def _ending(record: PhoneRecord, last: Attempt | None, outcome: str, talked: bool) -> str:
+        if record.result == VOICEMAIL:
+            return VOICEMAIL
+        if last is None or last.result == FAULT:
+            return FAULT
+        if last.result != ANSWERED:
+            return "not_answered"
+        if last.detail:
+            return last.detail  # the agent said why it ended the call: silence
+        return FAULT if not talked else "dropped" if outcome == "call_dropped" else "completed"
+
+    @staticmethod
+    def _talked(last: Attempt | None) -> float:
+        if last is None or last.answered_at is None or last.ended_at is None:
+            return 0
+        return round((datetime.fromisoformat(last.ended_at) - datetime.fromisoformat(last.answered_at)).total_seconds(), 1)
+
+    def _stamp(self) -> str:
+        return self._now().isoformat()
+
+    def _path(self, record: PhoneRecord) -> Path:
+        started = datetime.fromisoformat(record.started_at)
+        return self._folder / f"{started:%Y%m%d-%H%M%S}-{record.call_id}.json"
+
+    def _write(self, record: PhoneRecord) -> None:
+        """The whole file at once: a reader sees the old record or the new one. A failure never stops the call."""
+        path = self._path(record)
+        partial = path.with_suffix(".part")
+        try:
+            self._folder.mkdir(parents=True, exist_ok=True)
+            partial.write_text(json.dumps(asdict(record), indent=2), encoding="utf-8")
+            for left in (3, 2, 1, 0):
+                try:
+                    os.replace(partial, path)
+                    return
+                except PermissionError:  # Windows: someone is reading the old one
+                    if not left:
+                        raise
+                    time.sleep(0.02)
+        except OSError as exc:
+            logger.error(f"Phone record of call {record.call_id} not written ({type(exc).__name__})")
+
+    @staticmethod
+    def _read(path: Path) -> dict | None:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) and "call_id" in data else None
