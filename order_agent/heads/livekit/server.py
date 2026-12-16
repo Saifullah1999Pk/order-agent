@@ -226,8 +226,8 @@ class CallServer:
             logger.exception("The call could not be started")
             ctx.shutdown(reason="call setup failed")
 
-    def _new_call(self, request: CallRequest) -> CallSession:
-        job = self.registry.create(request, self._clock(), None)
+    def _new_call(self, request: CallRequest, *, speaks_first: bool = False) -> CallSession:
+        job = self.registry.create(request, self._clock(), {"speaks_first": True} if speaks_first else None)
         return CallSession(job, reports_dir=self.settings.reports_dir, now=self._clock())
 
     async def _phone_call(self, ctx: Any, call_id: str, request: CallRequest, phone_id: str,
@@ -292,7 +292,7 @@ class CallServer:
                 await note(NO_ANSWER)
                 ctx.shutdown(reason="the caller gave up")
                 return
-            call = self._new_call(request)
+            call = self._new_call(request, speaks_first=True)  # people who phone expect to be greeted
             calls.append(call)
             logger.info(f"Phone call {call_id} is answered ({request.job_id})")
             await line.answer(call, note, caller, functools.partial(post, ANSWERED, attempt=1))

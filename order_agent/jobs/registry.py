@@ -37,7 +37,7 @@ class JobDescriptor:
 
     page_data(now) -> the pre-call panel (contracts/page-data.md); parse_request(body, now) -> CallRequest, or a
     plain ValueError; create(request, now, settings_view) -> the Job for one call. settings_view: the read-only
-    settings a job may need (the restaurant job needs none)."""
+    settings a job may need (the restaurant job needs none; the help line: ``speaks_first``)."""
 
     job_id: str
     title: str
@@ -164,7 +164,9 @@ class _HelpLine:
         return CallRequest(job_id=HELP_LINE, choice_id=restaurant.id, fields={})
 
     def create(self, request: CallRequest, now: datetime, settings_view: Mapping[str, Any] | None = None) -> Job:
-        return HelpLineJob(_find_restaurant(self.restaurants_dir, request.choice_id))
+        """``speaks_first`` in the settings view: the agent greets a caller who is waiting to be greeted."""
+        speaks_first = bool((settings_view or {}).get("speaks_first"))
+        return HelpLineJob(_find_restaurant(self.restaurants_dir, request.choice_id), speaks_first=speaks_first)
 
 
 # --- the registry

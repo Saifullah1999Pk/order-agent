@@ -127,6 +127,7 @@ async def test_the_call_is_answered_once_everything_is_ready(tmp_path):
     assert rig.steps() == ["open", "answer", "answered"]  # open: the models are loaded, then the room is joined
     call, identity = rig.log[1][1:]
     assert isinstance(call.job, HelpLineJob) and identity == "sip_1234"
+    assert call.job.opening is not None and call.job.opening.wait_secs == 0  # on the phone the agent greets first
     assert rig.log[-1][2] == 1 and rig.ctx.shutdowns == []
     await rig.ctx.run_shutdown()
     assert rig.log[-2] == ("release",)
