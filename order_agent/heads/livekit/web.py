@@ -16,6 +16,9 @@ the id of a saved phone; the page gets a hidden, listen-only pass, and the agent
 /internal/livekit/phone-status. This module is the only writer of the call's record. A phone call has no caller in
 the room while it rings or waits for its next attempt, and it goes on when the page is closed.
 
+A customer who phones the help line is already in a room LiveKit made, and no page is involved: the agent asks for the
+slot at /internal/livekit/phone-in, and from then on it is a phone call like any other.
+
 Plain ASGI callables (no FastAPI/Starlette import, as page_routes.py), and of LiveKit only livekit.api (the web
 app must not load the agent framework). The join pass and the LiveKit secret are never logged.
 """
@@ -39,11 +42,11 @@ from loguru import logger
 from order_agent.config import Settings, load_settings
 from order_agent.heads.livekit.phone.phones import PhonesError, SavedPhone, find_phone, load_phones
 from order_agent.heads.livekit.phone.records import PhoneRecord, PhoneRecords
-from order_agent.heads.livekit.phone.results import ANSWERED, ATTEMPT_RESULTS, CANCELLED, FAULT
-from order_agent.heads.livekit.phone.rooms import delete_room
+from order_agent.heads.livekit.phone.results import ANSWERED, ATTEMPT_RESULTS, CANCELLED, FAULT, INCOMING
+from order_agent.heads.livekit.phone.rooms import delete_room, incoming_call_id, incoming_room_prefix
 from order_agent.heads.shared.call_request import karachi_now
 from order_agent.heads.shared.call_slot import BUSY_TEXT, CALL_SLOT, CallSlot, read_body
-from order_agent.jobs.registry import RESTAURANT_ORDER, CallRequest, JobRegistry
+from order_agent.jobs.registry import HELP_LINE, RESTAURANT_ORDER, CallRequest, JobRegistry
 
 TOKEN_TTL = timedelta(seconds=60)
 ROOM_EMPTY_TIMEOUT_SECS = 30
@@ -60,6 +63,8 @@ RECOVER_DELAY_SECS = 2.0  # by then a web app that could not get its port has st
 PHONE_ROOM_SPARE_SECS = 60  # on top of the longest time a phone call can have only the agent in its room
 WATCHER_PREFIX = "watcher-"  # the page's identity on a phone call
 JOB_PHONES = {RESTAURANT_ORDER: "restaurant"}  # the jobs that phone somebody, and the purpose of the phones they call
+PHONE_IN_JOBS = (HELP_LINE,)  # the jobs customers can phone
+LIST_SECS = 5.0  # LiveKit has this long to list its rooms
 ALIVE = "alive"
 PHONE_STEPS = (ALIVE, "dialling", "ringing", ANSWERED, "waiting_retry", "finished")  # the agent's status posts
 RESERVE_SECS = 20.0  # the page's "agent did not join" wait
@@ -314,6 +319,32 @@ class LiveKitCalls:
         self._end_phone_call(current, wait_for_agent=False)
         return True
 
+    # --- a customer phones the help line
+
+    def phone_in(self, room: str, job_id: str, choice_id: str) -> bool:
+        """The slot for a customer's call, which is ringing in ``room``: False when another call has it, and the caller
+        must then hear the busy signal (the call is recorded too). Refused: not a call to our line."""
+        if not room.startswith(f"{incoming_room_prefix(self.settings())}_") or job_id not in PHONE_IN_JOBS:
+            raise Refused(400, "bad_request", "This is not a call to the help line.")
+        request = self._parse({"job_id": job_id, "choice_id": choice_id})
+        call_id = incoming_call_id(room)
+        current = self.reservation
+        if current is not None and current.call_id == call_id:
+            return current.state == "active"  # LiveKit offered it to the agent again
+        if self._records().find(call_id) is not None:
+            return False  # it was refused or is over, and its room is about to go
+        if not self.slot.try_acquire():
+            self._records().busy(call_id, job_id=request.job_id, choice_id=request.choice_id)
+            logger.info(f"Phone call {call_id} came in while another call was running: busy")
+            return False
+        now = self._now()
+        self.reservation = CallReservation(call_id, room, request.job_id, "active", now, started_at=now)
+        self.reservation.record = self._records().open_incoming(
+            call_id, job_id=request.job_id, choice_id=request.choice_id)
+        logger.info(f"Phone call {call_id} came in ({request.job_id})")
+        self._start_timer(self._watch(self.reservation))
+        return True
+
     # --- phone calls: status, cancelling, the record
 
     def _records(self) -> PhoneRecords:
@@ -390,8 +421,8 @@ class LiveKitCalls:
         while not await self._delete_room(room):
             if waited >= ROOM_GONE_SECS and not reported:
                 reported = True
-                logger.error(f"Room {room} could not be deleted for {waited:.0f} s: a phone may still be connected. No "
-                             "call can start until it is gone; still trying")
+                logger.error(f"A call's room could not be deleted for {waited:.0f} s: a phone may still be connected. "
+                             "No call can start until it is gone; still trying")
             await self._sleep(wait)
             waited += wait
             wait = min(wait * 2, ROOM_RETRY_SECS)
@@ -427,8 +458,8 @@ class LiveKitCalls:
         async def finish() -> None:
             try:
                 for record in left:
-                    if self.settings().livekit_configured:
-                        await self._until_gone(f"call-{record.call_id}")
+                    if self.settings().livekit_configured and (room := await self._left_room(record)) is not None:
+                        await self._until_gone(room)
                     self._records().close_left(record)
                 logger.warning(f"{len(left)} phone call(s) from before the start were hung up; their records are closed")
             finally:
@@ -436,6 +467,25 @@ class LiveKitCalls:
                     self.slot.release()
 
         self._spawn(finish())
+
+    async def _left_room(self, record: PhoneRecord) -> str | None:
+        """The room of a call from before the start. LiveKit named an incoming call's, and the record does not say how: it
+        is looked for, as long as it takes LiveKit to answer. None: there is none any more."""
+        if record.direction != INCOMING:
+            return f"call-{record.call_id}"
+        wait = 1.0
+        while True:
+            try:
+                lk = self._api_factory(self.settings())
+                try:
+                    found = await asyncio.wait_for(lk.room.list_rooms(api.ListRoomsRequest()), LIST_SECS)
+                finally:
+                    await lk.aclose()
+                return next((r.name for r in found.rooms if incoming_call_id(r.name) == record.call_id), None)
+            except Exception as exc:
+                logger.warning(f"LiveKit did not list its rooms ({type(exc).__name__})")
+            await self._sleep(wait)
+            wait = min(wait * 2, ROOM_RETRY_SECS)
 
     # --- safety nets
 
@@ -733,6 +783,19 @@ class InternalCallStart(_Internal):
         return 409, {"error": "not_current"}
 
 
+class InternalPhoneIn(_Internal):
+    """POST /internal/livekit/phone-in {"room", "job_id", "choice_id"}: a customer's call rings in this room -> 200, it has
+    the slot (no call-start follows); 409 {"error": "busy"}: hang up, they hear busy; 400: not a call to our line."""
+
+    def handle(self, body: dict) -> tuple[int, dict]:
+        try:
+            taken = self.calls.phone_in(body.get("room", ""), body.get("job_id", ""), body.get("choice_id", ""))
+        except Refused as refused:
+            logger.error(f"Incoming phone call refused: {refused}")
+            return refused.status, refused.body
+        return (200, {"ok": True}) if taken else (409, {"error": "busy"})
+
+
 class InternalPhoneStatus(_Internal):
     """POST /internal/livekit/phone-status {"call_id", "room", "status", "attempt", "result", "detail"} -> 200, or 409
     {"error": "not_current"}: the agent then hangs up and dials nothing more; 400 for a status it cannot mean.
@@ -863,5 +926,6 @@ def register_livekit(app, calls: LiveKitCalls | None = None, restaurants_dir: Pa
     add("/api/livekit/phone-call/{call_id}", PhoneCallItemApi(calls), methods=["GET", "DELETE"],
         include_in_schema=False)
     add("/internal/livekit/phone-status", InternalPhoneStatus(calls), methods=["POST"], include_in_schema=False)
+    add("/internal/livekit/phone-in", InternalPhoneIn(calls), methods=["POST"], include_in_schema=False)
     add("/internal/livekit/call-start", InternalCallStart(calls), methods=["POST"], include_in_schema=False)
     add("/internal/livekit/call-end", InternalCallEnd(calls), methods=["POST"], include_in_schema=False)

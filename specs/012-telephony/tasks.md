@@ -38,7 +38,7 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
 ## Stage 2: phoning the help line
 
 - [x] T019 `phone/line.py` and `setup-line`/`remove-line`: trunk and rule, created or updated, password from `.env` (FR-007)
-- [ ] T020 `web.py` `/internal/livekit/phone-in`: the slot for an incoming call, its record, its safety checks (FR-008)
+- [x] T020 `web.py` `/internal/livekit/phone-in`: the slot for an incoming call, its record, its safety checks (FR-008)
 - [ ] T021 `server.py`: incoming dispatch, busy signal by deleting the room, session linked to the phone participant
 - [ ] T022 Help line greets first on the phone only
 - [ ] T023 Robot phone, calling side: password login, questions, goodbye, busy signal, wrong password

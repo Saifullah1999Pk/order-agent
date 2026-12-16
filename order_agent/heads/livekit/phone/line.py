@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from livekit import api
@@ -21,6 +22,14 @@ MIN_PASSWORD = 12  # an open line would let strangers use up the free phone minu
 RING_SECS = 40  # an agent that has just finished a call loads its speech models again; after this: a busy signal
 MAX_CALL_SECS = 31 * 60  # LiveKit hangs up then, even if every process of ours is gone
 _WORD = re.compile(r"[A-Za-z0-9._+-]{1,60}")
+
+
+@dataclass(frozen=True)
+class HelpLine:
+    """What a record shows for our own end of an incoming call, as a saved phone's id and name."""
+
+    id: str = "line"
+    name: str = "Help line"
 
 
 class LineError(ValueError):

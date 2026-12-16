@@ -11,6 +11,7 @@ ANSWERED, BUSY, NO_ANSWER, DECLINED, VOICEMAIL, FAULT = (
     "answered", "busy", "no_answer", "declined", "voicemail", "fault")
 ATTEMPT_RESULTS = (ANSWERED, BUSY, NO_ANSWER, DECLINED, VOICEMAIL, FAULT)
 CANCELLED = "cancelled"  # a result of the whole call only: the tester stopped it
+INCOMING, OUTGOING = "incoming", "outgoing"  # the directions of a call
 CALL_RESULTS = (*ATTEMPT_RESULTS, CANCELLED)
 
 # 600 is "busy everywhere". 487 is the phone's answer to our own CANCEL, sent when the ringing time is over.

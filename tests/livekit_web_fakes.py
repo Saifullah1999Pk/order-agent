@@ -21,6 +21,7 @@ class FakeLiveKitApi:
         self.log: list[tuple] = []
         self.fail: dict[str, BaseException] = {}
         self.participants: list | None = []
+        self.rooms: list[str] = []  # what list_rooms returns
         self.closed = 0
         self.room = _RoomService(self)
         self.agent_dispatch = _DispatchService(self)
@@ -53,6 +54,11 @@ class _RoomService:
         self._fake.log.append(("delete_room", req))
         self._fake._check("delete_room")
         return api.DeleteRoomResponse()
+
+    async def list_rooms(self, req: api.ListRoomsRequest):
+        self._fake.log.append(("list_rooms", req))
+        self._fake._check("list_rooms")
+        return api.ListRoomsResponse(rooms=[api.Room(name=name) for name in self._fake.rooms])
 
     async def list_participants(self, req: api.ListParticipantsRequest):
         self._fake.log.append(("list_participants", req))

@@ -1,7 +1,9 @@
 """One JSON record per phone call, in ``reports/phone/`` (spec 012 US5, FR-011). Only the web app writes them: it
 outlives an agent that crashes, so every record gets closed. A record names the saved phone, never its address.
 
-how_ended: completed, dropped (the restaurant hung up, or the job gave up without an ending), silence, voicemail,
+An incoming call names our line and has one attempt: it rings, and is answered, or the caller gives up or hears busy.
+
+how_ended: completed, dropped (the far end hung up, or the job gave up without an ending), silence, voicemail,
 not_answered, cancelled (the tester stopped it), time_limit or fault.
 """
 
@@ -18,8 +20,18 @@ from pathlib import Path
 
 from loguru import logger
 
+from order_agent.heads.livekit.phone.line import HelpLine
 from order_agent.heads.livekit.phone.phones import SavedPhone
-from order_agent.heads.livekit.phone.results import ANSWERED, CANCELLED, FAULT, NO_ANSWER, VOICEMAIL
+from order_agent.heads.livekit.phone.results import (
+    ANSWERED,
+    BUSY,
+    CANCELLED,
+    FAULT,
+    INCOMING,
+    NO_ANSWER,
+    OUTGOING,
+    VOICEMAIL,
+)
 
 NO_REPORT = "no_report"
 _CALL_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -63,12 +75,37 @@ class PhoneRecords:
         self._last: PhoneRecord | None = None  # the current or last call, also when it could not be written
 
     def open(self, call_id: str, phone: SavedPhone, *, job_id: str, choice_id: str, attempts_allowed: int,
-             direction: str = "outgoing") -> PhoneRecord:
-        record = PhoneRecord(call_id, direction, {"id": phone.id, "name": phone.name}, job_id, choice_id,
-                             attempts_allowed, self._stamp())
+             direction: str = OUTGOING) -> PhoneRecord:
+        record = self._new(call_id, phone, job_id, choice_id, attempts_allowed, direction)
         self._last = record
         self._write(record)
         return record
+
+    def open_incoming(self, call_id: str, *, job_id: str, choice_id: str) -> PhoneRecord:
+        """A customer's call that will be answered: it rings."""
+        record = self._incoming(call_id, job_id, choice_id)
+        self._last = record
+        self._write(record)
+        return record
+
+    def busy(self, call_id: str, *, job_id: str, choice_id: str) -> None:
+        """A customer who hears the busy signal: one finished record. The call in progress stays the current one."""
+        if self.find(call_id) is not None:
+            return
+        record = self._incoming(call_id, job_id, choice_id)
+        record.attempts[0].result = BUSY
+        self.close(record)
+
+    def _incoming(self, call_id: str, job_id: str, choice_id: str) -> PhoneRecord:
+        record = self._new(call_id, HelpLine(), job_id, choice_id, 1, INCOMING)
+        record.attempts.append(Attempt(1, record.started_at))
+        record.step = "ringing"
+        return record
+
+    def _new(self, call_id: str, phone: SavedPhone | HelpLine, job_id: str, choice_id: str, attempts_allowed: int,
+             direction: str) -> PhoneRecord:
+        return PhoneRecord(call_id, direction, {"id": phone.id, "name": phone.name}, job_id, choice_id,
+                           attempts_allowed, self._stamp())
 
     def status(self, record: PhoneRecord, status: str, attempt: int, result: str = "", detail: str = "") -> None:
         """The agent's status post. ``finished`` after an answer says what the call turned out to be."""
