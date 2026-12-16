@@ -3,6 +3,7 @@ the safety checks. Fake LiveKit API and clock: no network, nothing dialled."""
 
 import asyncio
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -10,14 +11,18 @@ import jwt
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from livekit import api
 
 from livekit_web_fakes import TEST_KEY, TEST_SECRET, TEST_URL, FakeClock, FakeLiveKitApi, asgi, settle
 from order_agent.config import Settings
+from order_agent.heads.livekit.phone.phones import SavedPhone
+from order_agent.heads.livekit.phone.records import PhoneRecords
 from order_agent.heads.livekit.web import (
     CEILING_SECS,
     FIRST_CHECK_SECS,
     RECHECK_SECS,
     RESERVE_SECS,
+    ROOM_GONE_SECS,
     UNAVAILABLE_TEXT,
     InternalCallEnd,
     InternalPhoneStatus,
@@ -26,7 +31,6 @@ from order_agent.heads.livekit.web import (
     LiveKitCalls,
     PhoneCallApi,
     PhoneCallItemApi,
-    close_left_open_records,
     register_livekit,
 )
 from order_agent.heads.shared.call_slot import BUSY_TEXT, CallSlot
@@ -84,6 +88,22 @@ class Rig:
         response = await self._internal(InternalCallEnd, data, outcome=outcome, report=report)
         await settle()
         return response.status
+
+    async def alive(self, data) -> int:
+        return (await self._internal(InternalPhoneStatus, data, status="alive", attempt="0")).status
+
+    async def run(self, data, secs: float) -> None:
+        """Time goes by with an agent that checks in as it must."""
+        for _ in range(int(secs / 5)):
+            await self.alive(data)
+            await self.clock.advance(5)
+
+    async def cancel(self, data, outcome="no_report", report=""):
+        """The page's Cancel; the agent then stops and says so."""
+        cancelling = asyncio.ensure_future(self.item("DELETE", data["call_id"]))
+        await settle()
+        await self.end(data, outcome, report)
+        return await cancelling
 
     async def active(self) -> dict:
         data = (await self.call()).json()
@@ -187,11 +207,11 @@ async def test_one_call_at_a_time_also_for_phones(tmp_path):
 
 async def test_the_request_rules_of_the_join_pass_hold(tmp_path):
     rig = Rig(tmp_path)
-    api = PhoneCallApi(rig.calls)
-    assert (await asgi(api, "GET", "/x")).status == 405
-    assert (await asgi(api, "POST", "/x", b"{}", {"content-type": "text/plain"})).status == 415
-    assert (await asgi(api, "POST", "/x", b" " * 20000, {"content-type": "application/json"})).status == 413
-    assert (await asgi(api, "POST", "/x", b"nope", {"content-type": "application/json"})).status == 400
+    start = PhoneCallApi(rig.calls)
+    assert (await asgi(start, "GET", "/x")).status == 405
+    assert (await asgi(start, "POST", "/x", b"{}", {"content-type": "text/plain"})).status == 415
+    assert (await asgi(start, "POST", "/x", b" " * 20000, {"content-type": "application/json"})).status == 413
+    assert (await asgi(start, "POST", "/x", b"nope", {"content-type": "application/json"})).status == 400
 
 
 # --- what the page sees
@@ -232,6 +252,7 @@ async def test_the_page_follows_the_call_to_its_result(tmp_path):
     await rig.status(data, "dialling", 2)
     assert ((await seen())["attempt"], (await seen())["result"]) == (2, "")
     await rig.status(data, "finished", 2, result="declined", detail="sip 603")
+    assert ((await seen())["step"], (await seen())["result"]) == ("ending", "declined")  # the next call is still refused
     await rig.end(data)
     assert ((await seen())["step"], (await seen())["result"]) == ("finished", "declined")  # also after the call
     assert (await rig.item("GET", "nope")).status == 404
@@ -286,14 +307,6 @@ async def test_call_end_closes_the_record_deletes_the_room_then_frees_the_slot(t
     assert len(rig.lk.calls("delete_room")) == 1
 
 
-async def test_a_room_that_cannot_be_deleted_still_frees_the_slot(tmp_path):
-    rig = Rig(tmp_path)
-    data = await rig.talking()
-    rig.lk.fail["delete_room"] = OSError("down")
-    await rig.end(data, "ordered", "r.json")
-    assert not rig.slot.busy
-
-
 # --- cancelling
 
 
@@ -302,9 +315,9 @@ async def test_cancel_deletes_the_room_and_refuses_the_next_dialling(tmp_path):
     data = await rig.active()
     await rig.status(data, "dialling")
     await rig.status(data, "waiting_retry", result="busy")
-    response = await rig.item("DELETE", data["call_id"])
+    response = await rig.cancel(data)
     assert response.status == 200 and response.json()["result"] == "cancelled"
-    assert [r.room for r in rig.lk.calls("delete_room")] == [data["room"]] and not rig.slot.busy
+    assert {r.room for r in rig.lk.calls("delete_room")} == {data["room"]} and not rig.slot.busy
     assert await rig.status(data, "dialling", 2) == 409  # US2 scenario 5: no further call is made
     (record,) = rig.records()
     assert (record["result"], len(record["attempts"])) == ("cancelled", 1)
@@ -327,8 +340,45 @@ async def test_cancel_refuses_dialling_while_the_room_is_still_being_deleted(tmp
     assert await rig.end(data, "call_dropped", "r.json") == 200
     gate.set()
     assert (await cancelling).status == 200
-    assert not rig.slot.busy and len(rig.lk.calls("delete_room")) == 1
-    assert rig.records()[0]["report"] == "r.json"
+    assert not rig.slot.busy and rig.records()[0]["report"] == "r.json"
+
+
+async def test_after_a_cancel_the_slot_waits_for_the_agent_and_a_second_look_at_the_room(tmp_path):
+    """Review I2: the Cancel may come just after the agent was allowed to dial; its request then opens the room again."""
+    rig = Rig(tmp_path)
+    data = await rig.active()
+    await rig.status(data, "dialling")
+    cancelling = asyncio.ensure_future(rig.item("DELETE", data["call_id"]))
+    await settle()
+    assert len(rig.lk.calls("delete_room")) == 1 and rig.slot.busy and not cancelling.done()
+    await rig.clock.advance(5)  # the page is not kept waiting for ever
+    assert (await cancelling).json()["step"] == "ending" and rig.slot.busy
+    await rig.clock.advance(10)  # the agent never said that it stopped
+    assert len(rig.lk.calls("delete_room")) == 2 and not rig.slot.busy
+    assert (await rig.item("GET", data["call_id"])).json()["step"] == "finished"
+
+
+@pytest.mark.parametrize("how", ["cancel", "time limit", "call-end"])
+async def test_the_slot_is_held_until_livekit_says_the_room_is_gone(tmp_path, how):
+    rig = Rig(tmp_path)
+    data = await rig.talking()
+    rig.lk.participants = ["agent-1", "phone"]
+    rig.lk.fail["delete_room"] = OSError("down")
+    cancelling = asyncio.ensure_future(rig.item("DELETE", data["call_id"])) if how == "cancel" else None
+    if how == "time limit":
+        await rig.run(data, CEILING_SECS)
+    await settle()
+    await rig.end(data, "call_dropped", "r.json")
+    tries = len(rig.lk.calls("delete_room"))
+    await rig.clock.advance(ROOM_GONE_SECS * 10)
+    assert rig.slot.busy and len(rig.lk.calls("delete_room")) > tries + 5
+    assert (await rig.item("GET", data["call_id"])).json()["step"] == "ending"
+    assert (await rig.call()).status == 409
+    rig.lk.fail["delete_room"] = api.ServerError(api.ServerErrorCode.NOT_FOUND, "no such room", status=404)
+    await rig.clock.advance(30)
+    assert not rig.slot.busy and (await rig.item("GET", data["call_id"])).json()["step"] == "finished"
+    if cancelling is not None:
+        assert (await cancelling).json()["step"] == "ending"  # what it was when the page had to be answered
 
 
 async def test_cancel_before_the_agent_started(tmp_path):
@@ -343,8 +393,7 @@ async def test_cancel_before_the_agent_started(tmp_path):
 async def test_the_report_of_a_conversation_the_tester_ended_is_still_noted(tmp_path):
     rig = Rig(tmp_path)
     data = await rig.talking()
-    await rig.item("DELETE", data["call_id"])
-    await rig.end(data, "call_dropped", "r.json")
+    await rig.cancel(data, "call_dropped", "r.json")
     (record,) = rig.records()
     assert (record["result"], record["outcome"], record["report"]) == ("cancelled", "call_dropped", "r.json")
 
@@ -368,8 +417,8 @@ async def test_cancelling_a_finished_call_shows_its_result(tmp_path):
 # --- safety checks (T007)
 
 
-async def _checks(rig, count: int) -> None:
-    await rig.clock.advance(FIRST_CHECK_SECS + (count - 1) * RECHECK_SECS)
+async def _checks(rig, data, count: int) -> None:
+    await rig.run(data, FIRST_CHECK_SECS + (count - 1) * RECHECK_SECS)
 
 
 async def test_nobody_in_the_room_is_normal_while_dialling_and_waiting(tmp_path):
@@ -377,18 +426,18 @@ async def test_nobody_in_the_room_is_normal_while_dialling_and_waiting(tmp_path)
     data = await rig.active()
     await rig.status(data, "dialling")
     rig.lk.participants = ["agent-1"]  # the page is closed and no phone has answered
-    await _checks(rig, 3)
+    await _checks(rig, data, 3)
     assert rig.slot.busy
     await rig.status(data, "waiting_retry", result="busy")
-    await rig.clock.advance(3 * RECHECK_SECS)
+    await rig.run(data, 3 * RECHECK_SECS)
     assert rig.slot.busy
 
 
 async def test_the_page_closing_does_not_end_the_talk(tmp_path):
     rig = Rig(tmp_path)
-    await rig.talking()
+    data = await rig.talking()
     rig.lk.participants = ["agent-1", "phone"]
-    await _checks(rig, 4)
+    await _checks(rig, data, 4)
     assert rig.slot.busy
 
 
@@ -398,9 +447,9 @@ async def test_the_watcher_is_not_the_caller(tmp_path, participants):
     rig = Rig(tmp_path)
     data = await rig.talking()
     rig.lk.participants = participants
-    await _checks(rig, 1)
+    await _checks(rig, data, 1)
     assert rig.slot.busy
-    await rig.clock.advance(RECHECK_SECS)
+    await rig.run(data, RECHECK_SECS)
     assert not rig.slot.busy
     assert [r.room for r in rig.lk.calls("delete_room")] == [data["room"]]  # also hangs up a phone left alone
     (record,) = rig.records()
@@ -411,9 +460,40 @@ async def test_an_agent_that_crashes_while_dialling_is_noticed(tmp_path):
     rig = Rig(tmp_path)
     data = await rig.active()
     await rig.status(data, "dialling")
-    rig.lk.participants = ["watcher-x"]
-    await _checks(rig, 2)
+    await rig.clock.advance(15)
+    assert rig.slot.busy
+    await rig.clock.advance(5)
     assert not rig.slot.busy and rig.records()[0]["result"] == "fault"
+
+
+async def test_an_agent_that_dies_during_the_talk_leaves_nobody_on_the_line(tmp_path):
+    """Review M6: about 20 s, whatever LiveKit says about the room."""
+    rig = Rig(tmp_path)
+    data = await rig.talking()
+    rig.lk.participants = ["agent-1", "phone"]
+    await rig.run(data, 100)
+    assert rig.slot.busy
+    await rig.clock.advance(20)
+    assert [r.room for r in rig.lk.calls("delete_room")] == [data["room"]] and not rig.slot.busy
+    assert rig.records()[0]["result"] == "fault"
+    assert await rig.alive(data) == 409  # if it was only slow: it must hang up
+
+
+async def test_the_agents_process_gets_time_to_load_before_its_first_check_in(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.active()
+    await rig.clock.advance(55)
+    assert rig.slot.busy
+    await rig.clock.advance(5)
+    assert not rig.slot.busy
+
+
+async def test_check_ins_change_nothing_in_the_record(tmp_path):
+    rig = Rig(tmp_path)
+    data = await rig.talking()
+    before = rig.records()
+    assert await rig.alive(data) == 200 and rig.records() == before
+    assert await rig.alive({**data, "room": "other"}) == 409
 
 
 async def test_an_agent_that_never_starts_closes_the_record(tmp_path):
@@ -425,19 +505,47 @@ async def test_an_agent_that_never_starts_closes_the_record(tmp_path):
 
 async def test_the_30_minute_limit_ends_a_phone_call(tmp_path):
     rig = Rig(tmp_path)
-    await rig.talking()
+    data = await rig.talking()
     rig.lk.participants = ["agent-1", "phone"]
-    await rig.clock.advance(CEILING_SECS)
+    await rig.run(data, CEILING_SECS)
+    await rig.end(data, "call_dropped", "r.json")
     assert not rig.slot.busy
     (record,) = rig.records()
     assert (record["result"], record["how_ended"]) == ("answered", "time_limit")
 
 
-async def test_records_left_open_are_closed_at_start_up(tmp_path):
+async def test_calls_left_behind_are_hung_up_before_a_new_one_can_start(tmp_path):
+    old = Rig(tmp_path)
+    data = await old.talking()  # ... and the web app is killed
     rig = Rig(tmp_path)
-    await rig.talking()  # ... and the web app is killed
-    close_left_open_records(lambda: rig.settings)
-    assert rig.records()[0]["result"] == "fault"
+    rig.calls.recover()
+    assert old.records()[0]["state"] == "open"  # only a real start may touch the records
+    rig.calls.recover_wanted = True
+    rig.lk.fail["delete_room"] = OSError("down")
+    assert (await rig.call()).status == 409  # the first request already finds it out
+    assert rig.records()[0]["state"] == "open"  # the line may still be up
+    assert await rig.alive(data) == 409  # the old call's agent is told to hang up
+    del rig.lk.fail["delete_room"]
+    await rig.clock.advance(10)
+    assert [r.room for r in rig.lk.calls("delete_room")][-1] == data["room"]
+    assert rig.records()[0]["result"] == "fault" and not rig.slot.busy
+    assert (await rig.call()).status == 200
+
+
+@pytest.mark.parametrize("serves", [True, False])
+def test_only_a_web_app_that_got_its_port_touches_the_records(tmp_path, monkeypatch, serves):
+    """Review M7: uvicorn starts the app, then fails to open the port and stops it at once."""
+    monkeypatch.setattr("order_agent.heads.livekit.web.RECOVER_DELAY_SECS", 0.1)
+    rig = Rig(tmp_path)
+    PhoneRecords(rig.settings.reports_dir / "phone").open(
+        "0b7f6a1e-0000-4000-8000-000000000001", SavedPhone("robot", "X", "restaurant", "sip", "u", "h"),
+        job_id="restaurant_order", choice_id="x", attempts_allowed=3)
+    app = FastAPI()
+    register_livekit(app, calls=rig.calls, recover=True)
+    with TestClient(app):
+        if serves:
+            time.sleep(0.5)
+    assert rig.records()[0]["state"] == ("finished" if serves else "open")
 
 
 def test_the_routes_are_registered(tmp_path):

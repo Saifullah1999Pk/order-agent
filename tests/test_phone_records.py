@@ -189,12 +189,13 @@ def test_records_left_open_are_closed_as_a_fault_at_start_up(tmp_path):
     (rig.dir / "junk.json").write_text("{not json", encoding="utf-8")
     rig.after(100)
     again = PhoneRecords(rig.dir, now=lambda: rig.time)
-    assert again.close_left_open() == 1
+    (open_one,) = again.left_open()
+    again.close_left(open_one)
     found = again.find(CALL)
     assert (found["state"], found["result"], found["how_ended"]) == ("finished", "fault", "fault")
     assert found["attempts"][0]["result"] == "answered" and found["talk_secs"] is None  # nobody knows how long
     assert again.find("0b7f6a1e-0000-4000-8000-000000000002")["result"] == "cancelled"
-    assert again.close_left_open() == 0
+    assert again.left_open() == []
 
 
 def test_no_address_is_ever_written_and_no_partial_file_is_left(tmp_path):

@@ -134,25 +134,24 @@ class PhoneRecords:
             return None
         return next((r for p in self._folder.glob(f"*-{call_id}.json") if (r := self._read(p)) is not None), None)
 
-    def close_left_open(self) -> int:
-        """Start-up: calls nobody finished (the web app stopped during them) are closed as a fault."""
-        closed = 0
-        for path in self._folder.glob("*.json"):
+    def left_open(self) -> list[PhoneRecord]:
+        """The calls nobody finished: the web app stopped during them."""
+        left = []
+        for path in sorted(self._folder.glob("*.json")):
             data = self._read(path)
             if data is None or data.get("state") != "open":
                 continue
             try:
-                record = PhoneRecord(**{**data, "attempts": [Attempt(**a) for a in data["attempts"]]})
+                left.append(PhoneRecord(**{**data, "attempts": [Attempt(**a) for a in data["attempts"]]}))
             except (KeyError, TypeError):
                 logger.warning(f"Phone record {path.name} cannot be read; left as it is")
-                continue
-            self.close(record, how_ended=FAULT)
-            record.talk_secs = None  # when it really ended is not known
-            self._write(record)
-            closed += 1
-        if closed:
-            logger.warning(f"{closed} phone record(s) were left open; closed as a fault")
-        return closed
+        return left
+
+    def close_left(self, record: PhoneRecord) -> None:
+        """Closes one of them as a fault. How long people talked is not known."""
+        self.close(record, how_ended=FAULT)
+        record.talk_secs = None
+        self._write(record)
 
     @staticmethod
     def _ending(record: PhoneRecord, last: Attempt | None, outcome: str, talked: bool) -> str:

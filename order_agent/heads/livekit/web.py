@@ -23,6 +23,7 @@ app must not load the agent framework). The join pass and the LiveKit secret are
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hmac
 import json
 import uuid
@@ -39,6 +40,7 @@ from order_agent.config import Settings, load_settings
 from order_agent.heads.livekit.phone.phones import PhonesError, SavedPhone, find_phone, load_phones
 from order_agent.heads.livekit.phone.records import PhoneRecord, PhoneRecords
 from order_agent.heads.livekit.phone.results import ANSWERED, ATTEMPT_RESULTS, CANCELLED, FAULT
+from order_agent.heads.livekit.phone.rooms import delete_room
 from order_agent.heads.shared.call_request import karachi_now
 from order_agent.heads.shared.call_slot import BUSY_TEXT, CALL_SLOT, CallSlot, read_body
 from order_agent.jobs.registry import RESTAURANT_ORDER, CallRequest, JobRegistry
@@ -47,11 +49,19 @@ TOKEN_TTL = timedelta(seconds=60)
 ROOM_EMPTY_TIMEOUT_SECS = 30
 ROOM_MAX_PARTICIPANTS = 2  # the caller and the agent
 PHONE_ROOM_MAX_PARTICIPANTS = 5  # the agent, the page (twice while it reconnects), the phone and one it replaces
-ROOM_DELETE_SECS = 5.0  # LiveKit not answering never holds the slot longer than this
+ROOM_GONE_SECS = 30.0  # a phone call's room that cannot be deleted for this long is an error in the log
+ROOM_RETRY_SECS = 15.0  # the longest wait between two tries, for as long as it takes
+CANCEL_ANSWER_SECS = 5.0  # the page gets its answer by then
+AGENT_END_SECS = 15.0  # how long a cancelled call's agent gets to stop dialling and say so
+PHONE_TICK_SECS = 5.0
+AGENT_SILENT_SECS = 20.0  # an agent on a phone call checks in every 5 s; after this long without it, it is gone
+AGENT_START_SECS = 60.0  # before its first check-in: its process may still be loading the speech models
+RECOVER_DELAY_SECS = 2.0  # by then a web app that could not get its port has stopped
 PHONE_ROOM_SPARE_SECS = 60  # on top of the longest time a phone call can have only the agent in its room
 WATCHER_PREFIX = "watcher-"  # the page's identity on a phone call
 JOB_PHONES = {RESTAURANT_ORDER: "restaurant"}  # the jobs that phone somebody, and the purpose of the phones they call
-PHONE_STEPS = ("dialling", "ringing", ANSWERED, "waiting_retry", "finished")  # the agent's status posts
+ALIVE = "alive"
+PHONE_STEPS = (ALIVE, "dialling", "ringing", ANSWERED, "waiting_retry", "finished")  # the agent's status posts
 RESERVE_SECS = 20.0  # the page's "agent did not join" wait
 FIRST_CHECK_SECS = 60.0  # the room's first liveness check, after call-start
 RECHECK_SECS = 60.0
@@ -85,7 +95,11 @@ class CallReservation:
     reserved_at: datetime
     started_at: datetime | None = None
     record: PhoneRecord | None = None
-    ended: asyncio.Event = field(default_factory=asyncio.Event)  # a phone call's room is gone and the slot free
+    # Phone calls: the room is gone and the slot free; the agent said its call is over; its check-ins.
+    ended: asyncio.Event = field(default_factory=asyncio.Event)
+    agent_done: asyncio.Event = field(default_factory=asyncio.Event)
+    checked_in: bool = False
+    silent_secs: float = 0.0
 
 
 def livekit_api(settings: Settings) -> Any:
@@ -152,7 +166,8 @@ class LiveKitCalls:
         self.reservation: CallReservation | None = None
         self._timer: asyncio.Task | None = None
         self._phone_records: PhoneRecords | None = None
-        self._endings: set[asyncio.Task] = set()
+        self._tasks: set[asyncio.Task] = set()
+        self.recover_wanted = False  # set by register_livekit(recover=True): a real start, not a test
 
     def settings(self) -> Settings:
         return self._settings()
@@ -286,6 +301,8 @@ class LiveKitCalls:
         room goes first, so its line is released before the next call starts."""
         current = self.reservation
         if current is None or current.call_id != call_id or current.room != room or current.state == "ending":
+            if current is not None and current.call_id == call_id:
+                current.agent_done.set()
             if report and self._phone_records is not None:
                 self._phone_records.late_report(call_id, outcome, report)
             return False
@@ -294,9 +311,7 @@ class LiveKitCalls:
             self._clear(current)
             return True
         self._records().close(current.record, outcome=outcome, report=report)
-        task = asyncio.ensure_future(self._end_phone_call(current))
-        self._endings.add(task)
-        task.add_done_callback(self._endings.discard)
+        self._end_phone_call(current, wait_for_agent=False)
         return True
 
     # --- phone calls: status, cancelling, the record
@@ -311,52 +326,116 @@ class LiveKitCalls:
             self._records().close(reservation.record, how_ended=how_ended)
 
     def phone_status(self, call_id: str, room: str, status: str, attempt: int, result: str, detail: str) -> bool:
-        """The agent's status post; False when this is not the current call (then it must not dial)."""
+        """The agent's status post, or its check-in ("alive"); False when this is not the current call: the agent must
+        then hang up and not dial."""
         current = self.reservation
         if (current is None or current.record is None or current.state != "active" or current.call_id != call_id
                 or current.room != room):
             return False
-        self._records().status(current.record, status, attempt, result, detail)
+        current.checked_in, current.silent_secs = True, 0.0
+        if status != ALIVE:
+            self._records().status(current.record, status, attempt, result, detail)
         return True
 
     def phone_view(self, call_id: str) -> dict | None:
-        """What the page shows of a phone call, during it and after it; None for any other id."""
+        """What the page shows of a phone call, during it and after it; None for any other id. It is ``finished`` only
+        when its line is down and the next call may start; from the end of the conversation until then it is ``ending``."""
         record = self._records().current(call_id)
         if record is None:
             return None
-        attempts = record["attempts"]
+        attempts, step = record["attempts"], record["step"]
+        current = self.reservation is not None and self.reservation.call_id == call_id
+        if step == "finished" and (current or record["state"] != "finished"):
+            step = "ending"
         return {
-            "phone": record["phone"]["name"], "step": record["step"],
+            "phone": record["phone"]["name"], "step": step,
             "attempt": len(attempts), "attempts": record["attempts_allowed"],
             "result": record["result"] or (attempts[-1]["result"] if attempts else ""),
             "how_ended": record["how_ended"], "outcome": record["outcome"],
         }
 
     async def cancel_phone_call(self, call_id: str) -> dict | None:
-        """Stops a phone call at any point; what the page shows then (a call already over keeps its result)."""
+        """Stops a phone call at any point; what the page shows then (a call already over keeps its result). It answers
+        within a few seconds, also when the line takes longer to come down: the page goes on asking."""
         current = self.reservation
         if current is not None and current.call_id == call_id and current.record is not None:
             if current.state != "ending":
                 logger.info(f"Phone call {call_id} cancelled from the page")
                 self._close_record(current, CANCELLED)
-                await self._end_phone_call(current)
-            else:
-                await current.ended.wait()
+                self._end_phone_call(current, wait_for_agent=current.state == "active")
+            await self._within(current.ended, CANCEL_ANSWER_SECS)
         return self.phone_view(call_id)
 
-    async def _end_phone_call(self, reservation: CallReservation) -> None:
-        """Deletes the room (the phone is hung up, or stops ringing), then frees the slot. The record is closed."""
+    def _end_phone_call(self, reservation: CallReservation, *, wait_for_agent: bool) -> None:
+        """Takes the line down, then frees the slot. The record is closed already. ``wait_for_agent``: the agent may be
+        dialling at this moment, which would open the room again: wait until it has stopped, then make sure."""
         reservation.state = "ending"  # from now on the agent's status posts are refused
         if self._timer is not None and self._timer is not asyncio.current_task():
             self._timer.cancel()
         self._timer = None
-        try:
-            await asyncio.wait_for(self._delete_room(reservation.room), ROOM_DELETE_SECS)
-        except asyncio.TimeoutError:
-            logger.warning("Room not deleted in time")
-        finally:
+
+        async def take_down() -> None:
+            await self._until_gone(reservation.room)
+            if wait_for_agent:
+                await self._within(reservation.agent_done, AGENT_END_SECS)
+                await self._until_gone(reservation.room)
             self._clear(reservation)
             reservation.ended.set()
+
+        self._spawn(take_down())
+
+    async def _until_gone(self, room: str) -> None:
+        """Until LiveKit says that the room is gone: a phone in it may still be connected, so nothing else may start."""
+        waited, wait, reported = 0.0, 1.0, False
+        while not await self._delete_room(room):
+            if waited >= ROOM_GONE_SECS and not reported:
+                reported = True
+                logger.error(f"Room {room} could not be deleted for {waited:.0f} s: a phone may still be connected. No "
+                             "call can start until it is gone; still trying")
+            await self._sleep(wait)
+            waited += wait
+            wait = min(wait * 2, ROOM_RETRY_SECS)
+
+    async def _within(self, event: asyncio.Event, secs: float) -> None:
+        """Waits for ``event``, at most ``secs``."""
+        waits = {asyncio.ensure_future(event.wait()), asyncio.ensure_future(self._sleep(secs))}
+        try:
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for unfinished in waits:
+                unfinished.cancel()
+
+    def _spawn(self, work: Awaitable[None]) -> None:
+        task = asyncio.ensure_future(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    # --- calls the last web app left behind
+
+    def recover(self) -> None:
+        """Once, after a real start: every record still open gets its room deleted and is closed as a fault, and no call
+        starts before that. Only a web app that serves requests may do it: a second one that cannot get the port must
+        not touch the calls of the first (review M7)."""
+        if not self.recover_wanted:
+            return
+        self.recover_wanted = False
+        left = self._records().left_open()
+        if not left:
+            return
+        held = self.slot.try_acquire()
+
+        async def finish() -> None:
+            try:
+                for record in left:
+                    if self.settings().livekit_configured:
+                        await self._until_gone(f"call-{record.call_id}")
+                    self._records().close_left(record)
+                logger.warning(f"{len(left)} phone call(s) from before the start were hung up; their records are closed")
+            finally:
+                if held:
+                    self.slot.release()
+
+        self._spawn(finish())
 
     # --- safety nets
 
@@ -376,6 +455,9 @@ class LiveKitCalls:
 
     async def _watch(self, reservation: CallReservation) -> None:
         """The active call's liveness checks (the safety net behind call-end)."""
+        if reservation.record is not None:
+            await self._watch_phone_call(reservation)
+            return
         elapsed, empties, wait = 0.0, 0, FIRST_CHECK_SECS
         while True:
             await self._sleep(wait)
@@ -384,27 +466,44 @@ class LiveKitCalls:
             if self.reservation is not reservation:
                 return
             state = await self._room_state(reservation)
-            if self.reservation is not reservation or reservation.state == "ending":
+            if self.reservation is not reservation:
                 return
             empties = empties + 1 if state == "empty" else 0
             if empties >= EMPTY_CHECKS:
-                how_ended = FAULT
                 logger.warning(f"LiveKit call {reservation.call_id}: no call-end and the room has no call; "
                                "room deleted, slot released")
             elif elapsed >= CEILING_SECS:
-                how_ended = "time_limit"
                 logger.warning(f"LiveKit call {reservation.call_id}: started {CEILING_SECS / 60:.0f} minutes ago "
                                f"(room {state}); ending it: room deleted, slot released")
             else:
                 continue
-            if reservation.record is not None:
-                self._close_record(reservation, how_ended)
-                await self._end_phone_call(reservation)
-                return
             self._timer = None  # this task: _clear must not cancel it before the room is deleted
             await self._delete_room(reservation.room)  # the agent's session closes with it and posts call-end
             self._clear(reservation)
             return
+
+    async def _watch_phone_call(self, reservation: CallReservation) -> None:
+        """An agent that stops checking in is gone, and whoever is on the phone must not be left alone on the line;
+        the room checks and the 30-minute limit are those of a browser call."""
+        elapsed, empties, why = 0.0, 0, ""
+        while not why:
+            await self._sleep(PHONE_TICK_SECS)
+            elapsed += PHONE_TICK_SECS
+            reservation.silent_secs += PHONE_TICK_SECS
+            if elapsed >= CEILING_SECS:
+                why = f"started {CEILING_SECS / 60:.0f} minutes ago"
+            elif reservation.silent_secs >= (AGENT_SILENT_SECS if reservation.checked_in else AGENT_START_SECS):
+                why = f"the agent has not checked in for {reservation.silent_secs:.0f} s"
+            elif elapsed % RECHECK_SECS == 0:
+                empties = empties + 1 if await self._room_state(reservation) == "empty" else 0
+                if empties >= EMPTY_CHECKS:
+                    why = "no call-end and the room has no call"
+            if self.reservation is not reservation or reservation.state == "ending":
+                return
+        logger.warning(f"Phone call {reservation.call_id}: {why}; ending it")
+        over_time = elapsed >= CEILING_SECS
+        self._close_record(reservation, "time_limit" if over_time else FAULT)
+        self._end_phone_call(reservation, wait_for_agent=over_time)
 
     async def _room_state(self, reservation: CallReservation) -> Literal["in_use", "empty", "unknown"]:
         """empty: the room is gone, or has no agent or no caller in it; in_use: both are there; unknown: LiveKit
@@ -442,29 +541,21 @@ class LiveKitCalls:
             self._timer = None
         self.slot.release()
 
-    async def _delete_room(self, room: str) -> None:
+    async def _delete_room(self, room: str) -> bool:
+        """True: LiveKit says the room is gone (also when it was not there)."""
         try:
             lk = self._api_factory(self.settings())
         except Exception as exc:
             logger.warning(f"Room not deleted ({type(exc).__name__})")
-            return
+            return False
         try:
-            await lk.room.delete_room(api.DeleteRoomRequest(room=room))
-        except Exception as exc:
-            if isinstance(exc, api.ServerError) and exc.code == api.ServerErrorCode.NOT_FOUND:
-                return  # the agent deleted it when it hung up
-            logger.warning(f"Room not deleted ({type(exc).__name__})")
+            return await delete_room(lk, room)
         finally:
             await lk.aclose()
 
 
 def phone_records(settings: Settings) -> PhoneRecords:
     return PhoneRecords(settings.reports_dir / "phone")
-
-
-def close_left_open_records(settings: Callable[[], Settings] = load_settings) -> None:
-    """At the web app's start: the phone calls it did not see the end of are closed as a fault (spec 012 US5)."""
-    phone_records(settings()).close_left_open()
 
 
 # --- ASGI plumbing
@@ -508,6 +599,7 @@ class _CallStart:
         if content_type != b"application/json":
             await _respond(scope, send, 415, "text/plain; charset=utf-8", JSON_ONLY_TEXT)
             return
+        self.calls.recover()
         if self.calls.slot.busy:  # before reading the body, as the Pipecat /start guard
             await _respond_json(scope, send, 409, {"error": "busy", "message": BUSY_TEXT})
             return
@@ -547,6 +639,7 @@ class PhoneCallItemApi:
         self.calls = calls
 
     async def __call__(self, scope, receive, send) -> None:
+        self.calls.recover()
         call_id = scope.get("path_params", {}).get("call_id", "")
         if scope.get("method") == "GET":
             view = self.calls.phone_view(call_id)
@@ -599,6 +692,7 @@ class _Internal:
             logger.warning(f"Internal LiveKit callback refused on {scope.get('path', '')}")
             await _respond_json(scope, send, 403, {"error": "forbidden"})
             return
+        self.calls.recover()
         raw = await read_body(receive)
         try:
             body = json.loads(raw) if raw else {}
@@ -624,7 +718,8 @@ class InternalCallStart(_Internal):
 
 class InternalPhoneStatus(_Internal):
     """POST /internal/livekit/phone-status {"call_id", "room", "status", "attempt", "result", "detail"} -> 200, or 409
-    {"error": "not_current"}: the agent then stops and dials nothing more; 400 for a status it cannot mean."""
+    {"error": "not_current"}: the agent then hangs up and dials nothing more; 400 for a status it cannot mean.
+    The status ``alive`` is its check-in, which changes nothing in the record."""
 
     def handle(self, body: dict) -> tuple[int, dict]:
         status, attempt, result = body.get("status", ""), body.get("attempt", ""), body.get("result", "")
@@ -686,6 +781,7 @@ class JobsApi:
 
     async def __call__(self, scope, receive, send) -> None:
         try:
+            self.calls.recover()
             jobs = self.calls.registry.page_data(self.calls.karachi_now())
             for job in jobs:
                 if phones := self.calls.page_phones(job["job_id"]):
@@ -709,12 +805,38 @@ def _cached_settings() -> Callable[[], Settings]:
     return get
 
 
-def register_livekit(app, calls: LiveKitCalls | None = None, restaurants_dir: Path = Path("restaurants")) -> None:
+def _recover_after_start(app, calls: LiveKitCalls) -> None:
+    """Calls calls.recover() soon after the app has started. uvicorn starts the app before it opens the port, and stops
+    it at once when it cannot: hence the delay. A request that is served before that proves the port too."""
+    before = app.router.lifespan_context
+
+    @contextlib.asynccontextmanager
+    async def lifespan(started):
+        async def later() -> None:
+            await asyncio.sleep(RECOVER_DELAY_SECS)
+            calls.recover()
+
+        async with before(started) as state:
+            task = asyncio.ensure_future(later())
+            try:
+                yield state
+            finally:
+                task.cancel()
+
+    calls.recover_wanted = True
+    app.router.lifespan_context = lifespan
+
+
+def register_livekit(app, calls: LiveKitCalls | None = None, restaurants_dir: Path = Path("restaurants"),
+                     *, recover: bool = False) -> None:
     """Add the LiveKit page, its APIs and the agent's internal callbacks to a FastAPI app (the Pipecat runner's),
-    once. The Pipecat page at / and /client/ are untouched; both stacks share CALL_SLOT."""
+    once. The Pipecat page at / and /client/ are untouched; both stacks share CALL_SLOT. ``recover``: this is a real
+    start, so phone calls an earlier web app left behind are hung up."""
     if any(isinstance(getattr(route, "endpoint", None), LiveKitPageFile) for route in app.router.routes):
         return
     calls = calls or LiveKitCalls(_cached_settings(), JobRegistry(restaurants_dir))
+    if recover:
+        _recover_after_start(app, calls)
     add = app.router.add_route
     add("/livekit", LiveKitPageFile("index.html"), methods=["GET"], include_in_schema=False)
     add("/livekit/{name:path}", LiveKitPageFile(), methods=["GET"], include_in_schema=False)

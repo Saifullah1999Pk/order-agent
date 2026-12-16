@@ -115,7 +115,7 @@ def test_web_module_imports_only_livekit_api():
     assert livekit == {"livekit", "livekit.api"}  # `from livekit import api`
     assert not {n for n in names if n.split(".")[0] in {"fastapi", "starlette", "uvicorn", "pipecat"}}
     # Nothing that loads the agent; the phone package's data modules are light (spec 012), as the check below proves.
-    light = tuple(f"order_agent.heads.livekit.phone.{m}" for m in ("phones", "records", "results"))
+    light = tuple(f"order_agent.heads.livekit.phone.{m}" for m in ("phones", "records", "results", "rooms"))
     assert [n for n in names if n.startswith("order_agent.heads.livekit") and not n.startswith(light)] == []
     loaded = subprocess.run(
         [sys.executable, "-c", "import sys, order_agent.heads.livekit.web; "
