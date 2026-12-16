@@ -36,10 +36,20 @@ class Caller(io.AudioInput):
         super().__init__(label="caller")
         self._until = 0.0
         self._next = time.monotonic()
+        self._attached = True
+
+    def on_attached(self) -> None:
+        self._attached = True
+
+    def on_detached(self) -> None:  # as LiveKit's: its frames are dropped from now on
+        self._attached = False
 
     async def __anext__(self) -> rtc.AudioFrame:
-        self._next += FRAME_SECS
-        await asyncio.sleep(max(0.0, self._next - time.monotonic()))
+        while True:
+            self._next += FRAME_SECS
+            await asyncio.sleep(max(0.0, self._next - time.monotonic()))
+            if self._attached:
+                break
         level = 1000 if time.monotonic() < self._until else 0
         data = np.full(int(RATE * FRAME_SECS), level, np.int16)
         return rtc.AudioFrame(data=data.tobytes(), sample_rate=RATE, num_channels=1, samples_per_channel=len(data))

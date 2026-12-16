@@ -76,7 +76,8 @@ async def desk(incoming, monkeypatch):  # noqa: F811
     async def nap(_secs):
         await asyncio.sleep(0)
 
-    r.session.say = say
+    r.session.say, r.listening = say, []
+    r.session.input = SimpleNamespace(set_audio_enabled=r.listening.append)
     monkeypatch.setattr(live.dialer, "dial", dial)
     monkeypatch.setattr(live, "make_sound", make_sound)
     monkeypatch.setattr(live, "listen_to", lambda _participant, _parts: SimpleNamespace(
@@ -102,7 +103,7 @@ async def test_connected_the_agent_introduces_the_caller_and_leaves_the_line_up(
     assert desk.log[0][1] == WORDS.wait and desk.log[3] == ("say", WORDS.introduction, False)
     assert desk.log[1] == ("staff_dialling", 1, "", "desk")
     assert desk.log[2] == ("dial", "desk", "call-c-1", "staff", 25)
-    assert desk.options["machine"]()  # from now on the agent answers nobody
+    assert desk.options["away"]()  # from now on the agent answers nobody
     await desk.line.hang_up_phone()  # the session's end
     await desk.line.release()  # the job's end
     assert "free_room" not in _kinds(desk.log) and desk.ctx.deleted == 0
@@ -118,7 +119,7 @@ async def test_not_connected_the_caller_stays_with_the_agent(desk, outcome, verd
     assert ("staff_finished", 1, result, detail) in desk.log
     assert ("hang up", "staff") in desk.log  # that leg only, and always: LiveKit may still be ringing it
     assert WORDS.introduction not in [entry[1] for entry in desk.log if entry[0] == "say"]
-    assert desk.ctx.shutdowns == [] and not desk.options["machine"]()
+    assert desk.ctx.shutdowns == [] and not desk.options["away"]()
     desk.outcome, desk.verdict = None, "answered"
     assert await desk.hand_over() is True  # and it can be tried again
     assert ("staff_dialling", 2, "", "desk") in desk.log
@@ -126,13 +127,18 @@ async def test_not_connected_the_caller_stays_with_the_agent(desk, outcome, verd
     assert "free_room" not in _kinds(desk.log)
 
 
-async def test_the_caller_hears_no_answers_while_staff_ring(desk):
-    desk.outcome = asyncio.Event()
+async def test_the_agent_hears_nothing_while_staff_ring(desk):
+    """Review I2: from "One moment please" to the end of the handover, or until nobody was free."""
+    desk.outcome, desk.verdict = asyncio.Event(), "no_answer"
     trying = asyncio.ensure_future(desk.hand_over())
     await settle()
-    assert desk.options["machine"]()
+    assert desk.options["away"]() and desk.listening == [False]
     desk.outcome.set()
-    assert await trying
+    assert await trying is False
+    assert not desk.options["away"]() and desk.listening == [False, True]
+    desk.verdict = "answered"
+    assert await desk.hand_over() is True
+    assert desk.options["away"]() and desk.listening == [False, True, False]
 
 
 async def test_the_caller_hanging_up_stops_the_staff_phone_at_once(desk):
@@ -236,7 +242,7 @@ async def test_whatever_fails_after_the_dialling_hangs_the_staff_up(desk, monkey
         desk.session.say = say_once
     assert await desk.line.hand_over(STAFF, WORDS, post) is False
     assert ("hang up", "staff") in desk.log and ("staff_finished", 1, "fault", "RuntimeError") in desk.log
-    assert not desk.options["machine"]()
+    assert not desk.options["away"]()
 
 
 async def test_a_staff_phone_that_comes_late_is_hung_up(desk):

@@ -318,3 +318,24 @@ async def test_a_phone_that_was_never_connected_leaves_no_report(tmp_path, monke
     lk.emit("close", CloseEvent(reason=CloseReason.PARTICIPANT_DISCONNECTED))
     await settle()
     assert reports == []
+
+
+async def test_an_llm_error_while_the_agent_is_away_is_not_the_calls_end(tmp_path, monkeypatch):
+    """Spec 012 review I2: "I can't answer questions right now" would be said to the caller and to the staff member."""
+    reports = written_reports(monkeypatch)
+    lk, hung_up = FakeLKSession(), []
+
+    async def hangup():
+        hung_up.append(True)
+
+    bridge = SessionBridge(CallSession(FakeJob(), reports_dir=tmp_path, now=NOW), hangup=hangup)
+    bridge.attach(lk)
+    bridge.away = lambda: True
+    error = ErrorEvent(error=llm.LLMError(timestamp=0.0, label="x", error=RuntimeError("503"), recoverable=False), source=None)
+    lk.emit("error", error)
+    await settle()
+    assert reports == [] and hung_up == []
+    bridge.away = lambda: False
+    lk.emit("error", error)  # back in the conversation: an error is an error again
+    await settle()
+    assert len(reports) == 1 and hung_up == [True]

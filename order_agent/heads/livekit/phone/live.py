@@ -273,6 +273,7 @@ class PhoneLine:
         call over; the agent may go. False: nobody was free, and the caller is still with the agent."""
         self._handing_over = True
         self._watch.stop()
+        self._live.session.input.set_audio_enabled(False)  # what the two say is not for us, nor for the LLM
         self._tries += 1
         try:
             return await self._connect_with(staff, words, functools.partial(post, attempt=self._tries))
@@ -280,6 +281,7 @@ class PhoneLine:
             if not self._handed_over:
                 self._handing_over = False
                 if not self._caller_left.is_set():
+                    self._live.session.input.set_audio_enabled(True)
                     self._watch.start()
 
     async def _connect_with(self, staff: SavedPhone, words: HandOver, post: Callable[..., Awaitable[int | None]]) -> bool:
@@ -342,6 +344,9 @@ class PhoneLine:
             await self._hang_up(self._settings, self._ctx.room.name, STAFF_IDENTITY)
         except Exception as exc:
             logger.error(f"The staff phone could not be hung up: {fault_text(exc)}")
+
+    def _away(self) -> bool:
+        return self._handing_over
 
     def _late_staff(self, participant: Any) -> None:
         """A request to LiveKit that broke off here may ring on there: whoever picks up then is hung up."""
@@ -427,8 +432,7 @@ class PhoneLine:
                      opening_sound: Any = None, ringing: bool = False) -> tuple[LiveSession, LineWatch]:
         """The session on this call, linked to this phone; it says nothing until the channel is up."""
         live = wire(self._ctx, call, self._settings, self._parts, delete_room=self.hang_up_phone,
-                    machine=lambda: self._handing_over or watch.machine(),
-                    opening_sound=opening_sound)
+                    machine=watch.machine, away=self._away, opening_sound=opening_sound)
         self._call, self._live, self._watch = call, live, watch
         live.bridge.answered = not ringing
         watch.attach(live)

@@ -78,6 +78,7 @@ class SessionBridge:
         self._session: Any = None
         self._tasks: set[asyncio.Task] = set()
         self._unavailable = False
+        self.away: Callable[[], bool] = lambda: False  # the agent is out of the conversation (JobAgent)
         self.answered = True  # False: a phone that still rings; its session ends without a report
 
     def attach(self, session: Any) -> None:
@@ -148,6 +149,9 @@ class SessionBridge:
 
     def _on_error(self, ev: Any) -> None:
         error = ev.error
+        if self.away():
+            logger.warning(f"An error while the agent is out of the conversation: {type(error).__name__}")
+            return
         if isinstance(error, llm.LLMError) and not error.recoverable and not self._unavailable:
             self._unavailable = True
             logger.error(f"The LLM failed for good; saying the unavailable line and ending the call: {error.error!r}")

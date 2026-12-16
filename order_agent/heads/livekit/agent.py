@@ -88,13 +88,21 @@ def _content(chunk: Any) -> str:
     return ""
 
 
+async def _nothing() -> AsyncIterator[Any]:
+    return
+    yield
+
+
 class JobAgent(Agent):
-    """``machine``: says whether the far end turned out to be a machine (a voicemail): its words get no reply."""
+    """``machine``: says whether the far end turned out to be a machine (a voicemail): its words get no reply.
+    ``away``: says whether the agent is out of the conversation (it connects the caller with a person): what is said
+    meanwhile is not for it, so it is neither kept nor sent to the LLM."""
 
     def __init__(self, call: CallSession, *, acknowledge: bool = True,
-                 machine: Callable[[], bool] | None = None) -> None:
+                 machine: Callable[[], bool] | None = None, away: Callable[[], bool] | None = None) -> None:
         self._call = call
         self._far_end_is_a_machine = machine or (lambda: False)
+        self._away = away or (lambda: False)
         self._acknowledge = acknowledge
         self._job_tools = JobTools(call, on_call=self._on_tool_call, ready=self._tool_ready)
         super().__init__(instructions=call.instructions, tools=list(self._job_tools.tools))
@@ -130,6 +138,8 @@ class JobAgent(Agent):
         """The caller's turn, before its reply. While a goodbye is ending the call: "bye" needs no reply, and any other
         words are answered, so the call goes on and the goodbye lines may be said again."""
         text = new_message.text_content or ""
+        if self._away():
+            raise StopResponse
         if self._far_end_is_a_machine():
             self._call.add_line("restaurant", text)  # as below: LiveKit does not add it
             raise StopResponse
@@ -218,6 +228,8 @@ class JobAgent(Agent):
     # --- spoken text
 
     def llm_node(self, chat_ctx: llm.ChatContext, tools: list[llm.Tool], model_settings: ModelSettings):
+        if self._away():  # LiveKit asks ahead for words that were on their way when it left
+            return _nothing()
         self._step_calls, self._step_spoke = [], False
         self._sync_tools(tools)
         return self.timed_stream(chat_ctx, Agent.default.llm_node(self, chat_ctx, tools, model_settings))
@@ -303,6 +315,7 @@ class JobAgent(Agent):
             yield FlushSentinel()
 
 
-def build_agent(call: CallSession, settings: Settings, machine: Callable[[], bool] | None = None) -> JobAgent:
+def build_agent(call: CallSession, settings: Settings, machine: Callable[[], bool] | None = None,
+                away: Callable[[], bool] | None = None) -> JobAgent:
     """The call's agent; the "Okay." follows ORDER_AGENT_ACK as on the Pipecat head (on unless set to off)."""
-    return JobAgent(call, acknowledge=settings.acknowledge == "on", machine=machine)
+    return JobAgent(call, acknowledge=settings.acknowledge == "on", machine=machine, away=away)
