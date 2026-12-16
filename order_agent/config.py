@@ -53,6 +53,12 @@ class Settings(BaseModel):
     phone_retry_secs: int = Field(default=30, ge=0, le=600)  # the wait between two attempts
     phone_ring_secs: int = Field(default=30, ge=1, le=80)  # how long one attempt rings
 
+    # The help line customers phone (spec 012 US3), set up by `python -m order_agent.heads.livekit.phone setup-line`:
+    # what they dial at LiveKit's SIP address, and the login their phone needs.
+    line_name: str | None = None
+    line_user: str | None = None
+    line_password: str | None = Field(default=None, repr=False)
+
     @property
     def livekit_configured(self) -> bool:
         """True when the LiveKit URL, key and secret are all set (else the LiveKit head answers 503)."""
@@ -100,6 +106,9 @@ def load_settings() -> Settings:
         "phone_attempts": os.getenv("ORDER_AGENT_PHONE_ATTEMPTS"),
         "phone_retry_secs": os.getenv("ORDER_AGENT_PHONE_RETRY_SECS"),
         "phone_ring_secs": os.getenv("ORDER_AGENT_PHONE_RING_SECS"),
+        "line_name": os.getenv("ORDER_AGENT_LINE_NAME"),
+        "line_user": os.getenv("ORDER_AGENT_LINE_USER"),
+        "line_password": os.getenv("ORDER_AGENT_LINE_PASSWORD"),
     }
     return Settings(**{k: v for k, v in values.items() if v})
 

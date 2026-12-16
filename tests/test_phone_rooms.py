@@ -3,7 +3,9 @@
 from livekit import api
 
 from livekit_web_fakes import FakeLiveKitApi
+from order_agent.config import Settings
 from order_agent.heads.livekit.phone import rooms
+from order_agent.heads.livekit.phone.rooms import incoming_call_id, incoming_room_prefix
 
 
 async def test_gone_is_gone_also_when_there_was_no_room():
@@ -29,3 +31,12 @@ async def test_the_agent_tries_a_few_times(monkeypatch):
     await rooms.free_room(type("S", (), {"livekit_url": "", "livekit_api_key": "", "livekit_api_secret": ""}), "r",
                           sleep=sleep)
     assert len(lk.calls("delete_room")) == 3 and lk.closed == 1
+
+
+def test_an_incoming_call_is_known_by_its_room_without_naming_it():
+    """The agent's two processes and the web app all get the same id from the room, and records never hold its name."""
+    settings = Settings(livekit_name="order-agent-test")
+    room = f"{incoming_room_prefix(settings)}_helpline_abc123"
+    assert incoming_call_id(room) == incoming_call_id(room) != incoming_call_id(room + "4")
+    assert len(incoming_call_id(room)) == 36 and "helpline" not in incoming_call_id(room)
+    assert incoming_room_prefix(Settings()) != incoming_room_prefix(settings)

@@ -125,11 +125,12 @@ def test_settings_repr_hides_livekit_secret_and_token(monkeypatch):
 _PHONE_VARS = ("ORDER_AGENT_LIVEKIT_NAME", "ORDER_AGENT_PHONES", "ORDER_AGENT_SIP_HOST", "ORDER_AGENT_SIP_USER",
                "ORDER_AGENT_SIP_PASSWORD", "ORDER_AGENT_SIP_FROM", "ORDER_AGENT_PHONE_ATTEMPTS",
                "ORDER_AGENT_PHONE_RETRY_SECS", "ORDER_AGENT_PHONE_RING_SECS")
+_LINE_VARS = ("ORDER_AGENT_LINE_NAME", "ORDER_AGENT_LINE_USER", "ORDER_AGENT_LINE_PASSWORD")
 
 
 def _no_phone_env(monkeypatch):
     _no_livekit_env(monkeypatch)
-    for name in _PHONE_VARS:
+    for name in (*_PHONE_VARS, *_LINE_VARS):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -152,6 +153,17 @@ def test_phone_settings_read_from_env_and_the_password_is_hidden(monkeypatch):
         "order-agent-test", "other.yaml", "sip.example.com", "agent", "+15550100")
     assert s.sip_password == "very-secret-phone" and "very-secret-phone" not in repr(s)
     assert (s.phone_attempts, s.phone_retry_secs, s.phone_ring_secs) == (2, 5, 12)
+
+
+def test_help_line_settings_and_its_hidden_password(monkeypatch):
+    _no_phone_env(monkeypatch)
+    s = load_settings()
+    assert (s.line_name, s.line_user, s.line_password) == (None, None, None)
+    for name, value in zip(_LINE_VARS, ("helpline", "caller", "very-secret-line")):
+        monkeypatch.setenv(name, value)
+    s = load_settings()
+    assert (s.line_name, s.line_user, s.line_password) == ("helpline", "caller", "very-secret-line")
+    assert "very-secret-line" not in repr(s)
 
 
 def test_phone_attempts_are_never_more_than_three():

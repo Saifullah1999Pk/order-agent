@@ -1,8 +1,10 @@
-"""Deleting a call's room: the only sure way to take a phone off the line (spec 012 FR-010)."""
+"""A phone call's room: deleting it, the only sure way to take a phone off the line (spec 012 FR-010), and the call id of
+an incoming call, whose room LiveKit names."""
 
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -13,6 +15,15 @@ from order_agent.config import Settings
 
 DELETE_SECS = 5.0  # LiveKit has this long to answer one try
 FREE_TRIES = 3
+
+
+def incoming_room_prefix(settings: Settings) -> str:
+    return f"{settings.livekit_name}-phone-in"
+
+
+def incoming_call_id(room: str) -> str:
+    """The same id in every process, from the room's name alone."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"order-agent-phone-in:{room}"))
 
 
 async def delete_room(lk: Any, room: str) -> bool:
