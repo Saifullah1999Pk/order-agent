@@ -12,9 +12,10 @@ import re
 from collections.abc import Callable, Mapping
 from datetime import datetime
 
-from order_agent.controller.tools import ToolOutcome
+from order_agent.controller.job import HandOver, ReachPerson
+from order_agent.controller.tools import HAND_OVER, ToolOutcome
 from order_agent.controller.toolspecs import ToolSpec
-from order_agent.jobs.help_line.report import ANSWERED, WHOLE_MENU, Lookup
+from order_agent.jobs.help_line.report import ANSWERED, HANDED_OVER, WHOLE_MENU, Lookup
 from order_agent.model.menu_lookup import MenuLookup, lookup
 from order_agent.model.restaurant import Restaurant
 
@@ -43,7 +44,21 @@ END_CALL_SPEC = ToolSpec(
     properties={"reason": {"type": "string", "description": "Why the call ends, in a few words."}},
     required=["reason"],
 )
+HAND_OVER_SPEC = ToolSpec(
+    name=HAND_OVER,
+    description=(
+        "Connect the caller with a person. Only when they ask for one, or when you could not help them twice in a row. Say "
+        "nothing before it: the caller is told that they are being connected. The result says if nobody was free."
+    ),
+    properties={},
+    required=[],
+)
 TOOL_SPECS = (LOOKUP_MENU_SPEC, END_CALL_SPEC)
+MAX_HAND_OVERS = 2  # tries per call
+WAIT_LINE = "One moment please, I'll connect you to a person."
+INTRODUCTION = "Hello, I have a customer on the line who {wish}, so I'll leave the two of you to talk."
+ASKS_FOR_A_PERSON = "would like to speak to a person"
+MAX_QUOTE = 120  # characters of the caller's question
 
 _GOODBYE = re.compile(
     r"\b(?:good\s*-?\s*bye|bye(?:\s*-?\s*bye)?|(?:allah|khuda)\s+hafiz|that'?s\s+all|that\s+is\s+all|that'?s\s+it|"
@@ -68,6 +83,16 @@ _OWN_GOODBYE = re.compile(r"\b(?:good\s*-?\s*bye|bye|(?:allah|khuda)\s+hafiz)\b"
 def is_agents_goodbye(text: str) -> bool:
     """Whether the agent's words say goodbye; not a question about one ("before we say goodbye?")."""
     return bool(_OWN_GOODBYE.search(text)) and "?" not in text
+
+
+_PERSON = re.compile(r"\b(?:person|human|someone|somebody|manager|staff|agent|operator|representative|real\s+people)\b", re.I)
+
+
+def introduction(lines: list[str]) -> str:
+    """What the person is told, from what the caller said: the last question that was not about getting a person."""
+    asked = next((line.strip() for line in reversed(lines)
+                  if _QUESTION.search(line) and not _PERSON.search(line) and len(line) <= MAX_QUOTE), None)
+    return INTRODUCTION.format(wish=f'asked: "{asked}"' if asked else ASKS_FOR_A_PERSON)
 
 
 def _rs(amount) -> str:
@@ -105,7 +130,8 @@ def _message(found: MenuLookup) -> str:
 
 
 class HelpLineTools:
-    def __init__(self, restaurant: Restaurant, *, clock: Callable[[], datetime] = datetime.now) -> None:
+    def __init__(self, restaurant: Restaurant, *, clock: Callable[[], datetime] = datetime.now,
+                 reach_person: ReachPerson | None = None) -> None:
         self.restaurant = restaurant
         self.lookups: list[Lookup] = []
         self.closing_line = CLOSING_LINE.format(name=restaurant.name)
@@ -114,11 +140,19 @@ class HelpLineTools:
         self.ended = False
         self._closing_asked = False  # end_call was refused once for this goodbye
         self._clock = clock
+        self._reach_person = reach_person
+        self._hand_overs = 0
+        self._lines: list[str] = []  # the caller's
 
     def heard(self, text: str) -> None:
         """Decided from the caller's latest line only: a question after a goodbye takes it back."""
         self.goodbye_heard = says_goodbye(text)
         self.closing_said = self._closing_asked = False
+        self._lines.append(text)
+
+    @property
+    def can_hand_over(self) -> bool:
+        return self._reach_person is not None and self._hand_overs < MAX_HAND_OVERS
 
     async def dispatch(self, tool: str, arguments: Mapping | None) -> ToolOutcome:
         try:
@@ -126,9 +160,25 @@ class HelpLineTools:
                 return self._lookup(arguments)
             if tool == "end_call":
                 return self._end_call(arguments)
+            if tool == HAND_OVER and self._reach_person is not None:
+                return await self._hand_over()
         except Exception as exc:  # noqa: BLE001 - never raise into the head
             return ToolOutcome(ok=False, message=f"Refused: {tool} could not be run ({type(exc).__name__}).")
         return ToolOutcome(ok=False, message=f"Refused: there is no tool called {tool!r}. Use lookup_menu or end_call.")
+
+    async def _hand_over(self) -> ToolOutcome:
+        if self.ended:
+            return ToolOutcome(ok=False, message="Refused: the call has already ended.", run_llm=False)
+        nobody = ("Nobody is free to talk right now. Tell the caller so, and that they can call again later; then offer to go "
+                  "on helping with the menu.")
+        if not self.can_hand_over:
+            return ToolOutcome(ok=False, message=f"Refused: you have tried that {MAX_HAND_OVERS} times. {nobody}")
+        self._hand_overs += 1
+        if not await self._reach_person(HandOver(WAIT_LINE, introduction(self._lines))):
+            return ToolOutcome(ok=False, message=nobody)
+        self.ended = True
+        return ToolOutcome(ok=True, message="The caller is talking to a person now. Say nothing more.", run_llm=False,
+                           ended=True, end=(HANDED_OVER, "the caller was connected with a person"))
 
     @staticmethod
     def _text(arguments: Mapping | None, name: str) -> str | None:

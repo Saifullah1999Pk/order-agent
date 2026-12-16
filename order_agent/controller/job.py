@@ -9,7 +9,7 @@ the data-model table (``said(spoken=)``, ``caller_turn_started``, ``llm_turn_sta
 the restaurant job already listened to inside CallController; they keep its behaviour identical after the split.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, Protocol
@@ -37,6 +37,19 @@ class OnceLine:
 
     text: str
     on_said: Callable[[], bool | None] | None = None
+
+
+@dataclass(frozen=True)
+class HandOver:
+    """What is said while a head connects the caller with a person. The caller hears both lines."""
+
+    wait: str  # to the caller, before anybody is asked
+    introduction: str  # to the person, once they are there
+
+
+# How a head that can do it reaches a person for a job: True once the two are connected and the agent has introduced the
+# caller (the call then goes on without the agent), False when nobody was free. It decides who that is.
+ReachPerson = Callable[[HandOver], Awaitable[bool]]
 
 
 class Job(Protocol):

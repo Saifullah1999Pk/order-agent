@@ -14,8 +14,10 @@ from order_agent.model.report import TranscriptLine
 
 ANSWERED = "answered"
 DROPPED = "call_dropped"
+HANDED_OVER = "handed_over"
 WHOLE_MENU = "whole menu"  # Lookup.item when the caller asked what is on the menu
-TITLES = {ANSWERED: "Questions answered", DROPPED: "The call ended early"}
+TITLES = {ANSWERED: "Questions answered", DROPPED: "The call ended early",
+          HANDED_OVER: "Handed over to a person"}
 
 
 class Lookup(BaseModel):
@@ -37,7 +39,7 @@ class HelpLineTranscriptLine(BaseModel):
 
 
 class HelpLineReport(BaseModel):
-    outcome: Literal["answered", "call_dropped"]
+    outcome: Literal["answered", "call_dropped", "handed_over"]
     reason: str
     restaurant_id: str
     lookups: list[Lookup]
@@ -77,7 +79,8 @@ def summarise(report: HelpLineReport, restaurant_name: str) -> str:
         else f"{lk.item} ({_rs(lk.price_pkr)})" if lk.price_pkr is not None else _found_name(lk)
         for lk in report.lookups
     )
-    how = "the caller said goodbye" if report.outcome == ANSWERED else "the caller hung up first"
+    how = {ANSWERED: "the caller said goodbye", HANDED_OVER: "the caller was connected with a person"}.get(
+        report.outcome, "the caller hung up first")
     text = f"The help-line call for {restaurant_name} ended ({report.outcome}): {how}. "
     text += f"Looked up {len(report.lookups)} thing(s): {asked}." if report.lookups else "Nothing was looked up."
     if report.blocked_sentences:
