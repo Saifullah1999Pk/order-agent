@@ -87,13 +87,17 @@ posts, with the number of the try in `attempt`:
 | status | when | result, detail |
 |---|---|---|
 | `staff_dialling` | before the staff phone is rung; only a 200 allows it | detail: the saved phone's id; 400 if it is not a staff phone |
-| `staff_finished` | nobody was free; the customer is still with the agent | `busy`, `declined`, `no_answer` (detail `silent`, `left`, or a code), `voicemail`, `fault` |
+| `staff_finished` | nobody was connected; the customer is still with the agent, or has gone (detail `cancelled`). It takes back a `handed_over` whose answer got lost | `busy`, `declined`, `no_answer` (detail `silent`, `left`, `cancelled`, or a code), `voicemail`, `fault` |
 | `handed_over` | somebody is there and has heard who is waiting | `answered`; posted until the answer is 200 |
 
 1. The staff phone joins the customer's room as `staff` and rings for at most 25 s. Whoever picks up has 10 s for a first
-   word; a machine or a silent line is hung up alone, the customer stays.
-2. From the 200 to `handed_over` on, **the web app owns the call**. The agent writes its report (outcome `handed_over`), posts
-   call-end, which only adds the report to the record, and leaves **without deleting the room**.
+   word. Unless the call is handed over, the staff phone is always hung up, alone, whatever went wrong; the customer stays.
+   Nothing is dialled once the customer has left.
+   While this runs the agent does not listen to the customer, and nothing that is said goes to the LLM or the transcript.
+2. After the 200 to `handed_over` the agent writes its report, posts call-end with the outcome `handed_over`, which only adds
+   the report to the record, and leaves **without deleting the room**. From that call-end on, or once the agent has not checked
+   in for 20 s, **the web app owns the call**. A call-end with another outcome means that the agent never heard the 200: it ends
+   the call as usual.
 3. The web app asks LiveKit every 5 s and ends the call when fewer than two phones are in the room. The 30-minute limit from
    the call's start holds, the slot is kept until the room is gone, and a restart ends the call like any other left open.
 4. If the customer hangs up while the staff phone rings, the agent deletes the room at once.

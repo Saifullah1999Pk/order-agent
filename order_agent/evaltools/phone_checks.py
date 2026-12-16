@@ -19,7 +19,8 @@ TALK_TOLERANCE_SECS = 10.0  # our time runs until the agent has closed the call,
 SILENT_SECS = 0.2  # a click on the line is not speech
 _AS_THE_ROBOT_SAW_IT = {"answered": "answered", "voicemail": "answered", "busy": "busy", "declined": "declined",
                         "no_answer": "cancelled"}
-_ENDED_BY = {"hang-up": "robot", "person": "robot", "person-hang-up": "robot", "voicemail": "far_end"}  # an order: the agent hangs up after its goodbye
+_ENDED_BY = {"hang-up": "robot", "person": "robot", "person-hang-up": "robot",
+             "person-early-hang-up": "robot", "voicemail": "far_end"}  # an order: the agent hangs up after its goodbye
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,7 @@ INCOMING = {  # by case; wrong-password never reaches us
     "silent": Expected(("answered",), "silence", "call_dropped"),
     "person": Expected(("answered",), "handed_over", "handed_over"),
     "person-nobody": Expected(("answered",), "completed", "answered"),
+    "person-early-hang-up": Expected(("answered",), "dropped", "call_dropped"),
     "person-hang-up": Expected(("answered",), "dropped", "call_dropped"),
 }
 STAFF_STOPS_SECS = 5.0  # after the customer has hung up, their phone must not ring on
@@ -226,6 +228,12 @@ def _staff_problems(seen: dict, record: dict, staff_log: list[dict], hear: Calla
     if record["handed_over"] != (case == "person"):
         problems.append(f"handed over: {record['handed_over']}")
     rang = [e for e in staff_log if seen["started_at"] <= e["started_at"] <= seen["ended_at"]]
+    if case == "person-early-hang-up":
+        if rang:
+            problems.append("the staff phone rang for a caller who had left")
+        if any((a["result"], a["detail"]) != ("no_answer", "cancelled") for a in record["staff_attempts"]):
+            problems.append("our record has a staff attempt that was not cancelled")
+        return problems
     ours = [a["result"] for a in record["staff_attempts"]]
     if not rang or len(rang) != len(ours):
         return [*problems, f"we rang the staff {len(ours)} times, their phone saw {len(rang)} calls"]

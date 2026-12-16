@@ -100,9 +100,10 @@ CALLS = {case.name: case for case in (
                                  hang_up_in_turn=7)),
     Case("person-nobody", script=Script(lines=(ASK_FOR_A_PERSON, "", "How much is the malai boti?", "Thanks, bye."),
                                         patience=35.0)),  # longer than staff phones ring
+    Case("person-early-hang-up", script=Script(lines=(ASK_FOR_A_PERSON,), hang_up_in_turn=2)),  # in "One moment please"
     Case("person-hang-up", script=Script(lines=(ASK_FOR_A_PERSON, ""), hang_up_in_turn=3)),
 )}
-NEED_STAFF = ("person", "person-nobody", "person-hang-up")
+NEED_STAFF = ("person", "person-nobody", "person-early-hang-up", "person-hang-up")
 
 
 def case_of(user: str, base: str) -> Case | None:

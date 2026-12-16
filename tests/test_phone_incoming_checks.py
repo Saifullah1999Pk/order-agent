@@ -241,3 +241,15 @@ def test_the_command_takes_the_staff_phones_log_as_well(tmp_path, monkeypatch, c
     write_wav(tmp_path / "heard" / "staff.wav", np.full(8000, 5000, np.int16))
     argv += ["--staff-log", str(tmp_path / "robot.jsonl"), "--staff-sound", str(tmp_path / "heard")]
     assert phone_tests.main(argv, settings=settings, sleep=lambda _s: None) == 0, capsys.readouterr().out
+
+
+def test_no_staff_phone_rings_for_a_caller_who_changed_their_mind():
+    """Review I1."""
+    seen = _entry("person-early-hang-up", "answered", ended_by="robot")
+    record = _handed(_record("answered", "dropped", "call_dropped", report="drop.json"))
+    assert _check_staff((seen, record, [])) == []
+    noted = _handed(record, "no_answer")
+    noted["staff_attempts"][0]["detail"] = "cancelled"
+    assert _check_staff((seen, noted, [])) == []  # they left while the web app was asked: nothing was dialled
+    assert _check_staff((seen, record, [_staff("staff", "cancelled", 12, 1)]))
+    assert _check_staff((seen, _handed(record, "busy"), []))

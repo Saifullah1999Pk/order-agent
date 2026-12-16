@@ -248,3 +248,17 @@ async def test_a_caller_who_gives_up_while_staff_ring(tmp_path, robot):
         assert "BYE" in line.methods()
     (entry,) = _log(tmp_path)
     assert entry["lines_said"] == [CALLS["person-hang-up"].script.lines[0]] and entry["ended_by"] == "robot"
+
+
+async def test_a_caller_who_changes_their_mind_during_one_moment_please(tmp_path, robot):
+    async with SipLine() as line:
+        calls = asyncio.ensure_future(robot(line).run(["person-early-hang-up"]))
+        await line.until(lambda: line.media)
+        await line.speak(0.3)
+        await asyncio.sleep(0.6)
+        speaking = asyncio.ensure_future(line.speak(3))  # "One moment please"
+        await calls
+        assert not speaking.done()
+        speaking.cancel()
+    (entry,) = _log(tmp_path)
+    assert entry["lines_said"] == [CALLS["person"].script.lines[0]] and entry["ended_by"] == "robot"
