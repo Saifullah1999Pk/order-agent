@@ -242,8 +242,8 @@ class PhoneLine:
                      answered: Callable[[], object]) -> None:
         """Pick up a customer's call and start the conversation. LiveKit answers the phone because the session brings sound
         into the room; nothing is said before it has, and ``answered`` is called then. A caller who leaves before that, or
-        whose phone never stops ringing, was not answered: there is no conversation and no report. The greeting's sound is made while the phone still rings, since
-        nobody waits in silence for a fixed sentence."""
+        whose phone never stops ringing, was not answered: there is no conversation and no report. The greeting's sound is
+        made while the phone still rings, since nobody waits in silence for a fixed sentence."""
         self._customer = identity
         hung_up = self._end_with(identity)
         opening = call.job.opening

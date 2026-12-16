@@ -65,7 +65,7 @@ posts, closed at call-end. Open records found at start-up are closed as `fault`.
 app for the slot (`/internal/livekit/phone-in`); refused means the room is deleted (486). The help line gets an opening
 line on the phone only. `python -m order_agent.heads.livekit.phone setup-line | remove-line` manages the trunk and rule.
 
-**Handover**: a `hand_over` tool on the help-line job, offered only when the head provides the hook and a staff phone is
+**Handover** (details in contracts/phone-call.md): a `hand_over` tool on the help-line job, offered only when the head provides the hook and a staff phone is
 saved. Code dials staff; answered: one line to staff, then the agent leaves and the web app keeps the slot until the
 room is empty. Not answered: the tool's refusal tells the agent to say so and carry on.
 

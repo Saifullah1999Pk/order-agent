@@ -5,7 +5,8 @@ An incoming call names our line and has one attempt: it rings, and is answered, 
 
 A handover adds the staff phone and its attempts; from the moment both are connected ``handed_over`` is true.
 
-how_ended: completed, handed_over (the two talked until one of them hung up), dropped (the far end hung up, or the job gave up without an ending), silence, voicemail,
+how_ended: completed, handed_over (the two talked until one of them hung up), dropped (the far end hung up, or the job gave
+up without an ending), silence, voicemail,
 not_answered, cancelled (the tester stopped it), time_limit or fault.
 """
 

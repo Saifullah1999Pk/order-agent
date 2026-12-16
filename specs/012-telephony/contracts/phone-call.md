@@ -74,18 +74,40 @@ has the same one; no record and no log line of ours holds the room's name.
 
 From then on it is a phone call like the others: `phone-status` with attempt 1 (`alive`, `answered`, `finished` with
 `no_answer`, `fault`, or `answered` and detail `silence`), call-end, the check-ins, and the line taken down the same way. The
-agent joins the room only when it can speak; LiveKit answers the phone when the agent's sound is there, and the greeting
-starts once the phone's `sip.callStatus` is `active`.
+agent joins the room only when it can speak, and makes the greeting's sound before that. LiveKit answers the phone when the
+agent's sound is there; the greeting starts once the phone's `sip.callStatus` is `active`, without an LLM request. A caller
+who leaves before that was not answered.
+
+### Handing over to a person
+
+Offered to the job only on a customer's call, and only when `phones.yaml` has a staff phone; the first one is rung. The job
+gives two lines (controller/job.py `HandOver`) and gets yes or no; the LLM sees no name and no address. More `phone-status`
+posts, with the number of the try in `attempt`:
+
+| status | when | result, detail |
+|---|---|---|
+| `staff_dialling` | before the staff phone is rung; only a 200 allows it | detail: the saved phone's id; 400 if it is not a staff phone |
+| `staff_finished` | nobody was free; the customer is still with the agent | `busy`, `declined`, `no_answer` (detail `silent`, `left`, or a code), `voicemail`, `fault` |
+| `handed_over` | somebody is there and has heard who is waiting | `answered`; posted until the answer is 200 |
+
+1. The staff phone joins the customer's room as `staff` and rings for at most 25 s. Whoever picks up has 10 s for a first
+   word; a machine or a silent line is hung up alone, the customer stays.
+2. From the 200 to `handed_over` on, **the web app owns the call**. The agent writes its report (outcome `handed_over`), posts
+   call-end, which only adds the report to the record, and leaves **without deleting the room**.
+3. The web app asks LiveKit every 5 s and ends the call when fewer than two phones are in the room. The 30-minute limit from
+   the call's start holds, the slot is kept until the room is gone, and a restart ends the call like any other left open.
+4. If the customer hangs up while the staff phone rings, the agent deletes the room at once.
 
 ## The record: `reports/phone/<UTC start>-<call id>.json`
 
 `call_id, direction, phone {id, name}, job_id, choice_id, attempts_allowed, started_at, state (open|finished), step,
-attempts [{number, started_at, answered_at, ended_at, result, detail}], result, how_ended, talk_secs, handed_over, outcome,
+attempts [{number, started_at, answered_at, ended_at, result, detail}], result, how_ended, talk_secs, handed_over, staff {id, name}, staff_attempts [as attempts], outcome,
 report, ended_at`
 
 - `direction`: `outgoing` or `incoming`. An incoming call has `phone` `{"id": "line", "name": "Help line"}` and one attempt,
   which starts when it rings; `not_answered` with result `busy`, or `no_answer` when the caller gave up.
 - An attempt's `result`: `answered`, `busy`, `no_answer`, `declined`, `voicemail`, `fault`. The call's: the last attempt's,
   or `cancelled`, or `fault` when the call broke off.
-- `how_ended`: `completed`, `dropped`, `silence`, `voicemail`, `not_answered`, `cancelled`, `time_limit`, `fault`.
+- `handed_over`: true from the moment both were connected; `talk_secs` then runs to the end of their call.
+- `how_ended`: `completed`, `handed_over`, `dropped`, `silence`, `voicemail`, `not_answered`, `cancelled`, `time_limit`, `fault`.
 - `outcome` and `report` are the conversation's own; `no_report` when nobody answered.

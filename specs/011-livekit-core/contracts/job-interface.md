@@ -52,3 +52,7 @@ LiveKit: no reply (speech or tool calls) leaves while the caller is speaking or 
 3. `dispatch` never raises; an unknown tool is a refusal.
 4. Once-lines are reported once; an ignored line (`on_said` → `False`) may be said again.
 5. `job.spoken_text()` returning `""` means the sentence is neither spoken nor in the transcript nor in the context.
+
+Added by spec 012: `Opening.line` (the opening's exact words; a head whose hooks have `say_line` says them without the LLM),
+`Job.silence_line` (said before a line with nobody on it is hung up), and `ReachPerson`/`HandOver`, which a job may get through
+the settings view as `reach_person` to connect the caller with a person.

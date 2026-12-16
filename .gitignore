@@ -11,3 +11,4 @@ phones.yaml
 /robot*.jsonl
 /caller*.jsonl
 /heard/
+/staff-heard/

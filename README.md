@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 2596 passing |
+| Unit tests | 2714 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -137,6 +137,8 @@ uv run python -m order_agent.heads.livekit.phone setup-line    # makes the line,
 uv run python -m order_agent.heads.livekit.phone remove-line
 ```
 
+**Handing over to a person.** When `phones.yaml` has a phone with `purpose: staff`, a customer can ask for a person. The agent rings the first staff phone into the call, waits until somebody speaks, says in one sentence who is waiting, and leaves the two talking; the call ends when either hangs up. If staff are busy, do not answer or say nothing, the agent tells the customer that nobody is free and goes on helping. It tries at most twice per call.
+
 The line belongs to the agent named in `ORDER_AGENT_LIVEKIT_NAME`; a test line needs its own line name as well.
 
 **Automated phone tests.** A robot phone plays the restaurant from a script with only one possible order, so no person and no language model is needed on that side, and the right total is known beforehand. It also plays busy, declined, never answers, busy once, voicemail and hanging up mid-call.
@@ -167,7 +169,16 @@ uv run python -m order_agent.evaltools.robot_phone.caller --domain <project>.sip
 uv run python phone_tests.py incoming --robot-log caller.jsonl --sound heard
 ```
 
-The check compares the robot's log with the records and reports, and has Whisper write down what the robot heard.
+The check compares the robot's log with the records and reports, has Whisper write down what the robot heard, and measures the wait for the greeting.
+
+Handing over needs both robots at once, on ports of their own, and a staff phone that does what the case needs: `phone_tests.py phones --robot 203.0.113.5:5070 --staff staff` (or `staff-busy`, `staff-no-answer`, `staff-silent`) rewrites `phones.robot.yaml`, which the agent reads on every call.
+
+```bash
+uv run python -m order_agent.evaltools.robot_phone --public-ip 203.0.113.5 --log robot.jsonl --keep-sound staff-heard --minutes 10
+uv run python -m order_agent.evaltools.robot_phone.caller ... --port 5074 --media-port 5084 --cases person   # with staff
+#   person-nobody with staff-busy, staff-no-answer or staff-silent; person-hang-up with staff-no-answer
+uv run python phone_tests.py incoming --robot-log caller.jsonl --sound heard --staff-log robot.jsonl --staff-sound staff-heard
+```
 
 ### Restaurants
 
@@ -372,9 +383,11 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/livekit/phone/phones.py` | LiveKit head, phone | The saved phones (`phones.yaml`), checked when read; only id and name go anywhere else |
 | `order_agent/heads/livekit/phone/results.py` | LiveKit head, phone | LiveKit's dialling errors as attempt results (busy, no answer, declined, fault), and which ones are tried again |
 | `order_agent/heads/livekit/phone/dialer.py` | LiveKit head, phone | Dials a saved phone: attempts, waits, ringing limit, status posts to the web app, cancelling |
-| `order_agent/heads/livekit/phone/live.py` | LiveKit head, phone | The phone call on the live room, either way: the session is linked to the phone, and a voicemail or two minutes without words end it |
+| `order_agent/heads/livekit/phone/live.py` | LiveKit head, phone | The phone call on the live room, either way: the session is linked to the phone, and a voicemail or two minutes without words end it; handing a customer over to a person |
 | `order_agent/heads/livekit/phone/line.py` | LiveKit head, phone | The help line's number on LiveKit: a trunk with a password and a rule that sends its calls to our agent |
 | `order_agent/heads/livekit/phone/__main__.py` | LiveKit head, phone | `setup-line` and `remove-line` |
+| `order_agent/heads/livekit/phone/first_words.py` | LiveKit head, phone | Who picked up the staff phone: a person, a machine or nobody, from the first words |
+| `order_agent/heads/livekit/phone/logs.py` | LiveKit head, phone | Takes the caller's number and its hash out of LiveKit's own log lines |
 | `order_agent/heads/livekit/phone/voicemail.py` | LiveKit head, phone | Recognises a voicemail greeting by its wording |
 | `order_agent/heads/livekit/phone/rooms.py` | LiveKit head, phone | Deletes a call's room, the only sure way to take a phone off the line, and gives an incoming call its id |
 | `order_agent/heads/livekit/phone/records.py` | LiveKit head, phone (web app side) | One JSON record per phone call in `reports/phone/`, always closed, names only |
