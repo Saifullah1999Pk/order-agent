@@ -21,8 +21,8 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
   closing doesn't end the call
 - [x] T008 `server.py`: dial before the session, start it on answer, link it to the phone participant; failed calls end
   without a conversation report (FR-001, FR-003, FR-010)
-- [ ] T009 `phone/voicemail.py` and its use in the call; nothing about the order is said (FR-006)
-- [ ] T010 The silence limit on phone calls
+- [x] T009 `phone/voicemail.py` and its use in the call; nothing about the order is said (FR-006)
+- [x] T010 The silence limit on phone calls
 - [ ] T011 Page: "Call by phone" with the saved phones, live status and attempt number, Cancel, transcript and result
   card as watcher; no microphone asked for (US1). Browser calls unchanged (FR-015)
 - [ ] T012 Robot phone, answering side: answer with a script, busy, declined, no answer, busy then answer, voicemail,

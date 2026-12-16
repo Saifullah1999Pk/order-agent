@@ -13,14 +13,18 @@ from livekit.agents.voice import room_io
 from loguru import logger
 
 from order_agent.config import Settings
+from order_agent.controller.nudge import NudgeScheduler
 from order_agent.controller.session import CallSession
-from order_agent.heads.livekit.live_session import LiveParts, prepare, wire
+from order_agent.heads.livekit.live_session import LiveParts, LiveSession, prepare, wire
 from order_agent.heads.livekit.phone import dialer
 from order_agent.heads.livekit.phone.dialer import PHONE_IDENTITY
 from order_agent.heads.livekit.phone.phones import SavedPhone
+from order_agent.heads.livekit.phone.results import ANSWERED, VOICEMAIL
+from order_agent.heads.livekit.phone.voicemail import VoicemailScreen
 
 CALL_STATUS = "sip.callStatus"  # LiveKit's attribute on a phone's participant: dialing, ringing, active, hangup
 PHONE_JOIN_SECS = 5.0  # an answered phone is in the room already, unless it hung up again
+SILENCE_SECS = 120.0  # no recognised words from the phone for this long (nobody there, hold music): the call ends
 LAST_WORDS_SECS = 0.7  # speech that was played here is still on its way to the phone
 
 
@@ -33,6 +37,65 @@ class Note(Protocol):
 def phone_room_options() -> room_io.RoomOptions:
     return room_io.RoomOptions(participant_identity=PHONE_IDENTITY, close_on_disconnect=True,
                                participant_kinds=[rtc.ParticipantKind.PARTICIPANT_KIND_SIP])
+
+
+class LineWatch:
+    """What only a phone call has to notice about the far end, from its recognised words: a voicemail (hang up without a
+    word, FR-006) and nobody speaking for a long time (say goodbye and hang up)."""
+
+    def __init__(self, call: CallSession, note: Note,
+                 *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+        self._call = call
+        self._note = note
+        self._screen = VoicemailScreen()
+        self._silence = NudgeScheduler(self._nobody_there, delay=SILENCE_SECS, sleep=sleep)
+        self._live: LiveSession | None = None
+        self._ending: asyncio.Task | None = None
+
+    def attach(self, live: LiveSession) -> None:
+        self._live = live
+
+    def start(self) -> None:
+        self._silence.schedule()
+
+    def stop(self) -> None:
+        self._silence.cancel()
+
+    def machine(self) -> bool:
+        """The far end is a voicemail: nothing it says is answered."""
+        return self._screen.found
+
+    def transcribed(self, ev: Any) -> None:
+        """LiveKit's user_input_transcribed event: it comes before the reply to the words is spoken."""
+        if not ev.is_final or not ev.transcript.strip():
+            return
+        if self._silence.pending:
+            self._silence.schedule()
+        if self._screen.heard(ev.transcript):
+            logger.info("A voicemail answered; hanging up without a message")
+            self.stop()
+            self._live.session.interrupt(force=True)
+            self._ending = asyncio.ensure_future(self._end("Voicemail answered; no message was left.", VOICEMAIL))
+
+    async def _nobody_there(self) -> None:
+        if self._call.finished:
+            return  # it is saying goodbye already
+        logger.warning(f"No words from the phone for {SILENCE_SECS:.0f} s; ending the call")
+        await self._end(f"Nobody spoke on the line for {SILENCE_SECS / 60:.0f} minutes.", ANSWERED, "silence",
+                        goodbye=self._call.job.unavailable_line)
+
+    async def _end(self, reason: str, result: str, detail: str = "", goodbye: str = "") -> None:
+        await self._note(result, detail)
+        if goodbye:
+            try:
+                self._live.session.say(goodbye, add_to_chat_ctx=False, allow_interruptions=False)
+            except RuntimeError:
+                logger.warning("The session is closing; no goodbye")
+        try:
+            await self._call.finish("call_dropped", reason)
+        except Exception:
+            logger.exception("Could not write the report; the call will still end")
+        await self._live.hooks.hangup()
 
 
 class PhoneLine:
@@ -85,10 +148,15 @@ class PhoneLine:
             if not hung_up:
                 self._ctx.shutdown(reason="the phone hung up")
             return
-        live = wire(self._ctx, call, self._settings, self._parts, delete_room=self.hang_up_phone)
+        watch = LineWatch(call, note)
+        live = wire(self._ctx, call, self._settings, self._parts, delete_room=self.hang_up_phone, machine=watch.machine)
+        watch.attach(live)
+        live.session.on("user_input_transcribed", watch.transcribed)
+        live.session.on("close", lambda _ev: watch.stop())
         await live.session.start(live.agent, room=room, room_options=phone_room_options())
         if not hung_up:
             live.bridge.channel_up()
+            watch.start()
 
     async def hang_up_phone(self) -> None:
         """Deleting the room hangs up the phone, once it has played what was said last."""

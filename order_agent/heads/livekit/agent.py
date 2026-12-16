@@ -89,8 +89,12 @@ def _content(chunk: Any) -> str:
 
 
 class JobAgent(Agent):
-    def __init__(self, call: CallSession, *, acknowledge: bool = True) -> None:
+    """``machine``: says whether the far end turned out to be a machine (a voicemail): its words get no reply."""
+
+    def __init__(self, call: CallSession, *, acknowledge: bool = True,
+                 machine: Callable[[], bool] | None = None) -> None:
         self._call = call
+        self._far_end_is_a_machine = machine or (lambda: False)
         self._acknowledge = acknowledge
         self._job_tools = JobTools(call, on_call=self._on_tool_call, ready=self._tool_ready)
         super().__init__(instructions=call.instructions, tools=list(self._job_tools.tools))
@@ -126,6 +130,9 @@ class JobAgent(Agent):
         """The caller's turn, before its reply. While a goodbye is ending the call: "bye" needs no reply, and any other
         words are answered, so the call goes on and the goodbye lines may be said again."""
         text = new_message.text_content or ""
+        if self._far_end_is_a_machine():
+            self._call.add_line("restaurant", text)  # as below: LiveKit does not add it
+            raise StopResponse
         if self._call.caller_over_goodbye(text, more_coming=self._speech is not None and self._speech.pending):
             self._call.add_line("restaurant", text)  # LiveKit does not add the line of a turn without a reply
             raise StopResponse
@@ -294,6 +301,6 @@ class JobAgent(Agent):
             yield FlushSentinel()
 
 
-def build_agent(call: CallSession, settings: Settings) -> JobAgent:
+def build_agent(call: CallSession, settings: Settings, machine: Callable[[], bool] | None = None) -> JobAgent:
     """The call's agent; the "Okay." follows ORDER_AGENT_ACK as on the Pipecat head (on unless set to off)."""
-    return JobAgent(call, acknowledge=settings.acknowledge == "on")
+    return JobAgent(call, acknowledge=settings.acknowledge == "on", machine=machine)
