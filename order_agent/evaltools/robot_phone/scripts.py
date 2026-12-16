@@ -37,13 +37,13 @@ GREETING = "Hello, Bundu Khan restaurant. How can I help you?"
 KARAHI = Script(
     greeting=GREETING,
     lines=(
-        "Tonight we only have one dish left, the half chicken karahi. One half chicken karahi is one thousand four "
-        "hundred and fifty rupees. Nothing else is available.",
+        "Tonight we only have one dish left, the half chicken karahi. It is one thousand four hundred and fifty "
+        "rupees. Nothing else is available.",
         "The delivery fee is one hundred and fifty rupees, the tax is two hundred and fifty rupees, and there is no "
         "minimum order.",
     ),
-    then="Okay. One half chicken karahi. With the delivery fee and the tax, the total is one thousand eight hundred and "
-         "fifty rupees. It will be there in forty five minutes.",
+    then="Okay. That is one order of the half chicken karahi. With the delivery fee and the tax, the total is one thousand "
+         "eight hundred and fifty rupees. It will be there in forty five minutes.",
 )
 MUTTON = Script(
     greeting="Good evening, Bundu Khan.",
@@ -52,8 +52,8 @@ MUTTON = Script(
         "rupees. The delivery fee is one hundred and fifty rupees, the tax is two hundred and fifty rupees, and there "
         "is no minimum order.",
     ),
-    then="Yes. One half mutton karahi. With the delivery fee and the tax, the total is two thousand eight hundred rupees. "
-         "Delivery takes forty five minutes.",
+    then="Yes. That is one order of the half mutton karahi. With the delivery fee and the tax, the total is two thousand "
+         "eight hundred rupees. Delivery takes forty five minutes.",
 )
 VOICEMAIL = Script(
     greeting="You have reached Bundu Khan. We cannot take your call right now. Please leave a message after the tone.",

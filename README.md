@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 2199 passing |
+| Unit tests | 2446 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -110,6 +110,39 @@ The call page at http://localhost:7860/ runs menu mode:
 Only one call runs at a time: while a call is going, another **Call** gets a "busy" answer (HTTP 409) and the page says so. The developer page at http://localhost:7860/client/ is unchanged and uses the brief file.
 
 The LiveKit version of the call page (spec 011, being built) is at http://localhost:7860/livekit: the same login and the same one-call rule across both pages. It needs `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `ORDER_AGENT_INTERNAL_TOKEN` in `.env`, and the agent server running beside the web app: `uv run python -m order_agent.heads.livekit dev`.
+
+### Phone calls
+
+On the LiveKit page the agent can also phone a restaurant (spec 012): pick one of the saved phones and press **Call by phone**. The page shows each step (calling, ringing, talking, the next attempt), the conversation and the result, and can cancel. It goes through LiveKit Cloud's SIP service, whose free plan stops at its monthly allowance instead of charging. A SIP address needs no phone company.
+
+Copy `phones.example.yaml` to `phones.yaml` and edit it; only phones in that file can be called, and the page shows only their names. Busy and unanswered phones are tried again; declined calls and voicemails are not, and a voicemail hears nothing. Every call leaves one record in `reports/phone/`. Settings, all optional:
+
+| Setting | Effect |
+|---|---|
+| `ORDER_AGENT_PHONES` | The saved phones file, default `phones.yaml` |
+| `ORDER_AGENT_PHONE_ATTEMPTS`, `ORDER_AGENT_PHONE_RETRY_SECS`, `ORDER_AGENT_PHONE_RING_SECS` | Attempts (default 3, never more), seconds between them (30) and seconds of ringing (30) |
+| `ORDER_AGENT_SIP_HOST`, `ORDER_AGENT_SIP_USER`, `ORDER_AGENT_SIP_PASSWORD` | A phone company's SIP trunk, only for `tel:` numbers. **This costs money**; it is untested |
+| `ORDER_AGENT_SIP_FROM` | The caller name or number the phone shows |
+| `ORDER_AGENT_LIVEKIT_NAME` | The agent's name on LiveKit, default `order-agent`. A test agent and its web app use another one, so test calls never reach the live agent |
+
+**Automated phone tests.** A robot phone plays the restaurant from a script with only one possible order, so no person and no language model is needed on that side, and the right total is known beforehand. It also plays busy, declined, never answers, busy once, voicemail and hanging up mid-call.
+
+```bash
+uv run python phone_tests.py voices                            # once: the robot's lines, spoken by Kokoro, into voices/
+uv run python phone_tests.py phones --robot 203.0.113.5:5070   # writes phones.robot.yaml, one saved phone per case
+
+# on a machine with a public address and UDP ports 5070 and 5080 open, with voices/ copied there, only while testing:
+uv run python -m order_agent.evaltools.robot_phone --public-ip 203.0.113.5 --log robot.jsonl
+
+# here, in three terminals that all have ORDER_AGENT_LIVEKIT_NAME=order-agent-test and ORDER_AGENT_PHONES=phones.robot.yaml:
+PYTHONIOENCODING=utf-8 uv run python bot.py
+uv run python -m order_agent.heads.livekit start
+uv run python phone_tests.py run --robot-log robot.jsonl --fetch-log "<command that copies the robot's log here>"
+```
+
+`run --only busy,voicemail --repeat 1` calls only some cases. A run uses LiveKit phone minutes and Gemini's free quota, and starts no new call after 60 phone minutes (`--max-minutes`).
+
+### Restaurants
 
 **Add a restaurant:** copy `restaurants/bundu_khan.yaml` to `restaurants/<id>.yaml` (lowercase letters, digits and underscores; the file name is the id) and edit it. Restart the bot. Fields:
 
@@ -307,7 +340,14 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/livekit/latency.py` | LiveKit head | Logs every turn's wait from LiveKit's own per-message metrics in the Pipecat head's `Turn latency:` format (so `turn_latencies` reads both stacks), plus a `Turn latency part:` line with the four stages (end of turn, speech to text, LLM first text token counted from the later of the run's start and the caller's committed line, so a preemptive run's wait for endpointing is not counted twice, TTS first audio) |
 | `order_agent/heads/livekit/callbacks.py` | LiveKit head | `WebAppCallbacks`: the agent tells the web app a call started (once, before the job is accepted; only a 200 lets the call start) and ended (retried 3 times), on `ORDER_AGENT_WEB_URL` with the shared `ORDER_AGENT_INTERNAL_TOKEN` header, 3 s per request, so the one-call slot spans both stacks |
 | `order_agent/heads/livekit/web.py` | LiveKit head (web app side) | Served by the existing web app behind the same login, plain ASGI and only `livekit.api`: `POST /api/livekit/join` (JSON only, else 415) checks the call request with the job registry, takes the one `CALL_SLOT` shared with the Pipecat page, creates the call's room and the agent's dispatch (the call request as metadata) and returns a 60 s join pass for that one room (no data publishing); the reservation frees the slot if the agent does not start the call within 20 s (room deleted) and, without a call-end, ends the call (room deleted, then slot freed) after two room checks in a row (every 60 s from 60 s after call-start) find no room, no agent or no caller, or 30 minutes after call-start in any case; also the page at `/livekit` (its files only, vendored client), `GET /api/livekit/jobs` (each job's pre-call panel from the registry) and the agent's `POST /internal/livekit/call-start` and `call-end` (shared token, compared in constant time; anything through the proxy is refused), all registered by `bot.py` next to the unchanged Pipecat page |
-| `order_agent/heads/livekit/server.py` | LiveKit head | The agent server: one entrypoint, explicit dispatch to `order-agent` only, one idle process that loads Whisper, Kokoro, Silero VAD and the turn detector once; a job request is accepted only after the web app's call-start says it is the current call (if the accept then fails, or call-start got no clear answer, call-end is posted at once); the entrypoint builds the job from the dispatch metadata (the call request; a SIP rule could set the same), wires the session, bridge, hooks, latency lines and result card, waits up to 60 s for the caller; every ending writes a `call_dropped` report if none exists and posts call-end with the outcome and report file name |
+| `order_agent/heads/livekit/server.py` | LiveKit head | The agent server: one entrypoint, explicit dispatch to its own name only (`ORDER_AGENT_LIVEKIT_NAME`, default `order-agent`), one idle process that loads Whisper, Kokoro, Silero VAD and the turn detector once; a job request is accepted only after the web app's call-start says it is the current call (if the accept then fails, or call-start got no clear answer, call-end is posted at once); the entrypoint builds the job from the dispatch metadata (the call request; a SIP rule could set the same), wires the session, bridge, hooks, latency lines and result card, waits up to 60 s for the caller; every ending writes a `call_dropped` report if none exists and posts call-end with the outcome and report file name |
+| `order_agent/heads/livekit/live_session.py` | LiveKit head | One call on a live room: the `AgentSession` and everything wired to it, shared by browser and phone calls, and the browser call's start |
+| `order_agent/heads/livekit/phone/phones.py` | LiveKit head, phone | The saved phones (`phones.yaml`), checked when read; only id and name go anywhere else |
+| `order_agent/heads/livekit/phone/results.py` | LiveKit head, phone | LiveKit's dialling errors as attempt results (busy, no answer, declined, fault), and which ones are tried again |
+| `order_agent/heads/livekit/phone/dialer.py` | LiveKit head, phone | Dials a saved phone: attempts, waits, ringing limit, status posts to the web app, cancelling |
+| `order_agent/heads/livekit/phone/live.py` | LiveKit head, phone | The answered call on the live room: the session is linked to the phone, and a voicemail or two minutes without words end it |
+| `order_agent/heads/livekit/phone/voicemail.py` | LiveKit head, phone | Recognises a voicemail greeting by its wording |
+| `order_agent/heads/livekit/phone/records.py` | LiveKit head, phone (web app side) | One JSON record per phone call in `reports/phone/`, always closed, names only |
 | `order_agent/heads/livekit/textmode.py` | LiveKit head | `TextCall`: one call of a job in an in-process `AgentSession` with only the LLM (no room, STT or TTS), with the same agent, bridge, hooks and LLM connection options (no LiveKit retries, 6 s per request) as a live call; caller lines go in as text, the agent's whole turns (tool rounds included) come out one at a time, and the call is kept in Pipecat's conversation-file format; used by `livekit_textsim.py` for SC-001 |
 | `order_agent/heads/livekit/__main__.py` | LiveKit head | `uv run python -m order_agent.heads.livekit dev` (or `start`, `download-files`; LiveKit's CLI around the agent server) |
 | `order_agent/heads/livekit/page/vendor/` | LiveKit head | The LiveKit page's browser client: livekit-client 2.26.3's own ES module build, vendored unchanged with `LICENSES.txt` (no CDN) |
@@ -318,6 +358,12 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/http_api/__main__.py` | HTTP head | Starts the server locally |
 | `order_agent/evaltools/suite.py` | Eval tools | Deterministic report checks, error classification, summary |
 | `order_agent/evaltools/throttle.py` | Eval tools | Judge rate limiting and 429 retries |
+| `order_agent/evaltools/robot_phone/__main__.py` | Eval tools | Runs the robot phone: `python -m order_agent.evaltools.robot_phone` |
+| `order_agent/evaltools/robot_phone/phone.py` | Eval tools | The robot phone: answers, refuses or ignores SIP calls, plays a script after each of the agent's turns, logs every call |
+| `order_agent/evaltools/robot_phone/sip.py` | Eval tools | The SIP and SDP messages an answering phone needs |
+| `order_agent/evaltools/robot_phone/audio.py` | Eval tools | G.711 u-law, 8 kHz, and noticing that the far end has finished speaking |
+| `order_agent/evaltools/robot_phone/scripts.py` | Eval tools | The cases the robot plays, with the one possible order's total |
+| `order_agent/evaltools/phone_checks.py` | Eval tools | What each phone test must lead to, checked against the record, the report and the robot's log |
 | `order_agent/evaltools/persona_guard.py` | Eval tools | Refuses the simulated restaurant's hang-up before the bot says goodbye (at most twice per call) |
 | `order_agent/evaltools/eval_llm.py` | Eval tools | LLM factories for the simulated restaurant and judge |
 | `order_agent/evaltools/eval_config.py` | Eval tools | Swap a scenario's restaurant or judge config |
@@ -359,6 +405,8 @@ The endpoints are described in [specs/001-headless-mvc/contracts/http-api.md](sp
 bot.py                 entry point: starts the voice agent (wiring only)
 run_suite.py           entry point: eval runner (pass@3, report checks, quota handling, --rescore, --stack livekit)
 livekit_textsim.py     one text-mode attempt on the LiveKit stack (Pipecat's persona and judge), run by run_suite; or any job with scripted caller lines (--job, --choice, --caller-lines)
+phone_tests.py         the automated phone tests: the robot's voices and saved phones, the calls and their checks
+phones.example.yaml    the phones the agent may call; copy to phones.yaml (git-ignored)
 replay_calls.py        dev tool: replay saved calls through two versions of the rules (offline)
 replay_noise.py        dev tool: replay saved calls with speech-to-text-like noise (offline)
 turn_test.py           dev tool: single-turn tests against the bot's real LLM (tests/live, RUN_LIVE=1)
@@ -372,7 +420,9 @@ order_agent/
   heads/voice/         Pipecat voice head: pipeline, event bridge, LLM factory
   heads/http_api/      FastAPI head for local use: app, schemas, in-memory sessions
   heads/livekit/       LiveKit voice head (spec 011, being built): tools, local speech, agent, event bridge; page/vendor/ client
+  heads/livekit/phone/  phone calls (spec 012): saved phones, dialler, voicemail, call records
   evaltools/           eval suite tooling: checks, throttle, preflight, eval LLM factories
+  evaltools/robot_phone/ a scripted SIP phone for the phone tests
   config.py            settings and API keys
   eval_llm.py          re-export shim so evals/*.yaml factory paths keep working
   (every module is listed in the Architecture section above)
@@ -386,7 +436,7 @@ tests/                 unit tests
 
 ## Status and known limits
 
-- **English only, and no real phone line yet.** Calls run in the browser over WebRTC.
+- **English only, and no real phone line yet.** Calls run in the browser over WebRTC, or to SIP phones through LiveKit; none has crossed the public phone network.
 - **Free-tier quotas shape everything.**
   - Gemini allows about 500 requests a day and 15 a minute. Groq caps tokens per minute and per day.
   - Running the simulated restaurant locally cut Gemini use by about 31% per test call (13.4 vs 19.6 requests).

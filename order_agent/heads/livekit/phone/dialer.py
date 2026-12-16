@@ -19,7 +19,7 @@ from order_agent.heads.livekit.phone.phones import SavedPhone
 from order_agent.heads.livekit.phone.results import ANSWERED, CANCELLED, FAULT, failure_detail, result_of, retried
 
 PHONE_IDENTITY = "phone"  # the phone's participant in the call's room (the page knows it too)
-CALLER_NAME = "order-agent"  # what the phone shows when the settings have no number of our own
+CALLER_NAME = "orderagent"  # what the phone shows when the settings have no number of our own
 MAX_CALL_SECS = 30 * 60  # LiveKit hangs up after this, even if every process of ours is gone
 REQUEST_MARGIN_SECS = 15.0  # LiveKit answers a rung-out call a moment after the ringing time
 DIALLING_TRIES = 3  # how often "may I dial?" is asked when the web app does not answer

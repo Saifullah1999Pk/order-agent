@@ -29,7 +29,7 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
   hang up mid-call; its own JSON log. Tested on 127.0.0.1 against a test SIP caller (FR-013)
 - [x] T013 `phone_tests.py`: runs the Stage 1 cases and compares records with the robot's log (SC-001, SC-002, SC-005);
   counts SIP minutes (SC-008)
-- [ ] T014 README, constitution-free docs, architecture layer rules for the new modules
+- [x] T014 README, constitution-free docs, architecture layer rules for the new modules
 - [ ] T015 Independent review; fixes
 - [ ] T016 [LIVE] One answered order with the robot phone on the server and the test agent on the PC
 - [ ] T017 [LIVE] The whole Stage 1 set: 5 orders, each failed-call case 3 times; open item P1

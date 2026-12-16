@@ -451,6 +451,8 @@ class LiveKitCalls:
         try:
             await lk.room.delete_room(api.DeleteRoomRequest(room=room))
         except Exception as exc:
+            if isinstance(exc, api.ServerError) and exc.code == api.ServerErrorCode.NOT_FOUND:
+                return  # the agent deleted it when it hung up
             logger.warning(f"Room not deleted ({type(exc).__name__})")
         finally:
             await lk.aclose()

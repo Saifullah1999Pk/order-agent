@@ -186,7 +186,7 @@ def test_a_sip_address_is_dialled_directly_without_the_trunk_login():
     assert req.participant_name == "Test restaurant" and req.hide_phone_number
     assert req.wait_until_answered and req.ringing_timeout.seconds == 12
     assert req.max_call_duration.seconds == MAX_CALL_SECS == 30 * 60
-    assert req.sip_number == "order-agent"
+    assert req.sip_number == "orderagent"  # the name LiveKit took in the test of research R2
 
 
 def test_a_number_goes_through_the_phone_company_in_the_settings():
