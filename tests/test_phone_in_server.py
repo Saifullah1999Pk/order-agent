@@ -1,5 +1,6 @@
 """A customer phones the help line: the agent server's side (spec 012 T021, FR-008, FR-010). Fakes only."""
 
+import asyncio
 import json
 import math
 from types import SimpleNamespace
@@ -36,7 +37,7 @@ class Callbacks(FakeCallbacks):
 
 class FakeLine:
     def __init__(self, log) -> None:
-        self.log, self.identity, self.answer_error = log, "sip_1234", None
+        self.log, self.identity, self.answer_error, self.connects = log, "sip_1234", None, True
 
     async def caller(self):
         return self.identity
@@ -46,7 +47,9 @@ class FakeLine:
         self.note = note
         if self.answer_error is not None:
             raise self.answer_error
-        await answered()
+        if self.connects:
+            answered()
+            await asyncio.sleep(0)
 
     async def release(self):
         self.log.append(("release",))
@@ -139,9 +142,21 @@ async def test_a_caller_who_gave_up_gets_no_conversation_and_no_report(tmp_path)
     rig = Rig(tmp_path)
     rig.line.identity = None
     await rig.server.entrypoint(rig.ctx)
-    assert rig.steps() == ["open", "finished"] and rig.log[-1][2:4] == (1, "no_answer") and rig.ctx.shutdowns
+    assert rig.steps() == ["open"] and rig.ctx.shutdowns
     await rig.ctx.run_shutdown()
+    assert rig.log[-2] == ("status", "finished", 1, "no_answer", "")
     assert rig.log[-1] == ("call_end", CALL, ROOM, "no_report", "")
+    assert not (tmp_path / "reports").exists()
+
+
+async def test_a_caller_who_leaves_before_being_connected_was_not_answered(tmp_path):
+    """Review M1: the job ends while the phone is being picked up, wherever the entrypoint is at that moment."""
+    rig = Rig(tmp_path)
+    rig.line.connects = False
+    await rig.server.entrypoint(rig.ctx)
+    await rig.ctx.run_shutdown()
+    assert rig.log[-3:] == [("release",), ("status", "finished", 1, "no_answer", ""),
+                            ("call_end", CALL, ROOM, "no_report", "")]
     assert not (tmp_path / "reports").exists()
 
 

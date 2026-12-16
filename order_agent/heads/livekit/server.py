@@ -139,6 +139,8 @@ class _PhoneCall:
     check_in: asyncio.Task | None = None
     dialer: Dialer | None = None
     line: Any = None  # phone/live.py's PhoneLine
+    result_posted: bool = False  # of an incoming call that was not answered
+    posting: asyncio.Task | None = None  # the post that says it is answered
 
 
 class CallServer:
@@ -236,6 +238,8 @@ class CallServer:
         async def ended() -> None:
             if phone_call is not None:
                 await self._hang_up(phone_call, room)
+            if phone_in and not calls and not phone_call.result_posted:  # the caller gave up first, at whatever moment
+                await self.callbacks.phone_status(call_id, room, "finished", attempt=1, result=NO_ANSWER)
             await self._ended(calls[0] if calls else None, call_id, room)
 
         ctx.add_shutdown_callback(ended)  # before the job is built: however the job ends, call-end is posted
@@ -314,7 +318,13 @@ class CallServer:
         post = functools.partial(self.callbacks.phone_status, call_id, ctx.room.name)
 
         async def note(result: str, detail: str = "") -> None:
+            phone_call.result_posted = True
             await post("finished", attempt=1, result=result, detail=detail)
+
+        def answered() -> None:
+            calls.append(call)
+            logger.info(f"Phone call {call_id} is answered ({request.job_id})")
+            phone_call.posting = asyncio.ensure_future(post(ANSWERED, attempt=1))
 
         phone_call.check_in = asyncio.ensure_future(self._check_in(post, ctx, phone_call))
         try:
@@ -322,16 +332,13 @@ class CallServer:
             caller = await line.caller()
             if caller is None:
                 logger.info(f"Phone call {call_id}: the caller gave up before it was answered")
-                await note(NO_ANSWER)
                 ctx.shutdown(reason="the caller gave up")
                 return
             call = self._new_call(request, speaks_first=True)  # people who phone expect to be greeted
-            calls.append(call)
-            logger.info(f"Phone call {call_id} is answered ({request.job_id})")
-            await line.answer(call, note, caller, functools.partial(post, ANSWERED, attempt=1))
+            await line.answer(call, note, caller, answered)
         except Exception as exc:
             logger.error(f"The phone call could not be answered: {fault_text(exc)}")
-            await note(FAULT)
+            await (note(ANSWERED, FAULT) if calls else note(FAULT))
             ctx.shutdown(reason="call setup failed")
 
     async def _check_in(self, post: Callable[..., Awaitable[int | None]], ctx: Any, phone_call: _PhoneCall) -> None:
@@ -348,6 +355,8 @@ class CallServer:
         """However the job ends, no phone stays connected with nobody on the line (FR-010)."""
         if phone_call.check_in is not None:
             phone_call.check_in.cancel()
+        if phone_call.posting is not None:
+            await asyncio.wait({phone_call.posting})
         try:
             if phone_call.line is not None:
                 await phone_call.line.release()

@@ -306,3 +306,15 @@ async def test_caller_speaking_during_a_follow_up_step_is_not_nudged(tmp_path, m
     handle.finish()
     await settle()
     assert [e for e in hooks.log if e[0] == "inject" and e[1] == spy.nudge_text] == []
+
+
+async def test_a_phone_that_was_never_connected_leaves_no_report(tmp_path, monkeypatch):
+    """Spec 012 review M1: the session was there already, but nobody has talked."""
+    reports = written_reports(monkeypatch)
+    lk = FakeLKSession()
+    bridge = SessionBridge(CallSession(FakeJob(), reports_dir=tmp_path, now=NOW))
+    bridge.attach(lk)
+    bridge.answered = False
+    lk.emit("close", CloseEvent(reason=CloseReason.PARTICIPANT_DISCONNECTED))
+    await settle()
+    assert reports == []

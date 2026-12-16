@@ -18,6 +18,7 @@ from order_agent.controller.session import CallSession
 from order_agent.heads.livekit.live_session import LiveParts, LiveSession, prepare, wire
 from order_agent.heads.livekit.phone import dialer
 from order_agent.heads.livekit.phone.dialer import PHONE_IDENTITY
+from order_agent.heads.livekit.phone.line import RING_SECS
 from order_agent.heads.livekit.phone.phones import SavedPhone
 from order_agent.heads.livekit.phone.results import ANSWERED, VOICEMAIL, fault_text
 from order_agent.heads.livekit.phone.rooms import free_room as free_livekit_room
@@ -25,7 +26,6 @@ from order_agent.heads.livekit.phone.voicemail import VoicemailScreen
 
 CALL_STATUS = "sip.callStatus"  # LiveKit's attribute on a phone's participant: dialing, ringing, active, hangup
 PHONE_JOIN_SECS = 5.0  # a phone that was answered, or that rings here, is in the room already, unless it hung up again
-ANSWER_SECS = 5.0  # LiveKit answers a customer's phone this soon after our sound is in the room
 ANSWER_TICK_SECS = 0.05
 SILENCE_SECS = 120.0  # no recognised words from the phone for this long (nobody there, hold music): the call ends
 REQUEST_END_SECS = 5.0  # a dial request whose room was deleted fails within this time, or is given up
@@ -202,27 +202,35 @@ class PhoneLine:
         return phone.identity
 
     async def answer(self, call: CallSession, note: Note, identity: str,
-                     answered: Callable[[], Awaitable[object]]) -> None:
+                     answered: Callable[[], object]) -> None:
         """Pick up a customer's call and start the conversation. LiveKit answers the phone because the session brings sound
-        into the room; nothing is said before it has. The greeting's sound is made while the phone still rings, since
+        into the room; nothing is said before it has, and ``answered`` is called then. A caller who leaves before that, or
+        whose phone never stops ringing, was not answered: there is no conversation and no report. The greeting's sound is made while the phone still rings, since
         nobody waits in silence for a fixed sentence."""
         hung_up = self._end_with(identity)
         opening = call.job.opening
         sound = await make_sound(self._parts, opening.line) if opening is not None and opening.line else None
-        live, watch = await self._start(call, LineWatch(call, note, they_called=True), identity, opening_sound=sound)
-        await self._until_connected(identity)
-        if not hung_up():
+        live, watch = await self._start(call, LineWatch(call, note, they_called=True), identity, opening_sound=sound,
+                                        ringing=True)
+        if await self._connected(identity):
+            live.bridge.answered = True
+            answered()
             live.bridge.channel_up()
             watch.start()
-            await answered()
+        elif not hung_up():
+            self._ctx.shutdown(reason="the phone was not connected")
 
-    async def _until_connected(self, identity: str) -> None:
-        for _ in range(round(ANSWER_SECS / ANSWER_TICK_SECS)):
+    async def _connected(self, identity: str) -> bool:
+        """Whether LiveKit has connected the phone, as long as it lets it ring."""
+        for _ in range(round(RING_SECS / ANSWER_TICK_SECS)):
             phone = self._ctx.room.remote_participants.get(identity)
-            if phone is None or phone.attributes.get(CALL_STATUS) == "active":
-                return
+            if phone is None:
+                return False
+            if phone.attributes.get(CALL_STATUS) == "active":
+                return True
             await self._sleep(ANSWER_TICK_SECS)
-        logger.warning("LiveKit has not said that the phone is connected; speaking anyway")
+        logger.warning("LiveKit has not connected the phone")
+        return False
 
     def _end_with(self, identity: str) -> Callable[[], bool]:
         """The job ends when this phone leaves; the answer says whether it has."""
@@ -239,10 +247,11 @@ class PhoneLine:
         return lambda: gone
 
     async def _start(self, call: CallSession, watch: LineWatch, identity: str, *,
-                     opening_sound: Any = None) -> tuple[LiveSession, LineWatch]:
+                     opening_sound: Any = None, ringing: bool = False) -> tuple[LiveSession, LineWatch]:
         """The session on this call, linked to this phone; it says nothing until the channel is up."""
         live = wire(self._ctx, call, self._settings, self._parts, delete_room=self.hang_up_phone, machine=watch.machine,
                     opening_sound=opening_sound)
+        live.bridge.answered = not ringing
         watch.attach(live)
         live.session.on("user_input_transcribed", watch.transcribed)
         live.session.on("conversation_item_added", watch.item_added)

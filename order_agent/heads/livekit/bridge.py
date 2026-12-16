@@ -78,6 +78,7 @@ class SessionBridge:
         self._session: Any = None
         self._tasks: set[asyncio.Task] = set()
         self._unavailable = False
+        self.answered = True  # False: a phone that still rings; its session ends without a report
 
     def attach(self, session: Any) -> None:
         self._session = session
@@ -171,4 +172,5 @@ class SessionBridge:
 
     def _on_close(self, ev: Any) -> None:
         logger.info(f"Agent session closed ({getattr(ev, 'reason', '')})")
-        self._spawn(self._call.drop())
+        if self.answered:
+            self._spawn(self._call.drop())

@@ -12,6 +12,7 @@ from order_agent.controller.job import Opening
 from order_agent.controller.session import CallSession
 from order_agent.heads.livekit.phone import live
 from order_agent.heads.livekit.phone.live import PhoneLine
+from order_agent.heads.livekit.phone.line import RING_SECS
 
 
 class FakeRoom(rtc.EventEmitter):
@@ -63,11 +64,11 @@ def rig(tmp_path, monkeypatch):
     hooks = SimpleNamespace(hangup=None)
 
     given = {}
+    bridge = SimpleNamespace(channel_up=lambda: opened.append(True), answered=True)
 
     def wire(_ctx, _call, _settings, _parts, **options):
         given.update(options)
-        return SimpleNamespace(session=session, agent="agent", hooks=hooks, options=options,
-                               bridge=SimpleNamespace(channel_up=lambda: opened.append(True)))
+        return SimpleNamespace(session=session, agent="agent", hooks=hooks, options=options, bridge=bridge)
 
     monkeypatch.setattr(live, "wire", wire)
     call = CallSession(FakeJob(), reports_dir=tmp_path, now=NOW)
@@ -78,7 +79,7 @@ def rig(tmp_path, monkeypatch):
 
     line = PhoneLine(ctx, Settings(), parts=None, free_room=free_room)
     return SimpleNamespace(room=room, ctx=ctx, session=session, opened=opened, call=call, line=line, hooks=hooks, freed=freed,
-                           options=given)
+                           options=given, bridge=bridge)
 
 
 async def _note(*_args, **_kwargs):
@@ -191,7 +192,7 @@ def incoming(rig, tmp_path):
     rig.room.remote_participants = {CUSTOMER: SimpleNamespace(identity=CUSTOMER, attributes={"sip.callStatus": "ringing"})}
     rig.answered = []
 
-    async def answered():
+    def answered():
         rig.answered.append(list(rig.opened))
 
     async def wait_for_participant(*, kind, identity=None):
@@ -234,21 +235,25 @@ async def test_the_conversation_opens_when_the_phone_is_connected(incoming):
     """LiveKit answers the phone when the session's sound is there: words said before that would be lost."""
     await incoming.answer()
     assert incoming.session.log == [("start", CUSTOMER, True, [rtc.ParticipantKind.PARTICIPANT_KIND_SIP])]
-    assert len(incoming.naps) == 3 and incoming.opened == [True] and incoming.answered == [[True]]
+    assert len(incoming.naps) == 3 and incoming.opened == [True]
+    assert incoming.answered == [[]] and incoming.bridge.answered  # the record is on its way before the first word
     incoming.room.hang_up(CUSTOMER)
     assert incoming.ctx.shutdowns == ["the phone hung up"]
 
 
-async def test_the_conversation_opens_also_when_livekit_never_says_active(incoming):
+async def test_a_phone_that_goes_on_ringing_is_not_greeted(incoming):
+    """Review M5: the agent gives up when LiveKit would, and says nothing to a ringing phone."""
     incoming.pick_up = lambda: None
     await incoming.answer()
-    assert incoming.opened == [True] and sum(incoming.naps) == pytest.approx(live.ANSWER_SECS)
+    assert incoming.opened == [] and incoming.answered == [] and sum(incoming.naps) == pytest.approx(RING_SECS)
+    assert len(incoming.ctx.shutdowns) == 1 and not incoming.bridge.answered
 
 
 async def test_a_caller_who_leaves_while_it_is_answered(incoming):
     incoming.pick_up = lambda: incoming.room.hang_up(CUSTOMER)
     await incoming.answer()
     assert incoming.opened == [] and incoming.answered == [] and incoming.ctx.shutdowns == ["the phone hung up"]
+    assert not incoming.bridge.answered  # so the session's end writes no report (review M1)
 
 
 async def test_a_customer_is_never_taken_for_a_voicemail(incoming):
@@ -257,10 +262,7 @@ async def test_a_customer_is_never_taken_for_a_voicemail(incoming):
     async def note(result, detail=""):
         said.append(result)
 
-    async def answered():
-        pass
-
-    await incoming.line.answer(incoming.call, note, CUSTOMER, answered)
+    await incoming.line.answer(incoming.call, note, CUSTOMER, lambda: None)
     incoming.session.emit("user_input_transcribed", SimpleNamespace(
         is_final=True, transcript="Can I leave a message after the tone? Please leave a message after the tone."))
     await settle()
