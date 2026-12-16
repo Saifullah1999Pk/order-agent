@@ -453,6 +453,36 @@ body[data-state="in-call"] .status::before {
   vertical-align: 0.05rem;
 }
 
+/* Call a saved phone instead. */
+
+.phone-panel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.phone-panel[hidden] {
+  display: none;
+}
+
+.phone-panel select {
+  font: inherit;
+  min-height: 48px;
+  max-width: 100%;
+  padding: 0 12px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.btn-phone {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
 /* Conversation. */
 
 .conversation-title {

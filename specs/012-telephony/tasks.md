@@ -23,7 +23,7 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
   without a conversation report (FR-001, FR-003, FR-010)
 - [x] T009 `phone/voicemail.py` and its use in the call; nothing about the order is said (FR-006)
 - [x] T010 The silence limit on phone calls
-- [ ] T011 Page: "Call by phone" with the saved phones, live status and attempt number, Cancel, transcript and result
+- [x] T011 Page: "Call by phone" with the saved phones, live status and attempt number, Cancel, transcript and result
   card as watcher; no microphone asked for (US1). Browser calls unchanged (FR-015)
 - [ ] T012 Robot phone, answering side: answer with a script, busy, declined, no answer, busy then answer, voicemail,
   hang up mid-call; its own JSON log. Tested on 127.0.0.1 against a test SIP caller (FR-013)

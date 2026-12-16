@@ -4,11 +4,18 @@
 // The page knows no job: it renders whatever GET /api/livekit/jobs describes (choices, their details, the fields
 // to fill in), so a new job needs no change here. A call: POST /api/livekit/join (the server's own message is
 // shown on a 409/400/503), then the vendored LiveKit client joins the one room the pass allows.
+// A phone call (spec 012): POST /api/livekit/phone-call with a saved phone's id; the agent phones it and this page
+// only watches: it polls how the call is going and reads the transcript and the result card from the room.
 // livekit-client 2.26.3 is served by this server from /livekit/vendor/ (no CDN); see vendor/LICENSES.txt.
 
 const CONNECT_TIMEOUT_MS = 30000; // to get the connection up at all
 const AGENT_JOIN_TIMEOUT_MS = 20000; // after it is up, for the agent to join
 const CANCEL_GRACE_MS = 600; // a double click on Call must not cancel the call it just started
+
+const PHONE_POLL_MS = 1000;
+const PHONE_POLL_FAILURES = 10; // in a row, before the page gives up following a phone call
+const PHONE_CALL_PATH = "/api/livekit/phone-call";
+const PHONE_IDENTITY = "phone"; // the phone in the call's room
 
 const AGENT_STATE = "lk.agent.state";
 
@@ -33,6 +40,9 @@ const ui = {
   fieldsError: $("fields-error"),
   button: $("call-button"),
   status: $("call-status"),
+  phonePanel: $("phone-panel"),
+  phoneChoice: $("phone-choice"),
+  phoneButton: $("phone-button"),
   error: $("call-error"),
   transcript: $("transcript"),
   transcriptEmpty: $("transcript-empty"),
@@ -45,7 +55,9 @@ let job = null; // the selected job
 let choice = null; // the selected choice of that job
 let inputs = []; // the form's fields: { field, input }
 let state = "idle"; // idle | connecting | in-call | ended | error
-let current = null; // the call in progress: { room, timer, done, agentJoined, resultShown }
+// The call in progress: { room, timer, done, agentJoined, resultShown }, and for a phone call { phone, callId, cancelled }.
+let current = null;
+let otherParty = "You"; // who the agent talks to: the person at this page, or the phone's name
 let clientModule = null;
 let callPressedAt = 0;
 
@@ -94,6 +106,8 @@ function setState(next, statusText) {
   ui.button.textContent = BUTTON_TEXT[next];
   ui.button.className = "btn " + (busy ? "btn-hangup" : "btn-call");
   ui.button.disabled = !busy && !choice;
+  ui.phoneButton.disabled = busy || !choice;
+  ui.phoneChoice.disabled = busy;
   for (const { input } of inputs) input.disabled = busy;
   for (const card of ui.choices.querySelectorAll(".card")) {
     card.querySelector("input").disabled = busy;
@@ -151,6 +165,7 @@ function selectJob(next) {
   ui.jobHelp.textContent = str(job.help) || str(job.title);
   const choices = Array.isArray(job.choices) ? job.choices : [];
   renderChoices(choices);
+  renderPhones();
   if (choices.length === 0) {
     choice = null;
     ui.jobsStatus.textContent = "Nothing to pick yet.";
@@ -161,6 +176,17 @@ function selectJob(next) {
   ui.jobsStatus.hidden = true;
   selectChoice(choices[0]);
   setState("idle", READY_TEXT);
+}
+
+// The saved phones this job may call, by name; without any, the page has no phone calls.
+function renderPhones() {
+  const phones = Array.isArray(job.phones) ? job.phones : [];
+  ui.phoneChoice.replaceChildren(...phones.map((phone) => {
+    const option = make("option", null, str(phone.name));
+    option.value = str(phone.id);
+    return option;
+  }));
+  ui.phonePanel.hidden = phones.length === 0;
 }
 
 function renderChoices(choices) {
@@ -191,7 +217,10 @@ function selectChoice(next) {
   renderDetails(choice);
   renderFields();
   clearFieldsError();
-  if (state !== "connecting" && state !== "in-call") ui.button.disabled = false;
+  if (state !== "connecting" && state !== "in-call") {
+    ui.button.disabled = false;
+    ui.phoneButton.disabled = false;
+  }
 }
 
 function renderDetails(item) {
@@ -314,7 +343,7 @@ function resetConversation() {
 function newBubble(role) {
   const node = make("div", "bubble " + role);
   const text = make("span", "bubble-text");
-  node.append(make("span", "bubble-who", role === "agent" ? "Agent" : "You"), text);
+  node.append(make("span", "bubble-who", role === "agent" ? "Agent" : otherParty), text);
   ui.transcriptEmpty.hidden = true;
   ui.transcript.append(node);
   lastBubble = { role, node, text, count: 0 };
@@ -346,7 +375,8 @@ async function readTranscription(call, reader, participantInfo) {
   const attributes = (reader.info && reader.info.attributes) || {};
   const segmentId = attributes["lk.segment_id"] || reader.info.id;
   const final = attributes["lk.transcription_final"] === "true";
-  const local = call.room && participantInfo && participantInfo.identity === call.room.localParticipant.identity;
+  const caller = call.phone ? PHONE_IDENTITY : call.room && call.room.localParticipant.identity;
+  const local = Boolean(caller && participantInfo && participantInfo.identity === caller);
   const role = local ? "caller" : "agent";
   let text = "";
   try {
@@ -423,14 +453,29 @@ async function loadClient() {
   return clientModule;
 }
 
-// POST /api/livekit/join; the join pass { url, token, room, call_id } or an Error with the server's own message.
-async function requestPass(fields) {
+// The form's fields, or null with the problem shown; clears what the last call left on the page.
+function fieldsForCall() {
+  hide(ui.error);
+  const read = readFields();
+  if (read.error) {
+    show(ui.fieldsError, read.error);
+    read.input.setAttribute("aria-invalid", "true");
+    read.input.focus();
+    return null;
+  }
+  clearFieldsError();
+  resetConversation();
+  return read.fields;
+}
+
+// POST a call request; the pass { url, token, room, call_id } or an Error with the server's own message.
+async function requestPass(path, fields, extra) {
   let response;
   try {
-    response = await fetch("/api/livekit/join", {
+    response = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ job_id: job.job_id, choice_id: choice.id, fields }),
+      body: JSON.stringify({ job_id: job.job_id, choice_id: choice.id, fields, ...extra }),
     });
   } catch {
     throw new Error("The server could not be reached. Check your connection and try again.");
@@ -480,13 +525,14 @@ function hangUp() {
     setState("idle", READY_TEXT);
     return;
   }
+  if (call.phone) return cancelPhoneCall(call);
   const wasInCall = state === "in-call";
   stopCall(call);
   setState(wasInCall ? "ended" : "idle", wasInCall ? "You hung up. Press Call to try again." : "Call cancelled.");
 }
 
 function agentJoined(call, participant) {
-  if (!isLive(call) || call.agentJoined || !participant || participant.isLocal) return;
+  if (call.phone || !isLive(call) || call.agentJoined || !participant || participant.isLocal) return;
   const value = participant.attributes ? participant.attributes[AGENT_STATE] : undefined;
   if (!value || value === "initializing") return;
   call.agentJoined = true;
@@ -517,6 +563,8 @@ function makeRoom(client, call) {
 
   room.on(RoomEvent.ParticipantAttributesChanged, (_changed, participant) => agentJoined(call, participant));
 
+  if (call.phone) return room; // the server says how a phone call is going, and the page plays no audio
+
   room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
     if (!isLive(call) || !track || track.kind !== "audio" || (participant && participant.isLocal)) return;
     track.attach(ui.audio);
@@ -538,16 +586,10 @@ function makeRoom(client, call) {
 
 async function startCall() {
   if (!job || !choice || state === "connecting" || state === "in-call") return;
-  hide(ui.error);
-  const read = readFields();
-  if (read.error) {
-    show(ui.fieldsError, read.error);
-    read.input.setAttribute("aria-invalid", "true");
-    read.input.focus();
-    return;
-  }
-  clearFieldsError();
-  resetConversation();
+  const fields = fieldsForCall();
+  if (!fields) return;
+  otherParty = "You";
+  ui.transcriptEmpty.textContent = "What you and the agent say will appear here.";
 
   const call = { room: null, timer: null, done: false, agentJoined: false, resultShown: false };
   current = call;
@@ -568,7 +610,7 @@ async function startCall() {
 
   let pass;
   try {
-    pass = await requestPass(read.fields);
+    pass = await requestPass("/api/livekit/join", fields);
   } catch (error) {
     return fail(call, error.message);
   }
@@ -603,7 +645,138 @@ async function startCall() {
   }
 }
 
+// ---------- a phone call ----------
+
+const RESULT_TEXTS = {
+  busy: (name) => name + " was busy",
+  no_answer: (name) => name + " did not answer",
+  declined: (name) => name + " declined the call",
+  voicemail: () => "A voicemail answered. The agent left no message",
+  fault: () => "The phone call failed. Phone calls may be unavailable right now; calls in the browser still work",
+  cancelled: () => "You stopped the call",
+};
+const ENDING_TEXTS = {
+  silence: "Nobody spoke on the line, so the agent hung up",
+  time_limit: "The call reached its time limit",
+  dropped: ENDED_EARLY,
+};
+
+function resultText(view) {
+  const text = RESULT_TEXTS[view.result];
+  return text ? text(str(view.phone)) : ENDING_TEXTS[view.how_ended] || "The call has ended";
+}
+
+function attemptText(attempt, view) {
+  return " (attempt " + attempt + " of " + view.attempts + ")…";
+}
+
+function showPhoneStep(call, view) {
+  const name = str(view.phone);
+  if (view.step === "finished") {
+    const text = resultText(view);
+    if (!call.resultShown) {
+      ui.result.replaceChildren(make("h3", null, text));
+      ui.result.className = "result";
+    }
+    finish(call, text + ".");
+  } else if (call.cancelled) {
+    setState("connecting", "Stopping the call…");
+  } else if (view.step === "answered") {
+    setState("in-call", "On the phone with " + name + ".");
+  } else if (view.step === "waiting_retry") {
+    setState("connecting", resultText(view) + ". Calling again shortly" + attemptText(view.attempt + 1, view));
+  } else if (view.step === "ringing") {
+    setState("connecting", name + " is ringing" + attemptText(view.attempt, view));
+  } else if (view.step === "dialling") {
+    setState("connecting", "Calling " + name + attemptText(view.attempt, view));
+  } else {
+    setState("connecting", "Getting ready to call " + name + "…");
+  }
+}
+
+async function phoneView(call, options) {
+  const response = await fetch(PHONE_CALL_PATH + "/" + call.callId, { headers: { Accept: "application/json" }, ...options });
+  if (!response.ok) throw new Error("error " + response.status);
+  return response.json();
+}
+
+// Asks the server how the call is going until it is over.
+async function followPhoneCall(call) {
+  let failures = 0;
+  while (isLive(call)) {
+    try {
+      const view = await phoneView(call);
+      if (!isLive(call)) return;
+      failures = 0;
+      showPhoneStep(call, view);
+    } catch {
+      failures += 1;
+      if (failures >= PHONE_POLL_FAILURES) {
+        return fail(call, "The page lost contact with the server. The phone call may still be going on.");
+      }
+    }
+    await new Promise((done) => setTimeout(done, PHONE_POLL_MS));
+  }
+}
+
+// Joins the call's room unseen and silent, for the transcript and the result card. The call goes on without it.
+async function watchPhoneCall(call, pass) {
+  try {
+    const client = await loadClient();
+    if (!isLive(call)) return;
+    call.room = makeRoom(client, call);
+    await call.room.connect(pass.url, pass.token, { autoSubscribe: false });
+  } catch {
+    if (isLive(call)) ui.transcriptEmpty.textContent = "The conversation can't be shown here, but the call goes on.";
+  }
+}
+
+async function cancelPhoneCall(call) {
+  if (call.cancelled && call.callId === null) return;
+  call.cancelled = true;
+  ui.status.textContent = "Stopping the call…";
+  if (call.callId === null) return; // startPhoneCall cancels it as soon as it knows the call
+  try {
+    const view = await phoneView(call, { method: "DELETE" });
+    if (isLive(call)) showPhoneStep(call, view);
+  } catch {
+    if (!isLive(call)) return;
+    call.cancelled = false;
+    show(ui.error, "The call could not be stopped. Try again.");
+  }
+}
+
+async function startPhoneCall() {
+  if (!job || !choice || state === "connecting" || state === "in-call") return;
+  const phone = (job.phones || []).find((item) => item.id === ui.phoneChoice.value);
+  if (!phone) return;
+  const fields = fieldsForCall();
+  if (!fields) return;
+  otherParty = str(phone.name);
+  ui.transcriptEmpty.textContent = "What " + otherParty + " and the agent say will appear here.";
+
+  const call = { room: null, timer: null, done: false, resultShown: false, phone, callId: null, cancelled: false };
+  current = call;
+  setState("connecting", "Getting ready to call " + otherParty + "…");
+  let pass;
+  try {
+    pass = await requestPass("/api/livekit/phone-call", fields, { phone_id: phone.id });
+  } catch (error) {
+    return fail(call, error.message);
+  }
+  call.callId = str(pass.call_id);
+  if (!isLive(call)) return;
+  if (call.cancelled) cancelPhoneCall(call);
+  else watchPhoneCall(call, pass);
+  followPhoneCall(call);
+}
+
 // ---------- wiring ----------
+
+ui.phoneButton.addEventListener("click", () => {
+  callPressedAt = Date.now();
+  startPhoneCall();
+});
 
 ui.button.addEventListener("click", () => {
   if (state === "connecting" || state === "in-call") {
