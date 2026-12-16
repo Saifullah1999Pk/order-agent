@@ -27,7 +27,8 @@ def _noon() -> datetime:
 
 def _client() -> TestClient:
     app = FastAPI()
-    calls = LiveKitCalls(lambda: Settings(), JobRegistry(RESTAURANTS), clock=_noon)
+    no_phones = Settings(phones_path=Path("no-such-phones.yaml"))  # this folder may hold the tester's real phones.yaml
+    calls = LiveKitCalls(lambda: no_phones, JobRegistry(RESTAURANTS), clock=_noon)
     register_livekit(app, calls=calls)
     return TestClient(app, follow_redirects=False)
 
@@ -113,7 +114,9 @@ def test_web_module_imports_only_livekit_api():
     livekit = {n for n in names if n == "livekit" or n.startswith("livekit.")}
     assert livekit == {"livekit", "livekit.api"}  # `from livekit import api`
     assert not {n for n in names if n.split(".")[0] in {"fastapi", "starlette", "uvicorn", "pipecat"}}
-    assert not {n for n in names if n.startswith("order_agent.heads.livekit")}  # nothing that loads the agent
+    # Nothing that loads the agent; the phone package's data modules are light (spec 012), as the check below proves.
+    light = tuple(f"order_agent.heads.livekit.phone.{m}" for m in ("phones", "records", "results", "rooms"))
+    assert [n for n in names if n.startswith("order_agent.heads.livekit") and not n.startswith(light)] == []
     loaded = subprocess.run(
         [sys.executable, "-c", "import sys, order_agent.heads.livekit.web; "
          "print(sorted(m for m in sys.modules if m.startswith(('livekit.agents', 'livekit.rtc', 'livekit.plugins'))))"],

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 
 END_CALL = "end_call"  # every job's ending tool
+HAND_OVER = "hand_over"  # a job's tool that connects the caller with a person; it takes as long as they take to answer
 
 
 @dataclass(frozen=True)

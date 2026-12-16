@@ -126,3 +126,15 @@ def test_a_quality_the_menu_does_state_is_found_there(bundu):
     assert lookup(menu, "vegetarian dishes").section == "Vegetarian"
     assert lookup(menu, "something spicy").unknown is None and lookup(menu, "something spicy").similar == ("spicy wings",)
     assert lookup(menu, "spicy wings").price_pkr == Decimal("500")
+
+
+@pytest.mark.parametrize("query", ["barbecue", "barbecue section", "Barbeque", "bar-b-q", "bar-b-que", "B.B.Q.", "b b q",
+                                   "What do you have in the barbecue section?"])
+def test_barbecue_is_bbq(query):
+    """Spec 012 review M7: callers say "barbecue", which was "not on the menu"."""
+    found = lookup(load_restaurant(Path("restaurants/bundu_khan.yaml")), query)
+    assert found.found and found.section == "BBQ"
+
+
+def test_bar_is_still_only_a_word():
+    assert not lookup(load_restaurant(Path("restaurants/bundu_khan.yaml")), "chocolate bar").found

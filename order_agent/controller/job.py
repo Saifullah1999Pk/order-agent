@@ -9,7 +9,7 @@ the data-model table (``said(spoken=)``, ``caller_turn_started``, ``llm_turn_sta
 the restaurant job already listened to inside CallController; they keep its behaviour identical after the split.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, Protocol
@@ -21,10 +21,13 @@ from order_agent.model.report import TranscriptLine
 
 @dataclass(frozen=True)
 class Opening:
-    """If nobody speaks within ``wait_secs`` after the channel opens, ``text`` is injected (the agent speaks first)."""
+    """If nobody speaks within ``wait_secs`` after the channel opens, ``text`` is injected (the agent speaks first).
+    ``line``: the exact words, when there is nothing to think about; a head that can say them does so at once and leaves
+    the LLM out of it."""
 
     wait_secs: float
     text: str
+    line: str | None = None
 
 
 @dataclass(frozen=True)
@@ -34,6 +37,19 @@ class OnceLine:
 
     text: str
     on_said: Callable[[], bool | None] | None = None
+
+
+@dataclass(frozen=True)
+class HandOver:
+    """What is said while a head connects the caller with a person. The caller hears both lines."""
+
+    wait: str  # to the caller, before anybody is asked
+    introduction: str  # to the person, once they are there
+
+
+# How a head that can do it reaches a person for a job: True once the two are connected and the agent has introduced the
+# caller (the call then goes on without the agent), False when nobody was free. It decides who that is.
+ReachPerson = Callable[[HandOver], Awaitable[bool]]
 
 
 class Job(Protocol):
@@ -74,6 +90,11 @@ class Job(Protocol):
     def result_message(self, report: Any) -> dict: ...
 
     # --- optional members, with their defaults
+
+    @property
+    def silence_line(self) -> str:
+        """Said before hanging up on a line where nobody has spoken for a long time."""
+        return self.unavailable_line
 
     def speaking(self, text: str) -> None:
         """A sentence is about to be spoken, and may still be cut off: no fact the caller must have heard may be

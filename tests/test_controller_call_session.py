@@ -236,3 +236,46 @@ def test_session_module_imports_no_restaurant_code():
     names = imported_modules(source, "order_agent.controller")
     banned = ("order_agent.model.rules", "order_agent.model.brief", "order_agent.jobs")
     assert [n for n in names if any(n == b or n.startswith(b + ".") for b in banned)] == []
+
+
+# --- an opening with an exact line (spec 012 review I1)
+
+LINE = Opening(0.0, "Say hello.", line="Hello, how can I help you?")
+
+
+async def _line_session(tmp_path, log, says_lines=True):
+    s = _session(tmp_path, FakeJob(LINE), log, sleep=lambda _secs: asyncio.sleep(0))
+    if says_lines:
+        async def say_line(text):
+            log.append(("say", text))
+            return text
+        s._hooks.say_line = say_line
+    return s
+
+
+async def test_a_head_that_can_say_the_line_says_it_without_the_llm(tmp_path, written):
+    log = []
+    s = await _line_session(tmp_path, log)
+    s.restaurant_spoke()  # a noise on the line: it is no reason not to greet
+    s.channel_opened()
+    s.restaurant_spoke()
+    await _settle()
+    assert log == [("say", LINE.line)]
+    assert [(line.role, line.text) for line in s.transcript] == [("agent", LINE.line)]
+
+
+async def test_recognised_words_come_before_the_line(tmp_path, written):
+    log = []
+    s = await _line_session(tmp_path, log)
+    s.channel_opened()
+    s.add_line("restaurant", "Hello? How much is the naan?")  # the normal turn flow answers it
+    await _settle()
+    assert log == []
+
+
+async def test_other_heads_ask_the_llm_for_it(tmp_path, written):
+    log = []
+    s = await _line_session(tmp_path, log, says_lines=False)
+    s.channel_opened()
+    await _settle()
+    assert log == [("inject", "Say hello.")]

@@ -6,7 +6,8 @@ row are a lost call. Here the first model keeps going: the next one is asked as 
 ``hedge_secs`` (or at once when a model fails), and the first to say something is used. The order is the same for every
 request. A model that refused for now ("high demand", a rate limit) is asked again every ``retry_secs``: on 2026-12-14
 both models refused within 2 s and were fine moments later. The request fails only when every model has failed, or
-said nothing for ``limit_secs``.
+said nothing for ``limit_secs``. A reply counts once it has a whole sentence or a tool call: one that breaks off
+before that (phone call 20261216-105406) is a refusal, and one that breaks off later ends there.
 """
 
 from __future__ import annotations
@@ -19,7 +20,16 @@ from livekit.agents import APIConnectionError, APIConnectOptions, APITimeoutErro
 from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS
 from loguru import logger
 
+from order_agent.heads.livekit.sentences import SentenceCutter
+
 _DONE = object()
+
+
+def _try_again(error: Exception) -> bool:
+    """A refusal for now. LiveKit marks any error after the first chunk as not retryable; nothing was used, so here a
+    busy or failing server (429, 5xx) may still be asked again."""
+    status = getattr(error, "status_code", 0)
+    return getattr(error, "retryable", False) or status == 429 or status >= 500
 
 
 class HedgedLLM(llm.LLM):
@@ -78,7 +88,8 @@ class _HedgedStream(llm.LLMStream):
         give_up_at = clock() + limit  # no new attempt after this, and none lasts much longer
         out: asyncio.Queue = asyncio.Queue()
         asked: list[int] = []  # the model of each attempt
-        early: list[list[llm.ChatChunk]] = []  # what each attempt sent before it said anything
+        early: list[list[llm.ChatChunk]] = []  # what each attempt sent before it had a whole sentence or a tool call
+        cutters: list[SentenceCutter] = []
         running: dict[int, asyncio.Task] = {}
         again: list[tuple[float, int]] = []  # (when, model): a model that refused is asked again
         errors: dict[int, str] = {}
@@ -90,20 +101,29 @@ class _HedgedStream(llm.LLMStream):
             attempt = len(asked)
             asked.append(model)
             early.append([])
+            cutters.append(SentenceCutter())
             time_left = min(limit, give_up_at + hedge_secs - clock())
             running[attempt] = asyncio.create_task(self._ask(attempt, model, out, time_left))
+
+        def usable(attempt: int, chunk: llm.ChatChunk) -> bool:
+            """A whole sentence or a tool call. The agent speaks in sentences, so waiting for one costs no time."""
+            delta = chunk.delta
+            return delta is not None and bool(delta.tool_calls or cutters[attempt].push(delta.content or ""))
 
         ask(0)
         next_hedge = clock() + hedge_secs
         try:
             while True:
                 unasked = len(set(asked)) < len(models)
-                due = [when for when, _ in again] + ([next_hedge] if unasked else [])
+                # One that has begun to answer needs no help, unless it breaks off.
+                answering = any(chunk.has_response() for attempt in running for chunk in early[attempt])
+                hedge = unasked and not answering
+                due = [when for when, _ in again] + ([next_hedge] if hedge else [])
                 try:
                     wait = max(0.0, min(due) - clock()) if winner is None and due else None
                     attempt, item = await asyncio.wait_for(out.get(), wait)
                 except TimeoutError:
-                    if unasked and clock() >= next_hedge:
+                    if hedge and clock() >= next_hedge:
                         ask(len(set(asked)), f"No reply from {models[asked[-1]].model} in {hedge_secs:g} s")
                         next_hedge = clock() + hedge_secs
                     for when, model in [entry for entry in again if clock() >= entry[0]]:
@@ -114,11 +134,13 @@ class _HedgedStream(llm.LLMStream):
                     continue
                 if isinstance(item, Exception):
                     if winner is not None:
-                        raise item  # part of its reply is already out: the other model cannot take over
+                        # Part of it is out (perhaps spoken, perhaps a tool call): asking again would repeat it.
+                        logger.warning(f"{models[asked[attempt]].model} broke off its reply ({item!r})"[:200])
+                        return
                     running.pop(attempt)
                     model = asked[attempt]
                     errors[model] = f"{models[model].model}: {item!r}"[:200]
-                    if getattr(item, "retryable", False) and clock() + self._hedged.retry_secs < give_up_at:
+                    if _try_again(item) and clock() + self._hedged.retry_secs < give_up_at:
                         again.append((clock() + self._hedged.retry_secs, model))
                     if unasked:
                         ask(len(set(asked)), f"{models[model].model} failed ({type(item).__name__})")
@@ -126,7 +148,7 @@ class _HedgedStream(llm.LLMStream):
                     elif not running and not again:
                         raise APIConnectionError("every model failed: " + "; ".join(errors.values()))
                     continue
-                if winner is None and (item is _DONE or item.has_response()):
+                if winner is None and (item is _DONE or usable(attempt, item)):
                     winner = attempt
                     for other, task in running.items():
                         if other != winner:

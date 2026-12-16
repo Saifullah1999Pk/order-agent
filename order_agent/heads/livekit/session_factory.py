@@ -23,6 +23,7 @@ from livekit.agents import APIConnectOptions, AgentSession, SessionConnectOption
 from livekit.agents.voice import room_io
 from livekit.agents.voice.turn import TurnHandlingOptions
 from livekit.plugins import google, silero
+from loguru import logger
 
 from order_agent.config import Settings, pick_model, require_google_key
 from order_agent.controller.job import Job
@@ -76,11 +77,16 @@ async def choose_model(settings: Settings, probe: Callable[[str], Awaitable[bool
 def build_llm(settings: Settings, model: str) -> HedgedLLM:
     """Gemini with ``model`` first; the other of the primary and fallback models joins in when it is slow or fails."""
     names = dict.fromkeys((model, settings.model, settings.fallback_model))
-    return HedgedLLM(
-        [google.LLM(model=name, api_key=require_google_key(settings),
-                    http_options=genai_types.HttpOptions(**genai_http_options())) for name in names],
-        hedge_secs=LLM_HEDGE_SECS, limit_secs=LLM_TIMEOUT_SECS,
-    )
+    models = [google.LLM(model=name, api_key=require_google_key(settings),
+                         http_options=genai_types.HttpOptions(**genai_http_options())) for name in names]
+    # Gemini refuses to go on after a tool call without its signature, and the plugin keeps them per model: one shared
+    # store lets either model go on after the other's call (phone call 20261216-174201).
+    try:
+        for other in models[1:]:
+            other._thought_signatures = models[0]._thought_signatures
+    except AttributeError:  # private to the plugin: a later version may keep them elsewhere
+        logger.warning("The Gemini plugin has no _thought_signatures; a model may refuse to go on after the other's tool call")
+    return HedgedLLM(models, hedge_secs=LLM_HEDGE_SECS, limit_secs=LLM_TIMEOUT_SECS)
 
 
 def llm_session_options() -> dict:

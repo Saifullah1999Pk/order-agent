@@ -187,3 +187,21 @@ async def test_stubborn_silent_end_call_still_ends_the_call(job, tmp_path):
     assert await tc.next_turn(timeout=5) is None and tc.ended
     await tc.close()
     assert _saved(session).outcome == "answered" and len(fake.requests) == 2
+
+
+GREETING = "Hello, you have reached Bundu Khan. How can I help you?"
+
+
+async def test_greets_first_when_the_head_asks_for_it(tmp_path):
+    """Spec 012 T022: nobody has said a word, and the conversation then goes on as ever."""
+    job = HelpLineJob(load_restaurant(Path("restaurants/bundu_khan.yaml")), speaks_first=True)
+    tc, fake, session = await _call(job, tmp_path, [
+        (0, [text(GREETING)]),
+        (0, [call("lookup_menu", {"query": "malai boti"})]),
+        (0, [text("The malai boti is 790 rupees.")]),
+    ])
+    assert (await tc.next_turn(timeout=5)).text == GREETING
+    assert GREETING in _context_text(fake.requests[0][0])
+    tc.send("How much is the malai boti?")
+    assert (await tc.next_turn(timeout=5)).text == "The malai boti is 790 rupees."
+    await tc.close()

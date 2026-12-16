@@ -21,14 +21,15 @@ def serve(app=None, main=None) -> None:
 
     The runner module is imported only here: importing it runs load_dotenv(override=True), which a plain
     `import bot` (tests) must not do."""
-    if app is None or main is None:
+    real = app is None or main is None
+    if real:
         from pipecat.runner import run
 
         app = app if app is not None else run.app
         main = main if main is not None else run.main
     register_call_slot(app)  # one call at a time: a second POST /start while a call runs gets 409 and the busy text
     register_page(app)  # the call page at / (before main(), so it wins over the runner's / redirect), /api/restaurants
-    register_livekit(app)  # the LiveKit page at /livekit, its join pass and jobs, the agent's internal callbacks
+    register_livekit(app, recover=real)  # the LiveKit page at /livekit, its join pass and jobs, the agent's internal callbacks
     main()
 
 

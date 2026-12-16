@@ -97,3 +97,55 @@ def test_busy_and_error_messages_come_from_server():
     assert "data.message" in code
     for server_text in ("Someone is on a call right now", "The call service is unavailable", "Request too large"):
         assert server_text not in code, server_text  # shown from the server's answer, never duplicated here
+
+
+# --- phone calls (spec 012 US1, FR-002, FR-015)
+
+
+def _function(name: str) -> str:
+    """The source of one top-level function of the page's script."""
+    code = _code(_app())
+    start = re.search(rf"^(?:async )?function {name}\(", code, re.M)
+    assert start, name
+    return code[start.start():code.index("\n}", start.start())]
+
+
+def test_the_phone_panel_is_hidden_until_the_server_offers_phones():
+    index = INDEX.read_text(encoding="utf-8")
+    assert re.search(r'<div id="phone-panel"[^>]* hidden>', index)
+    assert "Call by phone" in index
+    render = _function("renderPhones")
+    assert "job.phones" in render and "ui.phonePanel.hidden" in render
+
+
+def test_a_phone_call_sends_only_the_id_of_a_saved_phone():
+    start = _function("startPhoneCall")
+    assert "/api/livekit/phone-call" in start and "phone_id: phone.id" in start
+    assert "sip:" not in _code(_app()) and "tel:" not in _code(_app())
+
+
+def test_a_phone_call_never_asks_for_the_microphone_and_plays_no_audio():
+    for name in ("startPhoneCall", "watchPhoneCall", "followPhoneCall"):
+        source = _function(name)
+        assert "checkMicrophone" not in source and "setMicrophoneEnabled" not in source, name
+    assert "autoSubscribe: false" in _function("watchPhoneCall")
+    assert "checkMicrophone" in _function("startCall")  # the browser call is as before
+
+
+def test_a_reloaded_page_finds_its_phone_call_again():
+    """Review M5: the call's id is kept for this tab only, and forgotten when the call is over."""
+    code = _code(_app())
+    assert "sessionStorage" in code and "localStorage" not in code
+    assert "followPhoneCall" in _function("resumePhoneCall")
+    assert "resumePhoneCall()" in _function("loadJobs")
+    assert "rememberPhoneCall" in _function("startPhoneCall")
+
+
+def test_the_page_shows_each_step_and_can_cancel():
+    code = _code(_app())
+    for step in ("dialling", "ringing", "answered", "waiting_retry", "ending", "finished"):
+        assert step in code, step
+    for result in ("busy", "no_answer", "declined", "voicemail", "fault", "cancelled"):
+        assert re.search(rf"\b{result}:", code), result
+    assert 'method: "DELETE"' in code
+    assert "attempts" in _function("attemptText")

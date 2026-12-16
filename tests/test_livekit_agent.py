@@ -2,6 +2,7 @@
 plan "Key design points", contracts/job-interface.md guarantee 5). Text-mode AgentSession, scripted fake LLM."""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from livekit.agents import AgentSession
@@ -320,3 +321,17 @@ async def test_llm_stage_is_kept_for_the_first_step_of_a_turn_only(tmp_path):
     await _collect(agent.timed_stream(ctx, _timed(clock, [(9.0, text("Anything else?"))])))
     assert agent.llm_stage_secs(line.id) == pytest.approx(1.0)
     assert agent.llm_stage_secs("unknown") is None
+
+
+async def test_connecting_the_caller_with_a_person_cannot_be_interrupted(tmp_path):
+    """Spec 012 T026: an interrupted tool would be cancelled while a staff phone rings."""
+    from order_agent.controller.tools import HAND_OVER
+
+    agent = JobAgent(CallSession(FakeJob(), reports_dir=tmp_path, now=NOW), acknowledge=False)
+    log = []
+    ctx = SimpleNamespace(function_call=SimpleNamespace(name=HAND_OVER, arguments="{}"),
+                          speech_handle=SimpleNamespace(interrupted=False),
+                          disallow_interruptions=lambda: log.append("held"))
+    assert await agent._tool_ready(ctx) is True and log == ["held"]
+    ctx.function_call.name = "set_price"
+    assert await agent._tool_ready(ctx) is True and log == ["held"]

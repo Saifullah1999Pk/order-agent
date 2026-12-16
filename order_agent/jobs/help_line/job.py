@@ -1,10 +1,11 @@
 """HelpLineJob: answer the phone for one restaurant and answer menu questions (spec 011 Stage 2, User Story 2).
 
-The answering role: no opening (the caller speaks first); the agent answers only from the restaurant file, through
-the lookup_menu tool (tools.py), and the spoken-price guard (guard.py) drops any sentence with an amount the file does
-not hold. The caller ends the call: after their goodbye the agent says the closing line and calls end_call (outcome
-"answered"); the closing line itself also ends the call in code, as the restaurant job's goodbye lines do, in case the
-LLM forgets end_call, and an end_call without it is refused once (tools.py). A caller who hangs up first gives a call_dropped report with the lookups kept (FR-004).
+The answering role: the caller speaks first, unless the head asks for a greeting (``speaks_first``). The agent answers
+only from the restaurant file, through the lookup_menu tool (tools.py), and the spoken-price guard (guard.py) drops any
+sentence with an amount the file does not hold. The caller ends the call: after their goodbye the agent says the closing
+line and calls end_call (outcome "answered"); the closing line itself also ends the call in code, as the restaurant
+job's goodbye lines do, in case the LLM forgets end_call, and an end_call without it is refused once (tools.py). A caller
+who hangs up first gives a call_dropped report with the lookups kept (FR-004).
 """
 
 import re
@@ -12,26 +13,34 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Literal
 
-from order_agent.controller.job import Job, OnceLine
+from order_agent.controller.job import Job, OnceLine, Opening, ReachPerson
 from order_agent.controller.toolspecs import ToolSpec
 from order_agent.controller.tools import ToolOutcome
 from order_agent.jobs.help_line.guard import PriceGuard
-from order_agent.jobs.help_line.report import (ANSWERED, DROPPED, HelpLineReport, caller_transcript, result_message,
+from order_agent.jobs.help_line.report import (ANSWERED, DROPPED, HANDED_OVER, HelpLineReport, caller_transcript, result_message,
                                                summarise)
-from order_agent.jobs.help_line.tools import CLOSING_LINE, TOOL_SPECS, HelpLineTools, is_agents_goodbye
+from order_agent.jobs.help_line.tools import CLOSING_LINE, HAND_OVER_SPEC, TOOL_SPECS, HelpLineTools, is_agents_goodbye
 from order_agent.model.report import TranscriptLine
 from order_agent.model.restaurant import Restaurant
 
 UNAVAILABLE_LINE = "I'm sorry, I can't answer questions right now. Please call again later. Goodbye."
+SILENCE_LINE = "I can't hear you, so I'll end the call. Please call again. Goodbye."
 NUDGE_TEXT = ("Your last turn said nothing out loud. Answer the caller's last question now in one or two short "
               "sentences; look it up with lookup_menu first if you have not.")
+
+GREETING = "Hello, you have reached {name}. How can I help you?"
+OPENING_TEXT = 'The caller is on the line and waits for you. Say exactly: "{greeting}"'
+CALLER_FIRST = "The caller speaks first. When they say hello, greet them with the restaurant's name and ask how you can help."
+AGENT_FIRST = 'You speak first, with "{greeting}" Greet the caller only once.'
+PERSON = ("\n- When the caller asks for a person, or when you had no useful answer for them twice in a row, call hand_over at "
+          "once. If nobody is free, say so and go on helping.")
 
 PROMPT = """You answer the phone for {name}, a restaurant ({cuisine}). Callers ask about the menu: dishes, prices, \
 the delivery fee, tax and the minimum order. This line answers questions only; it takes no orders (if asked, say so \
 and that they can order through the usual way).
 
 How you answer:
-- The caller speaks first. When they say hello, greet them with the restaurant's name and ask how you can help.
+- {first_words}
 - Answer only from the restaurant's menu file, through the lookup_menu tool. Before you answer about a dish, a menu \
 section or a fee, look it up with lookup_menu, even if you think you know. You know no prices yourself.
 - Say only the prices lookup_menu gave you, each dish's own price. Never guess, round or add up prices, and never \
@@ -44,7 +53,7 @@ such information. Never guess it.
 size when the result gives one.
 - The menu sections are: {sections}. Delivery takes about {minutes} minutes.
 - Speak as on a phone: one or two short, plain sentences per turn. No lists, symbols or markdown. Say amounts in \
-rupees.
+rupees.{person}
 
 Ending the call:
 - The caller ends the call. Never end it while they may still have a question.
@@ -63,12 +72,17 @@ def stt_hint(restaurant: Restaurant) -> str:
 class HelpLineJob(Job):
     job_id = "help_line"
     role: Literal["calling", "answering"] = "answering"
-    opening = None  # the caller speaks first
+    opening: Opening | None = None  # the caller speaks first
     unavailable_line = UNAVAILABLE_LINE
+    silence_line = SILENCE_LINE
 
-    def __init__(self, restaurant: Restaurant, *, clock: Callable[[], datetime] = datetime.now) -> None:
+    def __init__(self, restaurant: Restaurant, *, clock: Callable[[], datetime] = datetime.now,
+                 speaks_first: bool = False, reach_person: ReachPerson | None = None) -> None:
         self.restaurant = restaurant
-        self.tools = HelpLineTools(restaurant, clock=clock)
+        self.greeting = GREETING.format(name=restaurant.name)
+        if speaks_first:
+            self.opening = Opening(0.0, OPENING_TEXT.format(greeting=self.greeting), line=self.greeting)
+        self.tools = HelpLineTools(restaurant, clock=clock, reach_person=reach_person)
         self.closing_line = self.tools.closing_line
         self.guard = PriceGuard.for_restaurant(restaurant)
         self._end_after_line: Callable[[str, str], bool] | None = None
@@ -80,11 +94,13 @@ class HelpLineJob(Job):
 
     def instructions(self) -> str:
         r = self.restaurant
+        first_words = CALLER_FIRST if self.opening is None else AGENT_FIRST.format(greeting=self.greeting)
         return PROMPT.format(name=r.name, cuisine=r.cuisine, sections=", ".join(s.name for s in r.menu),
-                             minutes=r.delivery_minutes, closing=self.closing_line)
+                             minutes=r.delivery_minutes, closing=self.closing_line, first_words=first_words,
+                             person=PERSON if self.tools.can_hand_over else "")
 
     def tool_specs(self) -> tuple[ToolSpec, ...]:
-        return TOOL_SPECS
+        return (*TOOL_SPECS, HAND_OVER_SPEC) if self.tools.can_hand_over else TOOL_SPECS
 
     def nudge_text(self) -> str:
         return NUDGE_TEXT
@@ -128,7 +144,7 @@ class HelpLineJob(Job):
     def build_report(
         self, outcome: str, reason: str, transcript: list[TranscriptLine], started_at: datetime, ended_at: datetime
     ) -> HelpLineReport:
-        if outcome not in (ANSWERED, DROPPED):
+        if outcome not in (ANSWERED, DROPPED, HANDED_OVER):
             raise ValueError(f"not a help-line outcome: {outcome!r}")
         return HelpLineReport(outcome=outcome, reason=reason, restaurant_id=self.restaurant.id,
                               lookups=list(self.tools.lookups), blocked_sentences=list(self.guard.blocked),
