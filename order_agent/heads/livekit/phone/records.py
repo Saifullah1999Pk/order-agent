@@ -3,7 +3,9 @@ outlives an agent that crashes, so every record gets closed. A record names the 
 
 An incoming call names our line and has one attempt: it rings, and is answered, or the caller gives up or hears busy.
 
-how_ended: completed, dropped (the far end hung up, or the job gave up without an ending), silence, voicemail,
+A handover adds the staff phone and its attempts; from the moment both are connected ``handed_over`` is true.
+
+how_ended: completed, handed_over (the two talked until one of them hung up), dropped (the far end hung up, or the job gave up without an ending), silence, voicemail,
 not_answered, cancelled (the tester stopped it), time_limit or fault.
 """
 
@@ -34,6 +36,7 @@ from order_agent.heads.livekit.phone.results import (
 )
 
 NO_REPORT = "no_report"
+HANDED_OVER = "handed_over"
 _CALL_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
@@ -63,6 +66,8 @@ class PhoneRecord:
     how_ended: str = ""
     talk_secs: float | None = None
     handed_over: bool = False
+    staff: dict | None = None  # {"id", "name"} of the phone a caller was to be handed over to
+    staff_attempts: list[Attempt] = field(default_factory=list)
     outcome: str = NO_REPORT  # the conversation's own report
     report: str = ""
     ended_at: str | None = None
@@ -131,6 +136,31 @@ class PhoneRecords:
         record.step = status
         self._write(record)
 
+    def staff_rings(self, record: PhoneRecord, staff: SavedPhone) -> None:
+        record.staff = {"id": staff.id, "name": staff.name}
+        record.staff_attempts.append(Attempt(len(record.staff_attempts) + 1, self._stamp()))
+        self._write(record)
+
+    def staff_finished(self, record: PhoneRecord, result: str, detail: str) -> None:
+        """Nobody was free."""
+        if record.staff_attempts:
+            last = record.staff_attempts[-1]
+            last.ended_at, last.result, last.detail = self._stamp(), result or FAULT, detail
+            self._write(record)
+
+    def hand_over(self, record: PhoneRecord) -> None:
+        """The caller and the person are connected."""
+        record.handed_over = True
+        if record.staff_attempts:
+            last = record.staff_attempts[-1]
+            last.answered_at, last.result = self._stamp(), ANSWERED
+        self._write(record)
+
+    def keep_report(self, record: PhoneRecord, outcome: str, report: str) -> None:
+        """The conversation with the agent is over; the call is not."""
+        record.outcome, record.report = outcome, report
+        self._write(record)
+
     def close(self, record: PhoneRecord, *, outcome: str = NO_REPORT, report: str = "", how_ended: str = "") -> None:
         """The call is over; the first close counts. Without ``how_ended`` it follows from what was posted."""
         if record.state != "open":
@@ -149,6 +179,10 @@ class PhoneRecords:
         record.ended_at = self._stamp()
         if last is not None:
             last.ended_at = last.ended_at or record.ended_at
+        if record.staff_attempts and (staff := record.staff_attempts[-1]).ended_at is None:
+            staff.ended_at = record.ended_at
+            if not staff.result:
+                staff.result, staff.detail = NO_ANSWER, CANCELLED
         record.talk_secs = self._talked(last)
         record.state = record.step = "finished"
         self._write(record)
@@ -190,7 +224,8 @@ class PhoneRecords:
     @staticmethod
     def _from(data: dict) -> PhoneRecord | None:
         try:
-            return PhoneRecord(**{**data, "attempts": [Attempt(**a) for a in data["attempts"]]})
+            attempts = {name: [Attempt(**a) for a in data.get(name, [])] for name in ("attempts", "staff_attempts")}
+            return PhoneRecord(**{**data, **attempts})
         except (KeyError, TypeError):
             logger.warning(f"The phone record of call {data['call_id']} cannot be read; left as it is")
             return None
@@ -205,6 +240,8 @@ class PhoneRecords:
     def _ending(record: PhoneRecord, last: Attempt | None, outcome: str, talked: bool) -> str:
         if record.result == VOICEMAIL:
             return VOICEMAIL
+        if record.handed_over:
+            return HANDED_OVER
         if last is None or last.result == FAULT:
             return FAULT
         if last.result != ANSWERED:

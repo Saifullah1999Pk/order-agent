@@ -67,6 +67,7 @@ class _RoomService:
             raise api.ServerError(api.ServerErrorCode.NOT_FOUND, "room not found", status=404)
         return api.ListParticipantsResponse(participants=[
             api.ParticipantInfo(identity=i, kind=api.ParticipantInfo.Kind.AGENT if i.startswith("agent")
+                                else api.ParticipantInfo.Kind.SIP if i.startswith(("sip_", "staff", "phone"))
                                 else api.ParticipantInfo.Kind.STANDARD)
             for i in self._fake.participants])
 

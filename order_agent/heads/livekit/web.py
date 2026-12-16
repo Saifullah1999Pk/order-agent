@@ -17,7 +17,8 @@ the id of a saved phone; the page gets a hidden, listen-only pass, and the agent
 the room while it rings or waits for its next attempt, and it goes on when the page is closed.
 
 A customer who phones the help line is already in a room LiveKit made, and no page is involved: the agent asks for the
-slot at /internal/livekit/phone-in, and from then on it is a phone call like any other.
+slot at /internal/livekit/phone-in, and from then on it is a phone call like any other. When the agent has handed them over
+to a person and left, nobody but this module knows of the call: it ends it as soon as one of the two phones has gone.
 
 Plain ASGI callables (no FastAPI/Starlette import, as page_routes.py), and of LiveKit only livekit.api (the web
 app must not load the agent framework). The join pass and the LiveKit secret are never logged.
@@ -41,7 +42,7 @@ from loguru import logger
 
 from order_agent.config import Settings, load_settings
 from order_agent.heads.livekit.phone.phones import PhonesError, SavedPhone, find_phone, load_phones
-from order_agent.heads.livekit.phone.records import PhoneRecord, PhoneRecords
+from order_agent.heads.livekit.phone.records import HANDED_OVER, PhoneRecord, PhoneRecords
 from order_agent.heads.livekit.phone.results import ANSWERED, ATTEMPT_RESULTS, CANCELLED, FAULT, INCOMING
 from order_agent.heads.livekit.phone.rooms import delete_room, incoming_call_id, incoming_room_prefix
 from order_agent.heads.shared.call_request import karachi_now
@@ -67,6 +68,7 @@ PHONE_IN_JOBS = (HELP_LINE,)  # the jobs customers can phone
 LIST_SECS = 5.0  # LiveKit has this long to list its rooms
 ALIVE = "alive"
 PHONE_STEPS = (ALIVE, "dialling", "ringing", ANSWERED, "waiting_retry", "finished")  # the agent's status posts
+STAFF_STEPS = ("staff_dialling", "staff_finished", "handed_over")  # the same, when it hands a customer over
 RESERVE_SECS = 20.0  # the page's "agent did not join" wait
 FIRST_CHECK_SECS = 60.0  # the room's first liveness check, after call-start
 RECHECK_SECS = 60.0
@@ -105,6 +107,7 @@ class CallReservation:
     agent_done: asyncio.Event = field(default_factory=asyncio.Event)
     checked_in: bool = False
     silent_secs: float = 0.0
+    handed_over: bool = False  # the agent has left the caller with a person
 
 
 def livekit_api(settings: Settings) -> Any:
@@ -327,6 +330,9 @@ class LiveKitCalls:
         if current.record is None:
             self._clear(current)
             return True
+        if current.handed_over:  # only the agent's part is over
+            self._records().keep_report(current.record, outcome, report)
+            return True
         self._records().close(current.record, outcome=outcome, report=report)
         self._end_phone_call(current, wait_for_agent=False)
         return True
@@ -379,9 +385,32 @@ class LiveKitCalls:
                 or current.room != room):
             return False
         current.checked_in, current.silent_secs = True, 0.0
-        if status != ALIVE:
+        if status in STAFF_STEPS:
+            self._staff_status(current, status, result, detail)
+        elif status != ALIVE:
             self._records().status(current.record, status, attempt, result, detail)
         return True
+
+    def _staff_status(self, current: CallReservation, status: str, result: str, detail: str) -> None:
+        """Handing a customer over to a person; ``detail`` of staff_dialling is the saved phone's id. Refused: not a call
+        that can be handed over, or no such staff phone; nothing is dialled then."""
+        records = self._records()
+        if current.record.direction != INCOMING:
+            raise Refused(400, "bad_request", "Only a customer can be handed over.")
+        if status == "staff_dialling":
+            try:
+                staff = find_phone(load_phones(self.settings().phones_path), detail, "staff")
+            except PhonesError:
+                staff = None
+            if staff is None:
+                raise Refused(400, "bad_request", "There is no such staff phone.")
+            records.staff_rings(current.record, staff)
+        elif status == "staff_finished":
+            records.staff_finished(current.record, result, detail)
+        else:
+            current.handed_over = True
+            records.hand_over(current.record)
+            logger.info(f"Phone call {current.call_id} is handed over to a person")
 
     def phone_view(self, call_id: str) -> dict | None:
         """What the page shows of a phone call, during it and after it; None for any other id. It is ``finished`` only
@@ -557,6 +586,9 @@ class LiveKitCalls:
             reservation.silent_secs += PHONE_TICK_SECS
             if elapsed >= CEILING_SECS:
                 why = f"started {CEILING_SECS / 60:.0f} minutes ago"
+            elif reservation.handed_over:
+                if await self._phones_there(reservation) in (0, 1):
+                    why = "one of the two has hung up"
             elif reservation.silent_secs >= (AGENT_SILENT_SECS if reservation.checked_in else AGENT_START_SECS):
                 why = f"the agent has not checked in for {reservation.silent_secs:.0f} s"
             elif elapsed % RECHECK_SECS == 0:
@@ -565,9 +597,15 @@ class LiveKitCalls:
                     why = "no call-end and the room has no call"
             if self.reservation is not reservation or reservation.state == "ending":
                 return
-        logger.warning(f"Phone call {reservation.call_id}: {why}; ending it")
+        logger.log("INFO" if reservation.handed_over else "WARNING",
+                   f"Phone call {reservation.call_id}: {why}; ending it")
         over_time = elapsed >= CEILING_SECS
-        self._close_record(reservation, "time_limit" if over_time else FAULT)
+        if reservation.handed_over:
+            record = reservation.record
+            self._records().close(record, outcome=record.outcome, report=record.report,
+                                  how_ended="time_limit" if over_time else HANDED_OVER)
+        else:
+            self._close_record(reservation, "time_limit" if over_time else FAULT)
         self._end_phone_call(reservation, wait_for_agent=over_time)
 
     async def _room_state(self, reservation: CallReservation) -> Literal["in_use", "empty", "unknown"]:
@@ -576,26 +614,36 @@ class LiveKitCalls:
         caller is needed."""
         record = reservation.record
         caller_needed = record is None or record.step == ANSWERED
+        found = await self._participants(reservation.room)
+        if found is None:
+            return "unknown"
+        kinds = [p.kind == api.ParticipantInfo.Kind.AGENT for p in found if not p.identity.startswith(WATCHER_PREFIX)]
+        return "in_use" if any(kinds) and not (caller_needed and all(kinds)) else "empty"
+
+    async def _phones_there(self, reservation: CallReservation) -> int | None:
+        """How many phones are on the line; None: LiveKit cannot be asked."""
+        found = await self._participants(reservation.room)
+        return None if found is None else sum(p.kind == api.ParticipantInfo.Kind.SIP for p in found)
+
+    async def _participants(self, room: str) -> list | None:
+        """Who is in the room, nobody when it is gone; None: LiveKit cannot be asked."""
         try:
             lk = self._api_factory(self.settings())
         except Exception as exc:
             logger.warning(f"LiveKit not asked about room ({type(exc).__name__})")
-            return "unknown"
+            return None
         try:
-            found = await lk.room.list_participants(api.ListParticipantsRequest(room=reservation.room))
-            kinds = [p.kind == api.ParticipantInfo.Kind.AGENT for p in found.participants
-                     if not p.identity.startswith(WATCHER_PREFIX)]
-            return "in_use" if any(kinds) and not (caller_needed and all(kinds)) else "empty"
+            found = await asyncio.wait_for(lk.room.list_participants(api.ListParticipantsRequest(room=room)), LIST_SECS)
+            return list(found.participants)
         except api.ServerError as exc:
             if exc.code == api.ServerErrorCode.NOT_FOUND:
-                return "empty"
+                return []
             logger.warning(f"LiveKit room check failed ({exc.code})")
-            return "unknown"
         except Exception as exc:
             logger.warning(f"LiveKit room check failed ({type(exc).__name__})")
-            return "unknown"
         finally:
             await lk.aclose()
+        return None
 
     def _clear(self, reservation: CallReservation) -> None:
         if self.reservation is not reservation:
@@ -818,10 +866,13 @@ class InternalPhoneStatus(_Internal):
 
     def handle(self, body: dict) -> tuple[int, dict]:
         status, attempt, result = body.get("status", ""), body.get("attempt", ""), body.get("result", "")
-        if status not in PHONE_STEPS or not attempt.isdecimal() or result not in ("", *ATTEMPT_RESULTS):
+        if status not in (*PHONE_STEPS, *STAFF_STEPS) or not attempt.isdecimal() or result not in ("", *ATTEMPT_RESULTS):
             return 400, {"error": "bad_request"}
-        taken = self.calls.phone_status(body.get("call_id", ""), body.get("room", ""), status, int(attempt), result,
-                                        body.get("detail", "")[:60])
+        try:
+            taken = self.calls.phone_status(body.get("call_id", ""), body.get("room", ""), status, int(attempt), result,
+                                            body.get("detail", "")[:60])
+        except Refused as refused:
+            return refused.status, refused.body
         return (200, {"ok": True}) if taken else (409, {"error": "not_current"})
 
 

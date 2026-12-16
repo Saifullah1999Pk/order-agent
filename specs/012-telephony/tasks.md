@@ -47,8 +47,8 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
 ## Stage 3: handing over to a person
 
 - [x] T025 `hand_over` tool on the help-line job behind a head hook; staff phones in `phones.yaml` (FR-009)
-- [ ] T026 The handover itself: dial staff, one line, agent leaves, slot kept until the room is empty; staff unavailable;
+- [x] T026 The handover itself: dial staff, one line, agent leaves, slot kept until the room is empty; staff unavailable;
   customer hangs up while staff ring
-- [ ] T027 Records for handovers
+- [x] T027 Records for handovers
 - [ ] T028 [LIVE] Two robot phones (SC-004); SC-006 comparison; review; PR with Saif's OK
 - [ ] T029 Remind Saif about Deepgram
