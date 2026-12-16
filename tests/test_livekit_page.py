@@ -132,9 +132,18 @@ def test_a_phone_call_never_asks_for_the_microphone_and_plays_no_audio():
     assert "checkMicrophone" in _function("startCall")  # the browser call is as before
 
 
+def test_a_reloaded_page_finds_its_phone_call_again():
+    """Review M5: the call's id is kept for this tab only, and forgotten when the call is over."""
+    code = _code(_app())
+    assert "sessionStorage" in code and "localStorage" not in code
+    assert "followPhoneCall" in _function("resumePhoneCall")
+    assert "resumePhoneCall()" in _function("loadJobs")
+    assert "rememberPhoneCall" in _function("startPhoneCall")
+
+
 def test_the_page_shows_each_step_and_can_cancel():
     code = _code(_app())
-    for step in ("dialling", "ringing", "answered", "waiting_retry", "finished"):
+    for step in ("dialling", "ringing", "answered", "waiting_retry", "ending", "finished"):
         assert step in code, step
     for result in ("busy", "no_answer", "declined", "voicemail", "fault", "cancelled"):
         assert re.search(rf"\b{result}:", code), result

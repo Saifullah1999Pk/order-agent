@@ -15,6 +15,7 @@ const CANCEL_GRACE_MS = 600; // a double click on Call must not cancel the call 
 const PHONE_POLL_MS = 1000;
 const PHONE_POLL_FAILURES = 10; // in a row, before the page gives up following a phone call
 const PHONE_CALL_PATH = "/api/livekit/phone-call";
+const PHONE_CALL_KEY = "order-agent.phone-call"; // this tab's phone call, so that a reloaded page finds it again
 const PHONE_IDENTITY = "phone"; // the phone in the call's room
 
 const AGENT_STATE = "lk.agent.state";
@@ -139,6 +140,7 @@ async function loadJobs() {
   }
   renderJobs();
   selectJob(jobs[0]);
+  resumePhoneCall();
 }
 
 function renderJobs() {
@@ -674,6 +676,7 @@ function showPhoneStep(call, view) {
   const name = str(view.phone);
   if (view.step === "finished") {
     const text = resultText(view);
+    forgetPhoneCall();
     if (!call.resultShown) {
       ui.result.replaceChildren(make("h3", null, text));
       ui.result.className = "result";
@@ -681,6 +684,8 @@ function showPhoneStep(call, view) {
     finish(call, text + ".");
   } else if (call.cancelled) {
     setState("connecting", "Stopping the call…");
+  } else if (view.step === "ending") {
+    setState("connecting", resultText(view) + ". Hanging up…"); // the next call can start once the line is down
   } else if (view.step === "answered") {
     setState("in-call", "On the phone with " + name + ".");
   } else if (view.step === "waiting_retry") {
@@ -692,6 +697,60 @@ function showPhoneStep(call, view) {
   } else {
     setState("connecting", "Getting ready to call " + name + "…");
   }
+}
+
+function rememberPhoneCall(call) {
+  try {
+    sessionStorage.setItem(PHONE_CALL_KEY, JSON.stringify({ callId: call.callId, name: otherParty }));
+  } catch {
+    // no storage: a reloaded page cannot find the call, nothing else changes
+  }
+}
+
+function forgetPhoneCall() {
+  try {
+    sessionStorage.removeItem(PHONE_CALL_KEY);
+  } catch {
+    // as above
+  }
+}
+
+// After a reload: the phone call this tab started goes on, so show it again and let it be cancelled. What was said
+// meanwhile is not shown: the pass for the room has run out.
+async function resumePhoneCall() {
+  let saved = null;
+  try {
+    saved = JSON.parse(sessionStorage.getItem(PHONE_CALL_KEY));
+  } catch {
+    return;
+  }
+  if (!saved || !str(saved.callId) || current) return;
+  const call = newPhoneCall({ name: str(saved.name) }, saved.callId);
+  let view;
+  try {
+    view = await phoneView(call);
+  } catch (error) {
+    if (!isLive(call)) return;
+    if (error.message === "error 404") { // the server does not know it any more
+      current = null;
+      return forgetPhoneCall();
+    }
+    return followPhoneCall(call); // not reached this time: keep asking
+  }
+  if (!isLive(call)) return;
+  if (view.step === "finished") {
+    current = null;
+    return forgetPhoneCall();
+  }
+  ui.transcriptEmpty.textContent = "The page was reloaded: the conversation can't be shown, but the call goes on.";
+  showPhoneStep(call, view);
+  followPhoneCall(call);
+}
+
+function newPhoneCall(phone, callId) {
+  otherParty = str(phone.name);
+  current = { room: null, timer: null, done: false, resultShown: false, phone, callId, cancelled: false };
+  return current;
 }
 
 async function phoneView(call, options) {
@@ -752,11 +811,8 @@ async function startPhoneCall() {
   if (!phone) return;
   const fields = fieldsForCall();
   if (!fields) return;
-  otherParty = str(phone.name);
+  const call = newPhoneCall(phone, null);
   ui.transcriptEmpty.textContent = "What " + otherParty + " and the agent say will appear here.";
-
-  const call = { room: null, timer: null, done: false, resultShown: false, phone, callId: null, cancelled: false };
-  current = call;
   setState("connecting", "Getting ready to call " + otherParty + "…");
   let pass;
   try {
@@ -765,6 +821,7 @@ async function startPhoneCall() {
     return fail(call, error.message);
   }
   call.callId = str(pass.call_id);
+  rememberPhoneCall(call);
   if (!isLive(call)) return;
   if (call.cancelled) cancelPhoneCall(call);
   else watchPhoneCall(call, pass);
@@ -801,6 +858,7 @@ window.addEventListener("pageshow", (event) => {
   if (current) stopCall(current);
   hide(ui.error);
   setState("idle", choice ? READY_TEXT : "");
+  resumePhoneCall();
 });
 
 loadJobs();
