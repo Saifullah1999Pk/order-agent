@@ -94,7 +94,11 @@ class Dialer:
         """The phone of the current attempt rings."""
         if not self._ring_posted:
             self._ring_posted = True
-            self._ring_post = asyncio.ensure_future(self._post("ringing", attempt=self._attempt))
+            self._ring_post = asyncio.ensure_future(self._post_ringing())
+
+    async def _post_ringing(self) -> None:
+        if await self._post("ringing", attempt=self._attempt) == 409:
+            self.cancel()
 
     async def run(self) -> str:
         """The call's result: answered, or the last attempt's result, or cancelled. The final result is posted

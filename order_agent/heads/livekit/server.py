@@ -21,6 +21,7 @@ import asyncio
 import functools
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -32,10 +33,14 @@ from order_agent.heads.livekit.callbacks import WebAppCallbacks
 from order_agent.heads.livekit.live_session import MODELS_KEY, start_live_session
 from order_agent.heads.livekit.phone.dialer import Dialer
 from order_agent.heads.livekit.phone.phones import find_phone, load_phones
-from order_agent.heads.livekit.phone.results import ANSWERED, FAULT
+from order_agent.heads.livekit.phone.results import ANSWERED, FAULT, fault_text
+from order_agent.heads.livekit.phone.rooms import free_room as free_livekit_room
 from order_agent.heads.livekit.session_factory import load_speech_models
 from order_agent.heads.shared.call_request import karachi_now
 from order_agent.jobs.registry import CallRequest, JobRegistry
+
+
+CHECK_IN_SECS = 5.0  # on a phone call; the web app gives an agent up after 20 s without one
 
 
 def read_dispatch(metadata: str, registry: JobRegistry) -> tuple[str, CallRequest]:
@@ -73,6 +78,15 @@ def preload_turn_detector() -> None:
     local_inference.init_eot()
 
 
+@dataclass
+class _PhoneCall:
+    """What has to be stopped when a phone call's job ends."""
+
+    check_in: asyncio.Task | None = None
+    dialer: Dialer | None = None
+    line: Any = None  # phone/live.py's PhoneLine
+
+
 class CallServer:
     """The agent server's three hooks, with what they need injected (tests pass fakes)."""
 
@@ -84,6 +98,7 @@ class CallServer:
         callbacks: Any = None,
         start_session: Callable[[Any, CallSession, Settings], Awaitable[None]] = start_live_session,
         open_line: Callable[[Any, Settings], Awaitable[Any]] = open_phone_line,
+        free_room: Callable[[Settings, str], Awaitable[None]] = free_livekit_room,
         clock: Callable[[], datetime] = karachi_now,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
@@ -92,6 +107,7 @@ class CallServer:
         self.callbacks = callbacks or WebAppCallbacks.from_settings(settings)
         self._start_session = start_session
         self._open_line = open_line
+        self._free_room = free_room
         self._clock = clock
         self._sleep = sleep
 
@@ -138,13 +154,17 @@ class CallServer:
             ctx.shutdown(reason="bad call request")
             return
         calls: list[CallSession] = []
+        phone_id = read_phone_id(ctx.job.metadata)
+        phone_call = _PhoneCall() if phone_id is not None else None
 
         async def ended() -> None:
+            if phone_call is not None:
+                await self._hang_up(phone_call, room)
             await self._ended(calls[0] if calls else None, call_id, room)
 
         ctx.add_shutdown_callback(ended)  # before the job is built: however the job ends, call-end is posted
-        if (phone_id := read_phone_id(ctx.job.metadata)) is not None:
-            await self._phone_call(ctx, call_id, request, phone_id, calls)
+        if phone_call is not None:
+            await self._phone_call(ctx, call_id, request, phone_id, calls, phone_call)
             return
         try:
             call = self._new_call(request)
@@ -165,7 +185,7 @@ class CallServer:
         return CallSession(job, reports_dir=self.settings.reports_dir, now=self._clock())
 
     async def _phone_call(self, ctx: Any, call_id: str, request: CallRequest, phone_id: str,
-                          calls: list[CallSession]) -> None:
+                          calls: list[CallSession], phone_call: _PhoneCall) -> None:
         """Dials the saved phone and, once it is answered, holds the conversation. ``calls`` gets the conversation then
         and not before, so a call nobody answered writes no report."""
         post = functools.partial(self.callbacks.phone_status, call_id, ctx.room.name)
@@ -179,17 +199,24 @@ class CallServer:
         async def note(result: str, detail: str = "") -> None:
             await post("finished", attempt=attempt, result=result, detail=detail)
 
+        def stop() -> None:
+            logger.warning("The web app does not know this phone call any more; hanging up")
+            if phone_call.dialer is not None:
+                phone_call.dialer.cancel()
+            ctx.shutdown(reason="not the current call")
+
+        phone_call.check_in = asyncio.ensure_future(self._check_in(post, stop))
         try:
             phone = find_phone(load_phones(self.settings.phones_path), phone_id, "restaurant")
             if phone is None:
                 raise ValueError("the phone is not saved")
             self._new_call(request)  # a job that cannot be built must not ring anybody's phone
-            line = await self._open_line(ctx, self.settings)
-            dialer = Dialer(lambda: line.dial(phone), post_attempt, attempts=self.settings.phone_attempts,
+            line = phone_call.line = await self._open_line(ctx, self.settings)
+            dialer = phone_call.dialer = Dialer(lambda: line.dial(phone), post_attempt, attempts=self.settings.phone_attempts,
                             retry_secs=self.settings.phone_retry_secs, sleep=self._sleep)
             line.watch(ringing=dialer.ringing, gone=dialer.cancel)
-        except Exception:
-            logger.exception("Phone call not started")
+        except Exception as exc:
+            logger.error(f"Phone call not started: {fault_text(exc)}")
             await note(FAULT)
             ctx.shutdown(reason="phone call not started")
             return
@@ -202,10 +229,29 @@ class CallServer:
             call = self._new_call(request)  # its clock starts now, not when the first attempt was made
             calls.append(call)
             await line.talk(call, note)
-        except Exception:
-            logger.exception("The phone was answered but the conversation could not be started")
+        except Exception as exc:
+            logger.error(f"The phone was answered but the conversation could not be started: {fault_text(exc)}")
             await note(ANSWERED, FAULT)
             ctx.shutdown(reason="call setup failed")
+
+    async def _check_in(self, post: Callable[..., Awaitable[int | None]], stop: Callable[[], None]) -> None:
+        """Tells the web app that this phone call is alive, until the job ends; its 409 ends the call. No answer (it
+        restarts) changes nothing."""
+        while await post("alive") != 409:
+            await self._sleep(CHECK_IN_SECS)
+        stop()
+
+    async def _hang_up(self, phone_call: _PhoneCall, room: str) -> None:
+        """However the job ends, no phone stays connected with nobody on the line (FR-010)."""
+        if phone_call.check_in is not None:
+            phone_call.check_in.cancel()
+        try:
+            if phone_call.line is not None:
+                await phone_call.line.release()
+            else:
+                await self._free_room(self.settings, room)
+        except Exception as exc:
+            logger.error(f"The phone's room could not be deleted: {fault_text(exc)}")
 
     async def _ended(self, call: CallSession | None, call_id: str, room: str) -> None:
         if call is None:  # the job was never built

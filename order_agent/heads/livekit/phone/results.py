@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import traceback
+from pathlib import Path
+
 from livekit import api
 
 ANSWERED, BUSY, NO_ANSWER, DECLINED, VOICEMAIL, FAULT = (
@@ -31,6 +34,14 @@ def result_of(error: BaseException) -> str:
 
 def retried(result: str) -> bool:
     return result in (BUSY, NO_ANSWER)
+
+
+def fault_text(error: BaseException) -> str:
+    """What went wrong and where, for the log: without the message and without loguru's values of variables, since both
+    may hold an address."""
+    frames = traceback.extract_tb(error.__traceback__)
+    at = f" at {Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else ""
+    return f"{type(error).__name__}{at}"
 
 
 def failure_detail(error: BaseException) -> str:

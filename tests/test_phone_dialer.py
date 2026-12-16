@@ -158,6 +158,15 @@ async def test_ringing_is_posted_once_per_attempt_and_only_while_dialling():
     assert rig.posts == [("dialling", 1, ""), ("ringing", 1, ""), ("answered", 1, "")]
 
 
+async def test_a_refused_ringing_post_stops_the_call_too():
+    """Review M8: a 409 counts at any time."""
+    rig = Rig(asyncio.Event(), post_status={"ringing": [409]})
+    run = asyncio.ensure_future(rig.dialer.run())
+    await settle()
+    rig.dialer.ringing()
+    assert await run == "cancelled" and rig.hung == 1
+
+
 async def test_stopping_the_job_stops_the_dialling():
     rig = Rig(asyncio.Event())
     run = asyncio.ensure_future(rig.dialer.run())

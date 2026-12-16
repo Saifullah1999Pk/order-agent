@@ -67,8 +67,13 @@ def rig(tmp_path, monkeypatch):
 
     monkeypatch.setattr(live, "wire", wire)
     call = CallSession(FakeJob(), reports_dir=tmp_path, now=NOW)
-    line = PhoneLine(ctx, Settings(), parts=None)
-    return SimpleNamespace(room=room, ctx=ctx, session=session, opened=opened, call=call, line=line, hooks=hooks)
+    freed = []
+
+    async def free_room(_settings, name):
+        freed.append(name)
+
+    line = PhoneLine(ctx, Settings(), parts=None, free_room=free_room)
+    return SimpleNamespace(room=room, ctx=ctx, session=session, opened=opened, call=call, line=line, hooks=hooks, freed=freed)
 
 
 async def _note(*_args, **_kwargs):
@@ -119,6 +124,43 @@ async def test_ringing_and_a_vanished_room_are_reported(rig):
     assert seen == ["ringing", "ringing"]
     rig.room.emit("disconnected", "ROOM_DELETED")
     assert seen[-1] == "gone"
+
+
+async def test_a_dial_request_that_outlives_a_cancel_is_hung_up_as_well(rig, monkeypatch):
+    """Review I2: the request was on its way when the room was deleted, and may open it again with a phone in it."""
+    answer = asyncio.Event()
+
+    async def dial(_settings, _phone, _room):
+        await answer.wait()
+
+    monkeypatch.setattr(live.dialer, "dial", dial)
+    dialling = asyncio.ensure_future(rig.line.dial("phone"))
+    await settle()
+    dialling.cancel()
+    releasing = asyncio.ensure_future(rig.line.release())
+    await settle()
+    assert rig.freed == ["call-c-1"] and not releasing.done()
+    answer.set()
+    await releasing
+    assert rig.freed == ["call-c-1"] * 2
+
+
+async def test_a_dial_request_that_never_returns_is_given_up(rig, monkeypatch):
+    async def dial(*_args):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(live.dialer, "dial", dial)
+    monkeypatch.setattr(live, "REQUEST_END_SECS", 0.01)
+    dialling = asyncio.ensure_future(rig.line.dial("phone"))
+    await settle()
+    dialling.cancel()
+    await rig.line.release()
+    assert len(rig.freed) == 2
+
+
+async def test_release_without_a_pending_request_deletes_the_room_once(rig):
+    await rig.line.release()
+    assert rig.freed == ["call-c-1"]
 
 
 async def test_the_goodbye_is_not_cut_off_by_the_hang_up(rig, monkeypatch):

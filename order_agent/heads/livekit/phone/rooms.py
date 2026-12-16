@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from livekit import api
 from loguru import logger
 
+from order_agent.config import Settings
+
 DELETE_SECS = 5.0  # LiveKit has this long to answer one try
+FREE_TRIES = 3
 
 
 async def delete_room(lk: Any, room: str) -> bool:
@@ -23,3 +27,17 @@ async def delete_room(lk: Any, room: str) -> bool:
     except Exception as exc:
         logger.warning(f"Room not deleted ({type(exc).__name__})")
     return False
+
+
+async def free_room(settings: Settings, room: str, *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+    """The agent's end: nobody talks on this line any more, so no phone may stay in the room. A few tries; after that the
+    web app, which holds the call's slot until the room is gone, goes on."""
+    lk = api.LiveKitAPI(settings.livekit_url, settings.livekit_api_key, settings.livekit_api_secret)
+    try:
+        for number in range(FREE_TRIES):
+            if number:
+                await sleep(1.0)
+            if await delete_room(lk, room):
+                return
+    finally:
+        await lk.aclose()

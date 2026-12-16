@@ -19,12 +19,14 @@ from order_agent.heads.livekit.live_session import LiveParts, LiveSession, prepa
 from order_agent.heads.livekit.phone import dialer
 from order_agent.heads.livekit.phone.dialer import PHONE_IDENTITY
 from order_agent.heads.livekit.phone.phones import SavedPhone
-from order_agent.heads.livekit.phone.results import ANSWERED, VOICEMAIL
+from order_agent.heads.livekit.phone.results import ANSWERED, VOICEMAIL, fault_text
+from order_agent.heads.livekit.phone.rooms import free_room as free_livekit_room
 from order_agent.heads.livekit.phone.voicemail import VoicemailScreen
 
 CALL_STATUS = "sip.callStatus"  # LiveKit's attribute on a phone's participant: dialing, ringing, active, hangup
 PHONE_JOIN_SECS = 5.0  # an answered phone is in the room already, unless it hung up again
 SILENCE_SECS = 120.0  # no recognised words from the phone for this long (nobody there, hold music): the call ends
+REQUEST_END_SECS = 5.0  # a dial request whose room was deleted fails within this time, or is given up
 LAST_WORDS_SECS = 0.7  # speech that was played here is still on its way to the phone
 
 
@@ -111,15 +113,18 @@ class LineWatch:
                 logger.warning("The session is closing; no goodbye")
         try:
             await self._call.finish("call_dropped", reason)
-        except Exception:
-            logger.exception("Could not write the report; the call will still end")
+        except Exception as exc:
+            logger.error(f"Could not write the report; the call will still end ({fault_text(exc)})")
         await self._live.hooks.hangup()
 
 
 class PhoneLine:
     def __init__(self, ctx: Any, settings: Settings, parts: LiveParts,
-                 *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+                 *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+                 free_room: Callable[[Settings, str], Awaitable[None]] = free_livekit_room) -> None:
         self._ctx = ctx
+        self._free_room = free_room
+        self._request: asyncio.Future | None = None  # the dialling under way at LiveKit
         self._settings = settings
         self._parts = parts
         self._sleep = sleep
@@ -144,7 +149,22 @@ class PhoneLine:
         room.on("disconnected", lambda *_reason: gone())
 
     async def dial(self, phone: SavedPhone) -> None:
-        await dialer.dial(self._settings, phone, self._ctx.room.name)
+        """One dialling. When it is cancelled the request to LiveKit goes on: release() sees to what becomes of it."""
+        self._request = asyncio.ensure_future(dialer.dial(self._settings, phone, self._ctx.room.name))
+        self._request.add_done_callback(lambda done: done.cancelled() or done.exception())
+        await asyncio.shield(self._request)
+
+    async def release(self) -> None:
+        """Nobody talks on this line any more: whatever is in the room or still on its way into it is hung up. A request
+        that LiveKit takes after the room was deleted opens the room again, with the phone in it."""
+        room, request = self._ctx.room.name, self._request
+        under_way = request is not None and not request.done()
+        await self._free_room(self._settings, room)
+        if under_way:
+            await asyncio.wait({request}, timeout=REQUEST_END_SECS)
+            request.cancel()
+            await asyncio.gather(request, return_exceptions=True)
+            await self._free_room(self._settings, room)
 
     async def talk(self, call: CallSession, note: Note) -> None:
         """The phone was answered: start the conversation."""
