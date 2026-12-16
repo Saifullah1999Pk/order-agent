@@ -42,7 +42,7 @@ from livekit.agents.types import FlushSentinel
 from order_agent.config import Settings
 from order_agent.controller.session import CallSession
 from order_agent.controller.speech import SpokenTextGuard
-from order_agent.controller.tools import END_CALL
+from order_agent.controller.tools import END_CALL, HAND_OVER
 from order_agent.heads.livekit.hold import CallerSpeech, ReplyHold
 from order_agent.heads.livekit.sentences import SentenceCutter
 from order_agent.heads.livekit.tools import JobTools
@@ -196,6 +196,8 @@ class JobAgent(Agent):
             await ctx.speech_handle.wait_if_not_interrupted([settled])
             settled.cancel()
         if not ctx.speech_handle.interrupted:
+            if name == HAND_OVER:  # it takes as long as a phone rings; the caller's words must not cancel it
+                ctx.disallow_interruptions()
             return True
         if gives_up:
             self._call.end_call_cut_off()

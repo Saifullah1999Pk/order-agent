@@ -39,7 +39,7 @@ from order_agent.heads.livekit.live_session import MODELS_KEY, start_live_sessio
 from order_agent.heads.livekit.phone.dialer import Dialer
 from order_agent.heads.livekit.phone.line import PHONE_IN
 from order_agent.heads.livekit.phone.logs import hide_callers
-from order_agent.heads.livekit.phone.phones import find_phone, load_phones
+from order_agent.heads.livekit.phone.phones import PhonesError, SavedPhone, find_phone, load_phones, staff_phone
 from order_agent.heads.livekit.phone.results import ANSWERED, FAULT, NO_ANSWER, fault_text
 from order_agent.heads.livekit.phone.rooms import free_room as free_livekit_room
 from order_agent.heads.livekit.phone.rooms import incoming_call_id
@@ -264,8 +264,8 @@ class CallServer:
             logger.exception("The call could not be started")
             ctx.shutdown(reason="call setup failed")
 
-    def _new_call(self, request: CallRequest, *, speaks_first: bool = False) -> CallSession:
-        job = self.registry.create(request, self._clock(), {"speaks_first": True} if speaks_first else None)
+    def _new_call(self, request: CallRequest, view: dict[str, Any] | None = None) -> CallSession:
+        job = self.registry.create(request, self._clock(), view)
         return CallSession(job, reports_dir=self.settings.reports_dir, now=self._clock())
 
     async def _phone_call(self, ctx: Any, call_id: str, request: CallRequest, phone_id: str,
@@ -335,12 +335,27 @@ class CallServer:
                 logger.info(f"Phone call {call_id}: the caller gave up before it was answered")
                 ctx.shutdown(reason="the caller gave up")
                 return
-            call = self._new_call(request, speaks_first=True)  # people who phone expect to be greeted
+            view: dict[str, Any] = {"speaks_first": True}  # people who phone expect to be greeted
+            if (staff := self._staff_phone()) is not None:
+                view["reach_person"] = lambda words: line.hand_over(staff, words, post)
+            call = self._new_call(request, view)
             await line.answer(call, note, caller, answered)
         except Exception as exc:
             logger.error(f"The phone call could not be answered: {fault_text(exc)}")
             await (note(ANSWERED, FAULT) if calls else note(FAULT))
             ctx.shutdown(reason="call setup failed")
+
+    def _staff_phone(self) -> SavedPhone | None:
+        """Who callers are handed over to, if anybody can be."""
+        try:
+            staff = staff_phone(load_phones(self.settings.phones_path))
+        except PhonesError as exc:
+            logger.error(f"Callers cannot be handed over: {exc}")
+            return None
+        if staff is not None and staff.host is None and not self.settings.sip_host:
+            logger.error(f"Staff phone {staff.id} is a number and ORDER_AGENT_SIP_HOST is not set; nobody is handed over")
+            return None
+        return staff
 
     async def _check_in(self, post: Callable[..., Awaitable[int | None]], ctx: Any, phone_call: _PhoneCall) -> None:
         """Tells the web app that this phone call is alive, until the job ends; its 409 ends the call. No answer (it

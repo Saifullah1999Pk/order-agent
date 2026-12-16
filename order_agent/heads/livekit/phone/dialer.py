@@ -19,6 +19,7 @@ from order_agent.heads.livekit.phone.phones import SavedPhone
 from order_agent.heads.livekit.phone.results import ANSWERED, CANCELLED, FAULT, failure_detail, result_of, retried
 
 PHONE_IDENTITY = "phone"  # the phone's participant in the call's room (the page knows it too)
+STAFF_IDENTITY = "staff"  # the staff phone's, when a customer is handed over
 CALLER_NAME = "orderagent"  # what the phone shows when the settings have no number of our own
 MAX_CALL_SECS = 30 * 60  # LiveKit hangs up after this, even if every process of ours is gone
 REQUEST_MARGIN_SECS = 15.0  # LiveKit answers a rung-out call a moment after the ringing time
@@ -26,7 +27,8 @@ DIALLING_TRIES = 3  # how often "may I dial?" is asked when the web app does not
 ASK_AGAIN_SECS = 1.0
 
 
-def dial_request(settings: Settings, phone: SavedPhone, room: str) -> api.CreateSIPParticipantRequest:
+def dial_request(settings: Settings, phone: SavedPhone, room: str, *, identity: str = PHONE_IDENTITY,
+                 ring_secs: int | None = None) -> api.CreateSIPParticipantRequest:
     """The LiveKit request that rings this phone into the room. ValueError: a number, but no phone company is set."""
     if phone.host is not None:
         trunk = api.SIPOutboundConfig(hostname=phone.host, transport=api.SIP_TRANSPORT_UDP)
@@ -37,21 +39,23 @@ def dial_request(settings: Settings, phone: SavedPhone, room: str) -> api.Create
         raise ValueError(f"saved phone {phone.id} is a number and ORDER_AGENT_SIP_HOST is not set")
     request = api.CreateSIPParticipantRequest(
         trunk=trunk, sip_call_to=phone.user, sip_number=settings.sip_from or CALLER_NAME, room_name=room,
-        participant_identity=PHONE_IDENTITY, participant_name=phone.name, hide_phone_number=True,
+        participant_identity=identity, participant_name=phone.name, hide_phone_number=True,
         wait_until_answered=True,
     )
-    request.ringing_timeout.seconds = settings.phone_ring_secs
+    request.ringing_timeout.seconds = ring_secs or settings.phone_ring_secs
     request.max_call_duration.seconds = MAX_CALL_SECS
     return request
 
 
-async def dial(settings: Settings, phone: SavedPhone, room: str) -> None:
+async def dial(settings: Settings, phone: SavedPhone, room: str, *, identity: str = PHONE_IDENTITY,
+               ring_secs: int | None = None) -> None:
     """One dialling: returns when the phone is answered, raises LiveKit's error when it is not. Without the SDK's
     failover, which would repeat the request, and so ring the phone again, on a server error."""
     lk = api.LiveKitAPI(settings.livekit_url, settings.livekit_api_key, settings.livekit_api_secret, failover=False)
     try:
-        await lk.sip.create_sip_participant(dial_request(settings, phone, room),
-                                            timeout=settings.phone_ring_secs + REQUEST_MARGIN_SECS)
+        await lk.sip.create_sip_participant(
+            dial_request(settings, phone, room, identity=identity, ring_secs=ring_secs),
+            timeout=(ring_secs or settings.phone_ring_secs) + REQUEST_MARGIN_SECS)
     finally:
         await lk.aclose()
 

@@ -1,10 +1,14 @@
 """The agent's end of a phone call on a live LiveKit room (spec 012 T008, T021). Everything slow is ready before the phone
 rings, or before a customer's call is answered, so the conversation starts at once, linked to the phone and not to the page
-that watches. Whatever way the phone leaves, the call is over."""
+that watches. Whatever way the phone leaves, the call is over.
+
+A customer may be handed over to a person (T026): the staff phone is rung into the same room, and once somebody is there
+the agent says who is waiting, tells the web app, and leaves the two alone. The line is then the web app's to take down."""
 
 from __future__ import annotations
 
 import asyncio
+import functools
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
@@ -13,15 +17,25 @@ from livekit.agents.voice import room_io
 from loguru import logger
 
 from order_agent.config import Settings
+from order_agent.controller.job import HandOver
 from order_agent.controller.nudge import NudgeScheduler
 from order_agent.controller.session import CallSession
 from order_agent.heads.livekit.live_session import LiveParts, LiveSession, prepare, wire
 from order_agent.heads.livekit.phone import dialer
-from order_agent.heads.livekit.phone.dialer import PHONE_IDENTITY
+from order_agent.heads.livekit.phone.dialer import PHONE_IDENTITY, STAFF_IDENTITY
+from order_agent.heads.livekit.phone.first_words import FirstWords, sounds_of
 from order_agent.heads.livekit.phone.line import RING_SECS
 from order_agent.heads.livekit.phone.phones import SavedPhone
-from order_agent.heads.livekit.phone.results import ANSWERED, VOICEMAIL, fault_text
+from order_agent.heads.livekit.phone.results import (
+    ANSWERED,
+    NO_ANSWER,
+    VOICEMAIL,
+    failure_detail,
+    fault_text,
+    result_of,
+)
 from order_agent.heads.livekit.phone.rooms import free_room as free_livekit_room
+from order_agent.heads.livekit.phone.rooms import hang_up as hang_up_one
 from order_agent.heads.livekit.phone.voicemail import VoicemailScreen
 
 CALL_STATUS = "sip.callStatus"  # LiveKit's attribute on a phone's participant: dialing, ringing, active, hangup
@@ -29,6 +43,9 @@ PHONE_JOIN_SECS = 5.0  # a phone that was answered, or that rings here, is in th
 ANSWER_TICK_SECS = 0.05
 SILENCE_SECS = 120.0  # no recognised words from the phone for this long (nobody there, hold music): the call ends
 REQUEST_END_SECS = 5.0  # a dial request whose room was deleted fails within this time, or is given up
+STAFF_RING_SECS = 25
+STAFF_JOIN_SECS = 3.0  # a phone LiveKit says was answered is in the room by then
+TAKE_OVER_SECS = 1.0  # between two tries to tell the web app that the call is its own
 LAST_WORDS_SECS = 0.7  # speech that was played here is still on its way to the phone
 
 
@@ -42,6 +59,10 @@ async def make_sound(parts: LiveParts, text: str) -> list[rtc.AudioFrame]:
     from order_agent.heads.livekit.local_tts import line_frames
 
     return await line_frames(parts.models.kokoro, text)
+
+
+def listen_to(participant: Any, parts: LiveParts) -> FirstWords:
+    return FirstWords(sounds_of(participant, parts.models))
 
 
 def phone_room_options(identity: str) -> room_io.RoomOptions:
@@ -132,9 +153,19 @@ class LineWatch:
 class PhoneLine:
     def __init__(self, ctx: Any, settings: Settings, parts: LiveParts,
                  *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-                 free_room: Callable[[Settings, str], Awaitable[None]] = free_livekit_room) -> None:
+                 free_room: Callable[[Settings, str], Awaitable[None]] = free_livekit_room,
+                 hang_up: Callable[[Settings, str, str], Awaitable[None]] = hang_up_one) -> None:
         self._ctx = ctx
         self._free_room = free_room
+        self._hang_up = hang_up  # one phone only
+        self._call: CallSession | None = None  # the conversation, its session and its watch, from _start on
+        self._live: LiveSession | None = None
+        self._watch: LineWatch | None = None
+        self._customer = ""  # the identity of the phone that called us
+        self._stopping: asyncio.Future | None = None
+        self._tries = 0  # of handing over
+        self._handing_over = False  # the agent answers nobody meanwhile
+        self._handed_over = False  # the web app has the line now
         self._request: asyncio.Future | None = None  # the dialling under way at LiveKit
         self._settings = settings
         self._parts = parts
@@ -161,13 +192,19 @@ class PhoneLine:
 
     async def dial(self, phone: SavedPhone) -> None:
         """One dialling. When it is cancelled the request to LiveKit goes on: release() sees to what becomes of it."""
-        self._request = asyncio.ensure_future(dialer.dial(self._settings, phone, self._ctx.room.name))
+        await self._dial(dialer.dial(self._settings, phone, self._ctx.room.name))
+
+    async def _dial(self, dialling: Awaitable[None]) -> None:
+        self._request = asyncio.ensure_future(dialling)
         self._request.add_done_callback(lambda done: done.cancelled() or done.exception())
         await asyncio.shield(self._request)
 
     async def release(self) -> None:
         """Nobody talks on this line any more: whatever is in the room or still on its way into it is hung up. A request
-        that LiveKit takes after the room was deleted opens the room again, with the phone in it."""
+        that LiveKit takes after the room was deleted opens the room again, with the phone in it. After a handover two
+        people do talk on it: it is left alone."""
+        if self._handed_over:
+            return
         room, request = self._ctx.room.name, self._request
         under_way = request is not None and not request.done()
         await self._free_room(self._settings, room)
@@ -207,6 +244,7 @@ class PhoneLine:
         into the room; nothing is said before it has, and ``answered`` is called then. A caller who leaves before that, or
         whose phone never stops ringing, was not answered: there is no conversation and no report. The greeting's sound is made while the phone still rings, since
         nobody waits in silence for a fixed sentence."""
+        self._customer = identity
         hung_up = self._end_with(identity)
         opening = call.job.opening
         sound = await make_sound(self._parts, opening.line) if opening is not None and opening.line else None
@@ -219,6 +257,91 @@ class PhoneLine:
             watch.start()
         elif not hung_up():
             self._ctx.shutdown(reason="the phone was not connected")
+
+    # --- handing over to a person
+
+    async def hand_over(self, staff: SavedPhone, words: HandOver, post: Callable[..., Awaitable[int | None]]) -> bool:
+        """Rings the staff phone into this room. True: a person is there, knows who is waiting, and the web app has taken the
+        call over; the agent may go. False: nobody was free, and the caller is still with the agent."""
+        self._handing_over = True
+        self._watch.stop()
+        self._tries += 1
+        try:
+            return await self._connect_with(staff, words, functools.partial(post, attempt=self._tries))
+        finally:
+            if not self._handed_over:
+                self._handing_over = False
+                self._watch.start()
+
+    async def _connect_with(self, staff: SavedPhone, words: HandOver, post: Callable[..., Awaitable[int | None]]) -> bool:
+        introduction = asyncio.ensure_future(make_sound(self._parts, words.introduction))
+        listening: FirstWords | None = None
+        try:
+            await self._say(words.wait)
+            if await post("staff_dialling", detail=staff.id) != 200:
+                return False
+            result, detail = ANSWERED, ""
+            try:
+                await self._dial(dialer.dial(self._settings, staff, self._ctx.room.name, identity=STAFF_IDENTITY,
+                                             ring_secs=STAFF_RING_SECS))
+                if (phone := await self._joined(STAFF_IDENTITY)) is None:
+                    result, detail = NO_ANSWER, "left"
+            except Exception as exc:
+                result, detail = result_of(exc), failure_detail(exc)
+            if result == ANSWERED:
+                listening = listen_to(phone, self._parts)
+                result = await listening.verdict()
+                detail = "silent" if result == NO_ANSWER else ""
+            if result == ANSWERED:
+                await self._say(words.introduction, await introduction)
+                if listening.machine:
+                    result = VOICEMAIL
+                elif not await self._given_to_web_app(post):
+                    result, detail = NO_ANSWER, "left"
+            if result == ANSWERED:
+                return True
+            logger.info(f"Handing over: {result} ({detail})")
+            if STAFF_IDENTITY in self._ctx.room.remote_participants:
+                await self._hang_up(self._settings, self._ctx.room.name, STAFF_IDENTITY)
+            await post("staff_finished", result=result, detail=detail)
+            return False
+        finally:
+            introduction.cancel()
+            if listening is not None:
+                await listening.stop()
+
+    async def _say(self, text: str, sound: list[rtc.AudioFrame] | None = None) -> None:
+        """A fixed line that the agent finishes whatever anybody says meanwhile."""
+
+        async def frames():
+            for frame in sound:
+                yield frame
+
+        options = {"audio": frames()} if sound is not None else {}
+        handle = self._live.session.say(text, allow_interruptions=False, add_to_chat_ctx=False, **options)
+        self._call.add_line("agent", text)
+        await handle.wait_for_playout()
+
+    async def _joined(self, identity: str) -> Any:
+        for _ in range(round(STAFF_JOIN_SECS / ANSWER_TICK_SECS)):
+            if (phone := self._ctx.room.remote_participants.get(identity)) is not None:
+                return phone
+            await self._sleep(ANSWER_TICK_SECS)
+        return None
+
+    async def _given_to_web_app(self, post: Callable[..., Awaitable[int | None]]) -> bool:
+        """The web app ends the call from now on. Until it says so the agent stays, or nobody would. False: one of the two
+        has left meanwhile."""
+        while self._both_there():
+            if await post("handed_over", result=ANSWERED) == 200:
+                self._handed_over = True
+                logger.info("The caller is with a person now; the agent leaves")
+                return True
+            await self._sleep(TAKE_OVER_SECS)
+        return False
+
+    def _both_there(self) -> bool:
+        return {self._customer, STAFF_IDENTITY} <= set(self._ctx.room.remote_participants)
 
     async def _connected(self, identity: str) -> bool:
         """Whether LiveKit has connected the phone, as long as it lets it ring."""
@@ -242,6 +365,8 @@ class PhoneLine:
                 gone = True
                 logger.info("The phone hung up")
                 self._ctx.shutdown(reason="the phone hung up")
+                if self._handing_over:  # the staff phone must not ring on until the job has ended
+                    self._stopping = asyncio.ensure_future(self.release())
 
         self._ctx.room.on("participant_disconnected", left)
         return lambda: gone
@@ -249,8 +374,10 @@ class PhoneLine:
     async def _start(self, call: CallSession, watch: LineWatch, identity: str, *,
                      opening_sound: Any = None, ringing: bool = False) -> tuple[LiveSession, LineWatch]:
         """The session on this call, linked to this phone; it says nothing until the channel is up."""
-        live = wire(self._ctx, call, self._settings, self._parts, delete_room=self.hang_up_phone, machine=watch.machine,
+        live = wire(self._ctx, call, self._settings, self._parts, delete_room=self.hang_up_phone, 
+                    machine=lambda: self._handing_over or watch.machine(),
                     opening_sound=opening_sound)
+        self._call, self._live, self._watch = call, live, watch
         live.bridge.answered = not ringing
         watch.attach(live)
         live.session.on("user_input_transcribed", watch.transcribed)
@@ -262,5 +389,7 @@ class PhoneLine:
 
     async def hang_up_phone(self) -> None:
         """Deleting the room hangs up the phone, once it has played what was said last."""
+        if self._handed_over:
+            return
         await self._sleep(LAST_WORDS_SECS)
         await self._ctx.delete_room()

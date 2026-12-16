@@ -74,7 +74,8 @@ class Rig:
         async def no_browser_session(*_args):
             raise AssertionError("a phone call must not start the browser session")
 
-        self.server = CallServer(Settings(reports_dir=tmp_path / "reports"), registry=JobRegistry(RESTAURANTS),
+        self.server = CallServer(Settings(reports_dir=tmp_path / "reports",
+                                          phones_path=tmp_path / "phones.yaml"), registry=JobRegistry(RESTAURANTS),
                                  callbacks=self.callbacks, start_session=no_browser_session, open_line=open_line,
                                  free_room=free_room, clock=lambda: NOW, sleep=self.clock.sleep)
         self.ctx = FakeCtx(METADATA, room=ROOM)
@@ -246,3 +247,53 @@ async def test_the_agents_own_requests_hold_it(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_SPARE", SimpleNamespace(hold=lambda: held.append(True)))
     await server.on_request(FakeRequest(METADATA, room=ROOM, log=rig.log))
     assert held == [True]
+
+
+# --- handing over to a person (T026)
+
+PHONES = """phones:
+  - {id: robot, name: A restaurant, to: "sip:robot@203.0.113.5", purpose: restaurant}
+  - {id: desk, name: Front desk, to: "sip:desk@203.0.113.6", purpose: staff}
+  - {id: boss, name: Manager, to: "sip:boss@203.0.113.6", purpose: staff}
+"""
+
+
+def _tools(rig) -> list[str]:
+    return [spec.name for spec in rig.log[1][1].job.tool_specs()]
+
+
+@pytest.mark.parametrize("phones, offered", [
+    (PHONES, True), (PHONES.split("  - {id: desk")[0], False), ("phones: 1", False), (None, False),
+    ('phones:\n  - {id: desk, name: Front desk, to: "tel:+15550100123", purpose: staff}\n', False)])
+async def test_a_person_is_offered_only_when_a_staff_phone_can_be_rung(tmp_path, phones, offered):
+    rig = Rig(tmp_path)
+    if phones is not None:
+        (tmp_path / "phones.yaml").write_text(phones, encoding="utf-8")
+    await rig.server.entrypoint(rig.ctx)
+    assert ("hand_over" in _tools(rig)) is offered
+
+
+async def test_the_first_staff_phone_is_rung_and_the_call_ends_as_handed_over(tmp_path):
+    rig = Rig(tmp_path)
+    (tmp_path / "phones.yaml").write_text(PHONES, encoding="utf-8")
+
+    async def hand_over(staff, words, post):
+        rig.log.append(("ring", staff.id, words.introduction))
+        assert await post("handed_over", attempt=1, result="answered") == 200
+        return True
+
+    rig.line.hand_over = hand_over
+    await rig.server.entrypoint(rig.ctx)
+    call = rig.log[1][1]
+    outcome = await call.perform("hand_over", {})
+    assert outcome.ended and "desk" not in outcome.message and "203" not in outcome.message  # nor to the LLM
+    assert ("ring", "desk", rig.log[-2][2]) == rig.log[-2] and rig.log[-1][1] == "handed_over"
+    await rig.ctx.run_shutdown()
+    assert rig.log[-1][:4] == ("call_end", CALL, ROOM, "handed_over")
+
+
+def test_the_browser_call_has_no_such_tool():
+    registry = JobRegistry(RESTAURANTS)
+    server = CallServer(Settings(), registry=registry, callbacks=Callbacks())
+    call = server._new_call(registry.parse_request({"job_id": "help_line", "choice_id": "bundu_khan"}, None))
+    assert "hand_over" not in [spec.name for spec in call.job.tool_specs()]

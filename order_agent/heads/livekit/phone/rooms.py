@@ -40,6 +40,21 @@ async def delete_room(lk: Any, room: str) -> bool:
     return False
 
 
+async def hang_up(settings: Settings, room: str, identity: str) -> None:
+    """Takes one phone off the line and leaves the others in the room."""
+    lk = api.LiveKitAPI(settings.livekit_url, settings.livekit_api_key, settings.livekit_api_secret)
+    try:
+        await asyncio.wait_for(
+            lk.room.remove_participant(api.RoomParticipantIdentity(room=room, identity=identity)), DELETE_SECS)
+    except api.ServerError as exc:
+        if exc.code != api.ServerErrorCode.NOT_FOUND:
+            logger.warning(f"A phone was not hung up ({exc.code})")
+    except Exception as exc:
+        logger.warning(f"A phone was not hung up ({type(exc).__name__})")
+    finally:
+        await lk.aclose()
+
+
 async def free_room(settings: Settings, room: str, *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
     """The agent's end: nobody talks on this line any more, so no phone may stay in the room. A few tries; after that the
     web app, which holds the call's slot until the room is gone, goes on."""

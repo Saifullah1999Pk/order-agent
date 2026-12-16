@@ -76,6 +76,11 @@ def _phone(entry: object, number: int) -> SavedPhone:
     raise PhonesError(f"saved phone {phone_id}: the address must be sip:user@host[:port] or tel:+number")
 
 
+def staff_phone(phones: tuple[SavedPhone, ...]) -> SavedPhone | None:
+    """The one that callers are handed over to: the first staff phone in the file."""
+    return next((p for p in phones if p.purpose == "staff"), None)
+
+
 def find_phone(phones: tuple[SavedPhone, ...], phone_id: str, purpose: Purpose) -> SavedPhone | None:
     """The saved phone with this id, only if it is saved for this purpose."""
     return next((p for p in phones if p.id == phone_id and p.purpose == purpose), None)
