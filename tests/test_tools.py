@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from order_agent.controller import CallController
+from order_agent.jobs.restaurant_order.call import CallController
 from order_agent.heads.voice.tools import build_tools
 from order_agent.model.rules import OrderSession
 

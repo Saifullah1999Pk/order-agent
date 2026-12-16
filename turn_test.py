@@ -14,8 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from order_agent.config import load_settings
-from order_agent.controller.prompt import build_system_prompt
-from order_agent.controller.toolspecs import TOOL_SPECS
+from order_agent.jobs.restaurant_order.prompt import build_system_prompt
+from order_agent.jobs.restaurant_order.toolspecs import TOOL_SPECS
 from order_agent.model.brief import OrderBrief
 
 
@@ -108,7 +108,7 @@ def respond(brief: OrderBrief, lines: list[tuple[str, str]], *, max_rounds: int 
     import tempfile
     from pathlib import Path
 
-    from order_agent.controller import CallController
+    from order_agent.jobs.restaurant_order.call import CallController
 
     with tempfile.TemporaryDirectory() as tmp:
         controller = CallController(brief, reports_dir=Path(tmp), now=brief.call_time)

@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from order_agent.controller.toolspecs import TOOL_SPECS
+from order_agent.jobs.restaurant_order.toolspecs import TOOL_SPECS
 from order_agent.model.rules import OrderSession
 
 NOW = datetime(2026, 11, 23, 19, 30)
@@ -90,7 +90,7 @@ def test_tool_text_says_zero_only_when_none():
 
 
 def test_prompt_says_record_no_minimum(brief):
-    from order_agent.controller.prompt import build_system_prompt
+    from order_agent.jobs.restaurant_order.prompt import build_system_prompt
 
     assert "record no minimum with set_minimum_order 0" in build_system_prompt(brief)
 

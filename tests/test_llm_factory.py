@@ -9,7 +9,7 @@ from pipecat.services.groq.llm import GroqLLMService
 
 from order_agent.config import Settings, load_settings
 from order_agent.heads.voice.llm_factory import build_bot_llm
-from order_agent.controller import CallController
+from order_agent.jobs.restaurant_order.call import CallController
 from order_agent.heads.voice.tools import build_tools
 
 NAMES = {"add_item", "remove_item", "set_fees", "set_minimum_order", "confirm_order", "end_call"}

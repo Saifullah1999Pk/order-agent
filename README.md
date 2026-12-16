@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 1555 passing |
+| Unit tests | 2199 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -109,6 +109,8 @@ The call page at http://localhost:7860/ runs menu mode:
 
 Only one call runs at a time: while a call is going, another **Call** gets a "busy" answer (HTTP 409) and the page says so. The developer page at http://localhost:7860/client/ is unchanged and uses the brief file.
 
+The LiveKit version of the call page (spec 011, being built) is at http://localhost:7860/livekit: the same login and the same one-call rule across both pages. It needs `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `ORDER_AGENT_INTERNAL_TOKEN` in `.env`, and the agent server running beside the web app: `uv run python -m order_agent.heads.livekit dev`.
+
 **Add a restaurant:** copy `restaurants/bundu_khan.yaml` to `restaurants/<id>.yaml` (lowercase letters, digits and underscores; the file name is the id) and edit it. Restart the bot. Fields:
 
 - `name`, `cuisine`: shown on the page.
@@ -149,6 +151,7 @@ PYTHONIOENCODING=utf-8 uv run python run_suite.py                         # all 
 PYTHONIOENCODING=utf-8 uv run python run_suite.py --only happy_path       # one scenario
 PYTHONIOENCODING=utf-8 uv run python run_suite.py --only menu_bundu_khan,menu_crumble,menu_sold_out_replan,menu_over_budget   # the 4 menu-mode scenarios
 PYTHONIOENCODING=utf-8 uv run python run_suite.py --audio --only happy_path   # spoken (Kokoro + Whisper)
+PYTHONIOENCODING=utf-8 uv run python run_suite.py --stack livekit --only happy_path   # the LiveKit head, text mode
 ```
 
 Useful options:
@@ -244,16 +247,38 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/model/restaurant.py` | Model | Restaurants: menu, fees and a ready-made goal, loaded from `restaurants/*.yaml` |
 | `order_agent/model/matching.py` | Model | Item-name matching (case, word order, plurals) and "sold out" phrasing |
 | `order_agent/model/planning.py` | Model | Menu mode: which dishes are on the menu as heard (named by the restaurant, or asked about and affirmed), and the checks on the plan_order plan |
+| `order_agent/model/menu_lookup.py` | Model | The help line's menu lookup: a dish, a section or a fee by name, answered only from the restaurant file; every amount the file holds |
 | `order_agent/model/spoken_numbers.py` | Model | Every amount a line of speech could mean (digits, number words, lakh/crore); domain-free |
 | `order_agent/model/rules.py` | Model | The rules engine; every tool call is checked here |
 | `order_agent/model/report.py` | Model | The per-call report (JSON and plain-English summary) |
-| `order_agent/controller/session.py` | Controller | `CallController`: one conversation, independent of the channel |
-| `order_agent/controller/tools.py` | Controller | Framework-free tool dispatch over the rules engine |
-| `order_agent/controller/toolspecs.py` | Controller | The tool definitions the LLM sees |
-| `order_agent/controller/prompt.py` | Controller | The agent's instructions, built from the brief |
+| `order_agent/controller/job.py` | Controller | The `Job` interface (what a call is for: words, tool checks, report), `Opening` and `OnceLine` (spec 011) |
+| `order_agent/controller/session.py` | Controller | `CallSession`: one conversation, independent of the channel and of the job (timers, transcript, report written once, end-of-call order) |
+| `order_agent/controller/tools.py` | Controller | `ToolOutcome`: what a tool call returns to the LLM (a job's successful ending carries its outcome in `end`) |
+| `order_agent/controller/toolspecs.py` | Controller | `ToolSpec`: a framework-free tool definition the LLM sees |
 | `order_agent/controller/nudge.py` | Controller | When to nudge the agent after an empty reply |
-| `order_agent/controller/acknowledge.py` | Controller | When to say a short "Okay." (a turn that starts with a tool call, after the restaurant said something worth noting: a price, fee, total or time, a "no fee/tax/minimum", or "sold out"; once per restaurant turn) and dropping a filler-only or doubled "Okay," right after it |
-| `order_agent/controller/speech.py` | Controller | Before speech: drops code- or log-like text and repeats of the over-budget goodbye line; spells phone numbers digit by digit |
+| `order_agent/controller/speech.py` | Controller | Before speech: drops code- or log-like text, spells phone numbers digit by digit, applies the job's spoken-text hook, and drops repeats of the job's once-only lines (reporting each once said in full) |
+| `order_agent/controller/farewell.py` | Controller | Whether a caller's words over the agent's goodbye are only a goodbye of their own ("ok thanks, bye") or have to be answered |
+| `order_agent/jobs/registry.py` | Jobs | `JobRegistry`: the jobs a call page offers (`JobDescriptor`: title, pre-call page data, request parsing with plain refusals, job factory) and `CallRequest` (job, choice, fields); the restaurant entry uses `restaurant_for_page` and `menu_request` |
+| `order_agent/jobs/restaurant_order/call.py` | Restaurant job | `CallController`: the restaurant call's old public API, now `CallSession` + `RestaurantOrderJob` |
+| `order_agent/jobs/restaurant_order/job.py` | Restaurant job | `RestaurantOrderJob`: the restaurant call's words, tool checks (incl. the same-turn repeat guard), "Okay." policy, goodbye lines and report |
+| `order_agent/jobs/restaurant_order/lines.py` | Restaurant job | The goodbye lines (each said at most once), the outcome each ends the call with, and the speech filter with them (`SpokenTextGuard`, one callback per line) |
+| `order_agent/jobs/restaurant_order/hint.py` | Restaurant job | The local Whisper prompt (item names) |
+| `order_agent/jobs/restaurant_order/result.py` | Restaurant job | The two `call_result` cards built from the call report: the Pipecat page's (`call_result_message`, unchanged) and the LiveKit page's generic card (`result_message`: title, lines, summary; amounts as strings) |
+| `order_agent/jobs/restaurant_order/dispatcher.py` | Restaurant job | Framework-free tool dispatch over the rules engine |
+| `order_agent/jobs/restaurant_order/toolspecs.py` | Restaurant job | The tool definitions the LLM sees |
+| `order_agent/jobs/restaurant_order/prompt.py` | Restaurant job | The agent's instructions, built from the brief |
+| `order_agent/jobs/restaurant_order/acknowledge.py` | Restaurant job | When to say a short "Okay." (a turn that starts with a tool call, after the restaurant said something worth noting: a price, fee, total or time, a "no fee/tax/minimum", or "sold out"; once per restaurant turn) and dropping a filler-only or doubled "Okay," right after it |
+| `order_agent/jobs/restaurant_order/request.py` | Restaurant job | `menu_request`: the restaurant and goal a call request (page or `POST /start`) asks for, with its plain refusal messages |
+| `order_agent/jobs/restaurant_order/page.py` | Restaurant job | `restaurant_for_page`: one restaurant as the call page reads it (amounts as strings, `deliver_by` as HH:MM) |
+| `order_agent/jobs/help_line/job.py` | Help-line job | `HelpLineJob` (spec 011 Stage 2, the answering role): no opening, the prompt (prices only from lookups), the closing line that ends the call after the caller's goodbye, the report |
+| `order_agent/jobs/help_line/tools.py` | Help-line job | `lookup_menu` (answers from the restaurant file, records each lookup) and `end_call` (only after the caller said goodbye; outcome `answered`) |
+| `order_agent/jobs/help_line/guard.py` | Help-line job | The spoken-price guard (the job's `spoken_text` hook): drops a sentence with an amount not in the restaurant file |
+| `order_agent/jobs/help_line/report.py` | Help-line job | `HelpLineReport` and `Lookup`, the text summary and the page's result card |
+| `order_agent/heads/shared/call_request.py` | Shared head helpers | Each call's brief: from the page's `/start` body (restaurant id and goal, a menu-mode brief timed in Karachi), or the brief file when there is no body (`/client/`); `menu_request` is re-exported from the restaurant job |
+| `order_agent/heads/shared/call_slot.py` | Shared head helpers | Guards `POST /start`: one call at a time (409 and "Someone is on a call right now, try again in a minute" while a call runs; the slot is freed however the call ends), and 400 for an invalid call request, before any bot starts |
+| `order_agent/heads/shared/hearing.py` | Shared head helpers | Pure text checks on what Whisper heard: drop an echoed hint, drop silence phantoms, keep segments that are probably speech |
+| `order_agent/heads/shared/clauses.py` | Shared head helpers | `split_clauses`: the pieces of a sentence a TTS speaks in turn |
+| `order_agent/heads/shared/gemini_probe.py` | Shared head helpers | Gemini availability probe run before the call, and the HTTP retry options (429/503, 2 s then 4 s) both heads give Gemini |
 | `order_agent/heads/voice/pipeline.py` | Voice head | Pipecat pipeline: speech to text, LLM, text to speech |
 | `order_agent/heads/voice/listener.py` | Voice head | Passes eval text turns (RTVI send-text) to the controller as restaurant speech |
 | `order_agent/heads/voice/clause_tts.py` | Voice head | Kokoro TTS that speaks each sentence clause by clause, so the first audio comes sooner |
@@ -269,6 +294,24 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/voice/fast_stt.py` | Voice head | Speech to text: local Whisper by default; with `ORDER_AGENT_STT=groq`, Groq's hosted Whisper first (about 0.2 s) with local Whisper as the fallback; `ORDER_AGENT_SAVE_AUDIO=recordings` saves every segment heard (WAV + text, git-ignored) to compare recognisers on a real voice |
 | `order_agent/heads/voice/acknowledge.py` | Voice head | Queues the controller's "Okay." to the TTS while a turn's tools run (`ORDER_AGENT_ACK=off` to turn it off; off in scored runs) |
 | `order_agent/heads/voice/probe.py` | Voice head | Gemini availability probe run before the call |
+| `order_agent/heads/livekit/tools.py` | LiveKit head | The job's tool specs as LiveKit raw-schema tools built at runtime; each call runs through `CallSession.perform` (a refusal is a normal result), the outcome goes back as JSON with `reply_required` false only after a successful end; tools are re-read after each call (`plan_order` appearing) |
+| `order_agent/heads/livekit/local_stt.py` | LiveKit head | `WhisperSTT`: local faster-whisper (`small`, int8, CPU, loaded once per process) as a non-streaming LiveKit STT, prompted with the job's hint; drops an echoed hint or a silence phantom (LiveKit's stream adapter cuts the segments with the session's VAD) |
+| `order_agent/heads/livekit/local_tts.py` | LiveKit head | `KokoroTTS`: local Kokoro (voice af_heart, 24 kHz, loaded once per process, same model files as the Pipecat head) as a non-streaming LiveKit TTS, given to LiveKit's stream adapter with `ClauseTokenizer` so each sentence is synthesised clause by clause (first audio sooner) |
+| `order_agent/heads/livekit/agent.py` | LiveKit head | `JobAgent`: the job's instructions and runtime tools; its `llm_node` passes tool-call chunks through and runs the text sentence by sentence through the speech filter (code-like dropped, phone numbers spelled, job hook, "Okay." rewrite, once-only lines, `agent_spoke`), so a dropped sentence is not spoken, shown or kept in context; each sentence is its own TTS segment; at a step's first tool call it says the job's "Okay." (`session.say`, kept out of the context; `ORDER_AGENT_ACK=off` turns it off); a preemptive run holds its text back until LiveKit commits the caller's line, so a discarded run has no effect |
+| `order_agent/heads/livekit/hold.py` | LiveKit head | Holds a reply (speech and tool calls) while the caller is speaking or Whisper is still busy with their next words, at most about 6 s; new words discard it, so one reply answers both lines |
+| `order_agent/heads/livekit/sentences.py` | LiveKit head | Text cut into sentences, as LiveKit's own tokenizer cuts it |
+| `order_agent/heads/livekit/bridge.py` | LiveKit head | Maps each AgentSession event to one CallSession call (caller speaking, caller line, agent thinking, session closed); a finished generation is rebuilt step by step from its speech handle (text before each tool round, then the final text, cut to what was played when interrupted); an LLM that fails for good gets the job's unavailable line, a `call_dropped` report and a hang-up |
+| `order_agent/heads/livekit/hooks.py` | LiveKit head | The two things only the channel can do (`inject`: a developer message added to the agent's context, then one LLM run; `hangup`: the result card, then shut down after queued speech, then delete the room), and `ResultSender` (the job's card on the `order-agent.call_result` text stream) |
+| `order_agent/heads/livekit/hedged_llm.py` | LiveKit head | `HedgedLLM`: asks a second Gemini model when the first is slow (2.5 s) or fails, and uses whichever answers first |
+| `order_agent/heads/livekit/session_factory.py` | LiveKit head | The call's `AgentSession` from settings: local Whisper and clause-by-clause Kokoro, Gemini through LiveKit's Google plugin (probe-picked model, same retry options), the local v1-mini turn detector (or VAD alone with `ORDER_AGENT_TURN=vad`), VAD interruptions with false-interruption resume, preemptive generation, up to 10 tool steps, no caller-away timer; the speech models are loaded once per process |
+| `order_agent/heads/livekit/latency.py` | LiveKit head | Logs every turn's wait from LiveKit's own per-message metrics in the Pipecat head's `Turn latency:` format (so `turn_latencies` reads both stacks), plus a `Turn latency part:` line with the four stages (end of turn, speech to text, LLM first text token counted from the later of the run's start and the caller's committed line, so a preemptive run's wait for endpointing is not counted twice, TTS first audio) |
+| `order_agent/heads/livekit/callbacks.py` | LiveKit head | `WebAppCallbacks`: the agent tells the web app a call started (once, before the job is accepted; only a 200 lets the call start) and ended (retried 3 times), on `ORDER_AGENT_WEB_URL` with the shared `ORDER_AGENT_INTERNAL_TOKEN` header, 3 s per request, so the one-call slot spans both stacks |
+| `order_agent/heads/livekit/web.py` | LiveKit head (web app side) | Served by the existing web app behind the same login, plain ASGI and only `livekit.api`: `POST /api/livekit/join` (JSON only, else 415) checks the call request with the job registry, takes the one `CALL_SLOT` shared with the Pipecat page, creates the call's room and the agent's dispatch (the call request as metadata) and returns a 60 s join pass for that one room (no data publishing); the reservation frees the slot if the agent does not start the call within 20 s (room deleted) and, without a call-end, ends the call (room deleted, then slot freed) after two room checks in a row (every 60 s from 60 s after call-start) find no room, no agent or no caller, or 30 minutes after call-start in any case; also the page at `/livekit` (its files only, vendored client), `GET /api/livekit/jobs` (each job's pre-call panel from the registry) and the agent's `POST /internal/livekit/call-start` and `call-end` (shared token, compared in constant time; anything through the proxy is refused), all registered by `bot.py` next to the unchanged Pipecat page |
+| `order_agent/heads/livekit/server.py` | LiveKit head | The agent server: one entrypoint, explicit dispatch to `order-agent` only, one idle process that loads Whisper, Kokoro, Silero VAD and the turn detector once; a job request is accepted only after the web app's call-start says it is the current call (if the accept then fails, or call-start got no clear answer, call-end is posted at once); the entrypoint builds the job from the dispatch metadata (the call request; a SIP rule could set the same), wires the session, bridge, hooks, latency lines and result card, waits up to 60 s for the caller; every ending writes a `call_dropped` report if none exists and posts call-end with the outcome and report file name |
+| `order_agent/heads/livekit/textmode.py` | LiveKit head | `TextCall`: one call of a job in an in-process `AgentSession` with only the LLM (no room, STT or TTS), with the same agent, bridge, hooks and LLM connection options (no LiveKit retries, 6 s per request) as a live call; caller lines go in as text, the agent's whole turns (tool rounds included) come out one at a time, and the call is kept in Pipecat's conversation-file format; used by `livekit_textsim.py` for SC-001 |
+| `order_agent/heads/livekit/__main__.py` | LiveKit head | `uv run python -m order_agent.heads.livekit dev` (or `start`, `download-files`; LiveKit's CLI around the agent server) |
+| `order_agent/heads/livekit/page/vendor/` | LiveKit head | The LiveKit page's browser client: livekit-client 2.26.3's own ES module build, vendored unchanged with `LICENSES.txt` (no CDN) |
+| `order_agent/heads/livekit/page/` | LiveKit head | The page at `/livekit` (index.html, app.js, style.css): the Pipecat page's look, rendered from `/api/livekit/jobs` with no job hard-coded (pick, details, the job's fields), a join pass, then the room: microphone with echo cancellation, noise suppression and auto gain; both speakers' lines from `lk.transcription`, the agent's status from `lk.agent.state` (20 s to join after a 30 s connect), the result card from `order-agent.call_result`; all text by `textContent` |
 | `order_agent/heads/http_api/app.py` | HTTP head | The FastAPI app: sessions, actions, transcript, report |
 | `order_agent/heads/http_api/schemas.py` | HTTP head | Request and response models |
 | `order_agent/heads/http_api/store.py` | HTTP head | In-memory sessions, one Controller each |
@@ -305,7 +348,7 @@ The endpoints are described in [specs/001-headless-mvc/contracts/http-api.md](sp
 ### Add a new head
 
 1. Create `order_agent/heads/<name>/`.
-2. Build a `CallController(brief, reports_dir=..., hooks=<your CallHooks or None>)`.
+2. Build a `CallController(brief, reports_dir=..., hooks=<your CallHooks or None>)` (from `order_agent.jobs.restaurant_order.call`: a `CallSession` running the restaurant job).
 3. Translate your channel's events into the Controller calls listed in [specs/001-headless-mvc/contracts/controller-api.md](specs/001-headless-mvc/contracts/controller-api.md).
 4. Add the head to `LAYERS` in `tests/architecture.py`, with the third-party packages it may use. `tests/test_architecture.py` then checks it.
 5. Add its modules to the module map above (a test fails if one is missing).
@@ -314,15 +357,21 @@ The endpoints are described in [specs/001-headless-mvc/contracts/http-api.md](sp
 
 ```
 bot.py                 entry point: starts the voice agent (wiring only)
-run_suite.py           entry point: eval runner (pass@3, report checks, quota handling, --rescore)
+run_suite.py           entry point: eval runner (pass@3, report checks, quota handling, --rescore, --stack livekit)
+livekit_textsim.py     one text-mode attempt on the LiveKit stack (Pipecat's persona and judge), run by run_suite; or any job with scripted caller lines (--job, --choice, --caller-lines)
 replay_calls.py        dev tool: replay saved calls through two versions of the rules (offline)
 replay_noise.py        dev tool: replay saved calls with speech-to-text-like noise (offline)
 turn_test.py           dev tool: single-turn tests against the bot's real LLM (tests/live, RUN_LIVE=1)
 order_agent/
   model/               pure rules and data: brief, matching, rules engine, report
-  controller/          one call, no framework: CallController, tool dispatch, prompt, nudges
+  controller/          one call, no framework: CallSession, the Job interface, nudges, speech filter
+  jobs/registry.py     the jobs a call page offers (restaurant order, help line): page data, request parsing, job factory
+  jobs/restaurant_order/ the restaurant call: CallController, tool dispatch, prompt, goodbye lines, report
+  jobs/help_line/       the restaurant help line (answering role): menu lookup tool, spoken-price guard, report
+  heads/shared/        helpers both speech heads use: call slot, call request, hearing checks, clauses, Gemini probe
   heads/voice/         Pipecat voice head: pipeline, event bridge, LLM factory
   heads/http_api/      FastAPI head for local use: app, schemas, in-memory sessions
+  heads/livekit/       LiveKit voice head (spec 011, being built): tools, local speech, agent, event bridge; page/vendor/ client
   evaltools/           eval suite tooling: checks, throttle, preflight, eval LLM factories
   config.py            settings and API keys
   eval_llm.py          re-export shim so evals/*.yaml factory paths keep working

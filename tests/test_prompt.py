@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from order_agent.controller.prompt import build_system_prompt
+from order_agent.jobs.restaurant_order.prompt import build_system_prompt
 from order_agent.model.brief import load_brief
 from order_agent.model.restaurant import brief_from_restaurant, load_restaurant
 
@@ -91,7 +91,7 @@ def test_prompt_refusal_guidance_matches_rules(brief):
 
 
 def test_prompt_follows_named_minimum_shortfall(brief):
-    from order_agent.controller.prompt import build_system_prompt
+    from order_agent.jobs.restaurant_order.prompt import build_system_prompt
 
     text = build_system_prompt(brief)
     assert "ask the restaurant for exactly that, then record it with add_item after they agree" in text

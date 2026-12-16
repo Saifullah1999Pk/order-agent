@@ -18,7 +18,9 @@ nahi, chicken karahi hai"). Only a dish a piece denies on its own text loses an 
 
 Pieces are cut into items at "and"/"or" and at prices, dropping lead-ins ("we have", "there's") and anything from a
 linking word on ("is nine hundred", "comes with naan"). A planned name that is part of a longer item the restaurant
-offered ("chicken tikka" for "chicken tikka boti") is refused, so later read-back matching stays exact.
+offered ("chicken tikka" for "chicken tikka boti") is refused, so later read-back matching stays exact, unless the
+restaurant also said that name as an item of its own. A section label ("Shakes: oreo Rs 550, mango Rs 500") is not
+part of an item: the items under it are offered as said and with the label's noun added ("mango shake").
 
 Must not import rules.py: the rules engine imports this module.
 """
@@ -105,6 +107,20 @@ _NO_DISH = frozenset({
     "both", "dono", "all", "plate", "gst", "tax", "delivery", "charges", "charge", "fee", "fees", "per", "plus",
     "each", "rupees", "rs", "bilkul", "zaroor", "zarur",
 })
+# A section label opening a list is not part of the first item's name: "<words>:" ("Shakes: oreo Rs 550, mango Rs
+# 500"), or a piece that is only "in <words>" / "for <words>" ("In shakes we have ...", "For cookies, ..."). The items
+# after it in the line are offered as said and with the label's last word added ("mango shake"; scored run
+# 20261213-161822 menu_crumble).
+_COLON_LABEL = re.compile(r"^\W*((?:[a-z]+\s+){0,4}[a-z]+)\s*:", re.I)
+_IN_FOR_LABEL = re.compile(r"^\W*(?:in|for)\s+((?:[a-z]+\s+){0,2}[a-z]+)\W*$", re.I)
+# Label words that name no kind of dish, so add no noun ("Prices: ...", "For delivery, ...").
+_NO_SECTION = frozenset({
+    "menu", "price", "prices", "option", "options", "special", "specials", "item", "items", "dish", "dishes", "list",
+    "food", "delivery", "today", "now", "fee", "fees", "tax", "charges", "rate", "rates",
+})
+# Words that open a list inside an item: the item starts after them ("Other spicy options include chicken tikka Rs
+# 650"; scored run 20261213-161822 menu_sold_out_replan).
+_LIST_OPENERS = frozenset({"include", "includes"})
 _TIME_UNIT = re.compile(r"^(?:minutes?|mins?|seconds?|secs?|hours?|hrs?)\W*$", re.I)
 _NUMBER_GLUE = frozenset({"and", "a", "an", "half", "to", "or"})  # "an hour and a half", "thirty to forty minutes"
 
@@ -126,6 +142,12 @@ class _Piece:
     negated_from: tuple[int, ...]  # "no mutton karahi or chicken handi": the words the denied dishes start at
     denied: bool  # offers nothing: sold out, negated, or neutral after a carried denial
     items: list[tuple[int, int]]  # (start, stop) in words of each item it offers
+    section: str | None = None  # the noun of the section label the piece is under ("shakes"), if any
+
+    def names(self, a: int, b: int) -> list[frozenset[str]]:
+        """The names item (a, b) is offered under: as said, and with its section's noun ("mango", "mango shake")."""
+        said = _norm(self.words[a:b])
+        return [said, said | normalise(self.section)] if self.section else [said]
 
     def denies(self, target: frozenset[str]) -> bool:
         """Whether the piece says on its own text that this dish is not there; only this withdraws an offer."""
@@ -161,6 +183,7 @@ def _items(words: list[_Word], breaks: frozenset[str] = frozenset()) -> list[tup
         start, stop = first, k
         while start < stop and words[start].text in _LEAD_INS:
             start += 1
+        start = max([start, *(j + 1 for j in range(start, stop) if words[j].text in _LIST_OPENERS)])
         stop = next((j for j in range(start + 1, stop) if words[j].text in _LINKS), stop)
         if start < stop:
             found.append((start, stop))
@@ -204,14 +227,30 @@ def _denial_in(text: str) -> bool:
     return bool(_NEGATION_WORD.search(text)) or _unavailable(text) or bool(_NAHI.search(text))
 
 
+def _section_label(text: str) -> tuple[int, str | None] | None:
+    """(where the label ends, its noun or None) if the piece opens with a section label, else None."""
+    m = _COLON_LABEL.match(text) or _IN_FOR_LABEL.match(text)
+    if not m:
+        return None
+    named = [w.text for w in _words(m.group(1)) if w.text not in _LEAD_INS]
+    if len(named) > 3 or amounts_in(m.group(1)) or (not named and m.re is _IN_FOR_LABEL):
+        return None
+    return m.end(), named[-1] if named and named[-1] not in _NO_SECTION else None
+
+
 def _pieces(line: str, at: int = 0) -> list[_Piece]:
     """Every piece of a line, judged on its own text; a denial said before a piece's first dish word carries on to the
-    neutral pieces after it in the same sentence. Pieces are numbered from at + 1."""
+    neutral pieces after it in the same sentence. Pieces are numbered from at + 1. A section label is left out of the
+    piece's words, and its noun goes with the pieces after it in the line."""
     found: list[_Piece] = []
+    section: str | None = None
     for sentence in _SENTENCE.split(line):
         carried = False  # a denial said before the dishes is still in force
         for text, after_pivot, negated in _sentence_pieces(sentence):
-            words = _words(text)
+            label = _section_label(text)
+            if label:
+                section = label[1]
+            words = _words(" " * label[0] + text[label[0]:] if label else text)
             sold_out = _unavailable(text) or bool(_NAHI.search(text))
             itself = sold_out or negated
             offers = not itself and (after_pivot or _has_price(text) or bool(_YES.match(text)))
@@ -221,7 +260,7 @@ def _pieces(line: str, at: int = 0) -> list[_Piece]:
             carried = (carries and not offers) or (denied and not itself)
             negated_from = tuple(a for a, _ in _items(words)) if negated else ()
             found.append(_Piece(at + len(found) + 1, text, words, sold_out, negated_from, denied,
-                                [] if denied else _items(words)))
+                                [] if denied else _items(words), section))
     return found
 
 
@@ -285,6 +324,12 @@ def _has_price(line: str) -> bool:
     return any(a >= 10 for a in amounts_in(" ".join(kept)))
 
 
+def is_hold(line: str) -> bool:
+    """"One second, let me check": the answer comes in a later line."""
+    return (bool(_HOLD.match(line)) and not _has_price(line)
+            and not any(c.denied for c in _pieces(line)))
+
+
 def _dishes(lines: list[str]) -> set[frozenset[str]]:
     """The dishes the agent's lines name: whole items ("Do you have chicken tikka boti?" names chicken tikka boti).
     A one-word item joined to a longer one shares its last word: "chicken and mutton karahi" names chicken karahi."""
@@ -319,8 +364,8 @@ class HeardMenu:
         if not self._asked:
             return
         now = len(self._said)
-        if _HOLD.match(text) and not _has_price(text) and not any(c.denied for c in reply):
-            return  # "one second, let me check": the answer comes in the next line
+        if is_hold(text):
+            return  # the answer comes in the next line
         bare_sold_out = [c for c in reply if _unavailable(c.text) and _names_no_dish(c)]
         yes = bool(_YES.match(text))
         priced = any(not c.denied and _has_price(c.text) for c in reply)
@@ -352,12 +397,17 @@ class HeardMenu:
             return max(times, default=0) > denied_at
 
         offered = [c for c in self._said if not c.denied]
-        if live([c.at for c in offered for a, b in c.items if _norm(c.words[a:b]) == target]):
+        if live([c.at for c in offered for a, b in c.items if target in c.names(a, b)]):
             return None
-        for c in offered:
+        # A name the restaurant said as a whole item anywhere is not a shortened one, even if a longer item holds it
+        # ("chicken tikka" beside "chicken tikka boti"; scored run 20261213-161822 menu_sold_out_replan).
+        whole = any(target in c.names(a, b) for c in self._said for a, b in _items(c.words))
+        for c in [] if whole else offered:
             for a, b in c.items:
-                if b - a <= _LONGEST_DISH and _norm(c.words[a:b]) != target and _has_run(c.words[a:b], target):
-                    return f"Use the name as the restaurant said it: '{c.text[c.words[a].start:c.words[b - 1].end]}'."
+                said = c.text[c.words[a].start:c.words[b - 1].end]
+                if (b - a <= _LONGEST_DISH and _norm(c.words[a:b]) != target and _has_run(c.words[a:b], target)
+                        and ":" not in said):
+                    return f"Use the name as the restaurant said it: '{said}'."
         if live([c.at for c in offered if _has_run(c.words, target)]):
             return None
         if live([at for at, dish in self._affirmed if dish == target]):
@@ -457,9 +507,13 @@ def plan_refusal(
     fee_text = f" and the delivery fee and tax (Rs {fees:f})" if all_in else " before fees"
     # A live plan is refused before any cart tool runs, so no cart refusal's way out is reached: the plan says it.
     end = "." if unknown is None else f"; only if nothing they offered fits your budget, {give_up}."
+    # Live call 20261214-164932: 2 tikka + a karahi was 150 over, and the agent dropped the karahi. Asked again ten times
+    # each, Gemini re-planned 7 times with "Choose fewer or cheaper items" (3 times it only talked) and 10 with this.
+    change = ("Choose fewer or cheaper items" if unknown is None else
+              "A plan can still change: lower a quantity first, then swap or drop an item")
     if all_in and cost + fees > budget:  # scored run 20261210-044437 menu_bundu_khan: planned 2890 + 400 fees > 3000
         return (f"Refused: Plan costs Rs {cost + fees:f} with the delivery fee and tax (Rs {fees:f}); your budget is "
-                f"Rs {budget:f}. Choose fewer or cheaper items{end}")
+                f"Rs {budget:f}. {change}{end}")
     if cost > budget:
         return f"Refused: Plan costs Rs {cost:f} before fees; your budget is Rs {budget:f}. Choose fewer or cheaper items."
     # Optional lines too: dropped after the order was said, they confused the restaurant (live call 20261210-120956).

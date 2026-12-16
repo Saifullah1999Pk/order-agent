@@ -5,7 +5,7 @@ from decimal import Decimal as D
 
 import pytest
 
-from order_agent.controller.session import CallController
+from order_agent.jobs.restaurant_order.call import CallController
 from order_agent.model.rules import OrderSession, none_said_in
 
 NOW = datetime(2026, 11, 23, 19, 30)

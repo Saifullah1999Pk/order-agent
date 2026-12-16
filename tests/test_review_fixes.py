@@ -12,7 +12,7 @@ import asyncio
 from datetime import datetime
 from decimal import Decimal
 
-from order_agent.controller.speech import SpokenTextGuard
+from order_agent.jobs.restaurant_order.lines import SpokenTextGuard
 from order_agent.model.rules import MISMATCH_GOODBYE, ORDER_GOODBYE, OrderSession, none_said_in
 
 NOW = datetime(2026, 11, 23, 19, 30)

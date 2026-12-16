@@ -9,7 +9,7 @@ so the tool result for a required item reminds the bot to ask for it, until it h
 from datetime import datetime
 from decimal import Decimal as D
 
-from order_agent.controller.prompt import build_system_prompt
+from order_agent.jobs.restaurant_order.prompt import build_system_prompt
 from order_agent.model.rules import OrderSession
 
 NOW = datetime(2026, 11, 23, 19, 30)

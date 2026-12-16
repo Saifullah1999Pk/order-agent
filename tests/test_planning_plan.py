@@ -124,9 +124,10 @@ def test_plan_over_budget_when_all_priced(make_brief):
     s = _no_charges(_menu_session(make_brief))
     result = s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900")), PlanLine("seekh kabab", 1, Decimal("800"))])
     assert not result.ok
-    assert ("Plan costs Rs 2600 with the delivery fee and tax (Rs 0); your budget is Rs 2500. Choose fewer or cheaper "
-            "items; only if nothing they offered fits your budget, say exactly \"I'm sorry, that is over my budget, so "
-            "I won't order today. Thank you, goodbye.\" and call end_call with outcome not_ordered.") in result.message
+    assert ("Plan costs Rs 2600 with the delivery fee and tax (Rs 0); your budget is Rs 2500. A plan can still change: lower a "
+            "quantity first, then swap or drop an item; only if nothing they offered fits your budget, ask the restaurant once, exactly: \"Do you have "
+            "anything without seafood or beef, or anything cheaper?\" and wait for their answer.") in result.message
+    # (the goodbye comes once that was answered: live call 20261214-073952 gave up without asking)
     assert not s.planned
     # optional lines count too (2026-12-10): dropped after the order was said, they confused the restaurant
     result = s.plan_order([PlanLine("chicken tikka boti", 2, Decimal("900")),
@@ -352,3 +353,23 @@ def test_menu_avoid_whole_word_still_hits(make_brief):
 def test_fixed_mode_avoid_is_whole_words_only(make_brief):
     brief = make_brief(wanted=[WantedLine(item="walnut brownie", quantity=1)], never=["nuts"])
     assert OrderSession(brief, NOW).add_item("walnut brownie", 1, Decimal("400")).ok
+
+
+SAME_REFUSAL = ("You got this same refusal before. Ask the restaurant to confirm the exact dish name, then plan with the "
+                "name they say.")
+
+
+def test_same_refusal_twice_in_a_row_says_to_confirm_the_name(make_brief):
+    s = _menu_session(make_brief)
+    first = s.plan_order([PlanLine("chicken tikka", 1)])
+    assert not first.ok and SAME_REFUSAL not in first.message
+    second = s.plan_order([PlanLine("chicken tikka", 1)])
+    assert not second.ok and second.message == first.message + " " + SAME_REFUSAL
+    other = s.plan_order([PlanLine("mutton karahi", 1)])
+    assert not other.ok and SAME_REFUSAL not in other.message
+
+
+def test_same_refusal_note_not_in_fixed_mode(brief):
+    s = OrderSession(brief, NOW)
+    first = s.plan_order([PlanLine("naan", 1)])
+    assert s.plan_order([PlanLine("naan", 1)]).message == first.message

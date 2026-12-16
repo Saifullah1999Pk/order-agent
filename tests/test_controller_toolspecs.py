@@ -2,8 +2,9 @@ import hashlib
 import json
 from dataclasses import asdict
 
-from order_agent.controller.toolspecs import TOOL_SPECS, ToolSpec
-from order_agent.controller import CallController
+from order_agent.controller.toolspecs import ToolSpec
+from order_agent.jobs.restaurant_order.toolspecs import TOOL_SPECS
+from order_agent.jobs.restaurant_order.call import CallController
 from order_agent.heads.voice.tools import build_tools
 
 NAMES = ["add_item", "set_price", "remove_item", "set_fees", "set_minimum_order", "confirm_order", "end_call"]
@@ -54,7 +55,7 @@ def _menu_brief(make_brief):
 
 
 def test_plan_spec_only_in_menu_mode(brief, make_brief, tmp_path):
-    from order_agent.controller.toolspecs import PLAN_ORDER_SPEC
+    from order_agent.jobs.restaurant_order.toolspecs import PLAN_ORDER_SPEC
 
     fixed = CallController(brief, reports_dir=tmp_path)
     assert fixed.tool_specs() == TOOL_SPECS

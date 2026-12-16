@@ -2,7 +2,8 @@ from decimal import Decimal
 
 import pytest
 
-from order_agent.controller.tools import ToolDispatcher, ToolOutcome
+from order_agent.jobs.restaurant_order.dispatcher import ToolDispatcher
+from order_agent.controller.tools import ToolOutcome
 from order_agent.model.rules import OrderSession
 
 

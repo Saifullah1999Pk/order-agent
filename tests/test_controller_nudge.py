@@ -45,7 +45,7 @@ async def _nudge_text(controller) -> str:
 async def test_nudge_text_by_mode(brief, make_brief, tmp_path):
     from decimal import Decimal
 
-    from order_agent.controller import CallController
+    from order_agent.jobs.restaurant_order.call import CallController
 
     assert nudge.NUDGE_TEXT == "You said nothing. Continue the call: answer the restaurant or state your order."
     fixed = CallController(brief, reports_dir=tmp_path, hooks=_Hooks(), sleep=_no_sleep)

@@ -8,7 +8,8 @@ import asyncio
 
 import pytest
 
-from order_agent.controller.speech import SpokenTextGuard, speak_phone_numbers
+from order_agent.controller.speech import speak_phone_numbers
+from order_agent.jobs.restaurant_order.lines import SpokenTextGuard
 
 
 def test_phone_number_is_spelled_digit_by_digit():

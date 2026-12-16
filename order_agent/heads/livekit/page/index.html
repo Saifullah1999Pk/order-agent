@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Order agent: a test call (LiveKit)</title>
+  <link rel="stylesheet" href="/livekit/style.css">
+  <script type="module" src="/livekit/app.js"></script>
+</head>
+<body data-state="idle">
+  <header class="top">
+    <h1>Order agent: a test call</h1>
+    <p id="job-help" class="lede">Loading…</p>
+  </header>
+
+  <main class="layout">
+    <section class="panel pick" aria-labelledby="pick-title">
+      <h2 id="pick-title"><span class="step" aria-hidden="true">1</span> Pick</h2>
+      <fieldset id="jobs" class="jobs" hidden>
+        <legend>What kind of call</legend>
+      </fieldset>
+      <fieldset id="choices" class="cards">
+        <legend class="visually-hidden">Choice</legend>
+      </fieldset>
+      <p id="jobs-status" class="muted">Loading…</p>
+    </section>
+
+    <section class="panel menu" aria-labelledby="menu-title">
+      <h2 id="menu-title">For you, during the call</h2>
+      <p id="menu-sample" class="sample-label" hidden></p>
+      <p id="menu-help" class="muted">Pick one to see its details.</p>
+      <p id="menu-name" class="menu-name"></p>
+      <div id="menu-sections"></div>
+      <dl id="menu-facts" class="fees"></dl>
+    </section>
+
+    <section id="goal-panel" class="panel goal" aria-labelledby="goal-title">
+      <h2 id="goal-title"><span class="step" aria-hidden="true">2</span> Before the call</h2>
+      <p class="muted">You can change these before the call.</p>
+      <form id="fields-form" novalidate></form>
+      <p id="fields-error" class="field-error" role="alert" hidden></p>
+    </section>
+
+    <section class="panel call" aria-labelledby="call-title">
+      <h2 id="call-title"><span class="step" aria-hidden="true">3</span> Call</h2>
+      <div class="call-bar">
+        <button id="call-button" class="btn btn-call" type="button" disabled>Call</button>
+        <p id="call-status" class="status" role="status">Loading…</p>
+      </div>
+      <p id="call-error" class="error" role="alert" hidden></p>
+
+      <h3 id="conversation-title" class="conversation-title">Conversation</h3>
+      <div id="transcript" class="transcript" role="log" aria-live="polite" aria-labelledby="conversation-title" tabindex="0">
+        <p id="transcript-empty" class="muted">What you and the agent say will appear here.</p>
+      </div>
+
+      <section id="result" class="result" aria-live="polite" aria-label="Call result"></section>
+      <audio id="agent-audio" autoplay></audio>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>The page uses your microphone for the call. One call at a time. The menus are samples.</p>
+  </footer>
+</body>
+</html>

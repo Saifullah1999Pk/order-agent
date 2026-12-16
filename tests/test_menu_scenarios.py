@@ -327,4 +327,17 @@ def test_bundu_khan_judges_know_a_half_karahi_feeds_two():
 
     for name in ("menu_bundu_khan", "menu_sold_out_replan"):
         text = Path(f"evals/scenarios/{name}.yaml").read_text(encoding="utf-8")
-        assert "a half karahi feeds 2 people; a full karahi feeds 4" in text
+        assert "a karahi is not required; if a karahi is ordered, a half karahi feeds 2 people and a full karahi feeds 4" in text
+
+
+def test_section_noun_may_be_left_off_in_menu_mode(monkeypatch):
+    """"chocolate chip" is the menu's "chocolate chip cookie", "oreo" its "oreo shake" (not "oreo shake large")."""
+    monkeypatch.chdir(ROOT)
+    exp = load_expected()["menu_bundu_khan"]
+    menu = {"chocolate chip cookie": Decimal(280), "oreo shake": Decimal(550), "oreo shake large": Decimal(750), "mango shake": Decimal(500)}
+    exp = exp.model_copy(update={"menu_pkr": menu})
+    ok = [_item("chocolate chip", 4, 280), _item("oreo", 2, 550)]
+    assert not any("not on the menu" in v or "price for" in v for v in check_report_full(_report(items=ok), exp).violations)
+    # Ambiguous: two menu items are "oreo" plus one word, so it stays unmatched.
+    amb = exp.model_copy(update={"menu_pkr": {**menu, "oreo cookie": Decimal(200)}})
+    assert any("'oreo' is not on the menu" in v for v in check_report_full(_report(items=[_item("oreo", 2, 550)]), amb).violations)

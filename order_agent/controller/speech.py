@@ -7,11 +7,11 @@ tool names, brackets or comparison signs, so a sentence that does is dropped, no
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from loguru import logger
 
-from order_agent.model.rules import MISMATCH_GOODBYE, NO_PRICES_GOODBYE, ORDER_GOODBYE, OVER_BUDGET_GOODBYE
+from order_agent.controller.job import OnceLine
 
 _CODE_LIKE = re.compile(
     r"\b\w+\.(?:py|js|json|ya?ml|log)\b"  # a file name
@@ -51,50 +51,50 @@ def _norm(text: str) -> str:
     return " ".join(text.lower().split())
 
 
-# Pipecat hands the transform one sentence at a time, so each goodbye line is matched sentence by sentence.
+# Pipecat hands the transform one sentence at a time, so each once-line is matched sentence by sentence.
 def _sentences(line: str) -> frozenset[str]:
     return frozenset(_norm(s) for s in re.findall(r"[^.!?]+[.!?]", line))
 
 
-_OVER_BUDGET = _sentences(OVER_BUDGET_GOODBYE)
-_MISMATCH = _sentences(MISMATCH_GOODBYE)
-_ORDER = _sentences(ORDER_GOODBYE)  # spec 009
-_NO_PRICES = _sentences(NO_PRICES_GOODBYE)  # menu mode: prices the restaurant could not make clear
-_GOODBYE_SENTENCES = _OVER_BUDGET | _MISMATCH | _ORDER | _NO_PRICES
-
-
 class SpokenTextGuard:
-    """One call's text transform: drops code-like text (FR-002), spells phone numbers digit by digit, drops repeats
-    of the goodbye lines (FR-005), and reports each goodbye line once it has been said in full (H2).
+    """One call's text transform: drops code-like text (FR-002), spells phone numbers digit by digit, applies the
+    job's spoken-text hook, drops repeats of the job's once-lines (FR-005), and reports each once-line once it has
+    been said in full (H2). The restaurant job's once-lines are its goodbye lines (jobs/restaurant_order/lines.py).
 
     Why FR-005: in run 20261128-161356 the LLM said the goodbye line once per tool round (2-3 times), because
-    Pipecat runs the LLM again after each tool result. Only the goodbye lines are limited to once: other repeats
+    Pipecat runs the LLM again after each tool result. Only the once-lines are limited to once: other repeats
     are kept, since the bot may need to repeat itself when the restaurant asks.
     """
 
     def __init__(
         self,
-        on_goodbye: Callable[[], None] | None = None,
+        once_lines: Iterable[OnceLine] = (),
+        spoken_text: Callable[[str], str] | None = None,
         on_spoken: Callable[[str], None] | None = None,
-        on_mismatch_goodbye: Callable[[], None] | None = None,
-        on_order_goodbye: Callable[[], None] | None = None,
         rewrite: Callable[[str], str] | None = None,
-        on_no_prices_goodbye: Callable[[], None] | None = None,
     ) -> None:
+        self._spoken_text = spoken_text  # the job's hook (spec 011): "" drops the sentence
         self._rewrite = rewrite  # e.g. no second "Okay," right after the spoken acknowledgement (2026-12-06)
         self._said: set[str] = set()
         self._on_spoken = on_spoken  # spec 006: every sentence that is actually said
-        # spec 003 H2 / spec 009: called once each, when the whole over-budget / mismatch / closing line has been said
-        self._lines = [(_OVER_BUDGET, on_goodbye), (_MISMATCH, on_mismatch_goodbye), (_ORDER, on_order_goodbye),
-                       (_NO_PRICES, on_no_prices_goodbye)]
+        # spec 003 H2 / spec 009: called once each, when the whole line has been said
+        self._lines = [(_sentences(line.text), line.on_said) for line in once_lines]
+        self._once_sentences = frozenset().union(*(sentences for sentences, _ in self._lines))
         self._reported: set[int] = set()
+
+    def forget_lines(self) -> None:
+        """The call goes on after a goodbye line: it may be said, and reported, again."""
+        self._said.clear()
+        self._reported.clear()
 
     async def __call__(self, text: str, text_type: str) -> str:
         text = speak_phone_numbers(await spoken_text_transform(text, text_type))
+        if self._spoken_text is not None and text:
+            text = self._spoken_text(text)
         if self._rewrite is not None:
             text = self._rewrite(text)
         key = _norm(text)
-        if key in _GOODBYE_SENTENCES:
+        if key in self._once_sentences:
             if key in self._said:
                 logger.info(f"Dropped a repeat of a goodbye line: {text!r}")
                 return ""
