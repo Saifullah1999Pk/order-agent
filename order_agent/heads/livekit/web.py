@@ -136,6 +136,18 @@ def watcher_token(settings: Settings, call_id: str, room: str) -> str:
     )
 
 
+def phone_in_request(registry: JobRegistry, job_id: str, choice_id: str) -> CallRequest:
+    """What a call to the help line asks for; ValueError when customers cannot phone that job, or it has no such choice."""
+    if job_id not in PHONE_IN_JOBS:
+        raise ValueError(f"customers cannot phone this job: {job_id!r}")
+    return registry.parse_request({"job_id": job_id, "choice_id": choice_id})
+
+
+def check_phone_in(job_id: str, choice_id: str) -> None:
+    """phone_in_request with the server's own files, before a line is set up for it."""
+    phone_in_request(JobRegistry(), job_id, choice_id)
+
+
 class Refused(Exception):
     def __init__(self, status: int, error: str, message: str) -> None:
         super().__init__(message)
@@ -324,9 +336,12 @@ class LiveKitCalls:
     def phone_in(self, room: str, job_id: str, choice_id: str) -> bool:
         """The slot for a customer's call, which is ringing in ``room``: False when another call has it, and the caller
         must then hear the busy signal (the call is recorded too). Refused: not a call to our line."""
-        if not room.startswith(f"{incoming_room_prefix(self.settings())}_") or job_id not in PHONE_IN_JOBS:
+        if not room.startswith(f"{incoming_room_prefix(self.settings())}_"):
             raise Refused(400, "bad_request", "This is not a call to the help line.")
-        request = self._parse({"job_id": job_id, "choice_id": choice_id})
+        try:
+            request = phone_in_request(self.registry, job_id, choice_id)
+        except ValueError as exc:
+            raise Refused(400, "bad_request", str(exc)) from None
         call_id = incoming_call_id(room)
         current = self.reservation
         if current is not None and current.call_id == call_id:

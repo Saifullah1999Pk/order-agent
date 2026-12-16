@@ -19,6 +19,7 @@ from livekit import api
 from order_agent.config import Settings, load_settings
 from order_agent.heads.livekit.phone.line import LineError, remove_line, setup_line
 from order_agent.heads.livekit.phone.results import failure_detail
+from order_agent.heads.livekit.web import check_phone_in
 
 
 def _api(settings: Settings) -> Any:
@@ -34,6 +35,10 @@ async def _run(args: argparse.Namespace, settings: Settings, api_factory: Callab
             removed = await remove_line(lk, settings)
             return (f"The phone line of {settings.livekit_name} is removed" if removed
                     else f"{settings.livekit_name} had no phone line")
+        try:
+            check_phone_in(args.job, args.choice)
+        except ValueError as exc:
+            raise LineError(f"Nothing was set up: {exc}") from None
         await setup_line(lk, settings, args.job, args.choice)
         return (f"Calls to {settings.line_name} at the LiveKit project's SIP address now reach {settings.livekit_name} "
                 f"({args.job}, {args.choice}). A new line needs a few seconds to work.")

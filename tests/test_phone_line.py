@@ -190,3 +190,24 @@ def test_the_command_says_what_is_wrong_in_one_line(lk, capsys):
     err = capsys.readouterr().err
     assert "invalid_argument" in err and PASSWORD not in err
     assert _run(lk, "setup-line", livekit_url=None) == 1
+
+
+async def test_extra_lines_with_our_exact_name_are_removed(lk):
+    """Review M4: left by two set-ups at once, they would go on taking calls with the old password."""
+    await setup_line(lk, _settings(), "help_line", "bundu_khan")
+    (trunk,), (rule,) = list(lk.sip.trunks.values()), list(lk.sip.rules.values())
+    for number in ("a", "b"):
+        extra = api.SIPInboundTrunkInfo(sip_trunk_id=f"ST_{number}", name=trunk.name, numbers=[f"old-{number}"])
+        lk.sip.trunks[extra.sip_trunk_id] = extra
+        lk.sip.rules[f"SDR_{number}"] = api.SIPDispatchRuleInfo(sip_dispatch_rule_id=f"SDR_{number}", name=rule.name)
+    other = api.SIPInboundTrunkInfo(sip_trunk_id="ST_other", name=trunk.name + " 2", numbers=["other"])
+    lk.sip.trunks["ST_other"] = other
+    await setup_line(lk, _settings(), "help_line", "bundu_khan")
+    assert set(lk.sip.trunks) == {trunk.sip_trunk_id, "ST_other"} and set(lk.sip.rules) == {rule.sip_dispatch_rule_id}
+
+
+@pytest.mark.parametrize("argv", [("--choice", "nope"), ("--job", "nope"), ("--job", "restaurant_order")])
+def test_the_command_checks_the_job_and_the_restaurant_first(lk, capsys, argv):
+    """Review M3: a wrong one would be noticed only when a customer calls."""
+    assert _run(lk, "setup-line", *argv) == 1
+    assert lk.sip.log == [] and capsys.readouterr().err.strip()

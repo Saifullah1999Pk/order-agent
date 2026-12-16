@@ -78,12 +78,21 @@ async def _ours(lk: Any, settings: Settings) -> tuple[list, list, list]:
             [t for t in trunks if t.name != name])
 
 
+async def _remove(lk: Any, trunks: list, rules: list) -> None:
+    for rule in rules:
+        await lk.sip.delete_dispatch_rule(api.DeleteSIPDispatchRuleRequest(sip_dispatch_rule_id=rule.sip_dispatch_rule_id))
+    for trunk in trunks:
+        await lk.sip.delete_trunk(api.DeleteSIPTrunkRequest(sip_trunk_id=trunk.sip_trunk_id))
+
+
 async def setup_line(lk: Any, settings: Settings, job_id: str, choice_id: str) -> None:
-    """Makes the line, or changes the one we have to these settings. LineError: they will not do."""
+    """Makes the line, or changes the one we have to these settings; any further ones with our name go, since they would
+    take calls with an old password. LineError: the settings will not do."""
     _check(settings)
     trunks, rules, others = await _ours(lk, settings)
     if any(settings.line_name in t.numbers for t in others):
         raise LineError("another line already uses this ORDER_AGENT_LINE_NAME; choose a different one")
+    await _remove(lk, trunks[1:], rules[1:])
     if trunks:
         trunk_id = trunks[0].sip_trunk_id
         await lk.sip.update_inbound_trunk(trunk_id, _trunk(settings))
@@ -100,8 +109,5 @@ async def setup_line(lk: Any, settings: Settings, job_id: str, choice_id: str) -
 async def remove_line(lk: Any, settings: Settings) -> int:
     """Removes our line, and nothing else; how many things were removed."""
     trunks, rules, _ = await _ours(lk, settings)
-    for rule in rules:
-        await lk.sip.delete_dispatch_rule(api.DeleteSIPDispatchRuleRequest(sip_dispatch_rule_id=rule.sip_dispatch_rule_id))
-    for trunk in trunks:
-        await lk.sip.delete_trunk(api.DeleteSIPTrunkRequest(sip_trunk_id=trunk.sip_trunk_id))
+    await _remove(lk, trunks, rules)
     return len(trunks) + len(rules)
