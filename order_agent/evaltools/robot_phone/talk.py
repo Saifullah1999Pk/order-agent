@@ -105,6 +105,10 @@ class Talk:
                     self.turns += 1
                     far.reset()
                     waiting = self._next_line()
+                elif script.patience and self.turns < len(script.lines) and min(
+                        now - own_end, far.quiet_secs(now)) > script.patience:
+                    self.turns += 1
+                    waiting, own_end = self._next_line(), now
                 elif script.then and min(now - own_end, far.quiet_secs(now)) > timing.repeat_after:
                     waiting = self._say(self.said[-1])
             packet, waiting = waiting[:PACKET], waiting[PACKET:]

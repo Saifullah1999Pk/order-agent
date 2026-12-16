@@ -125,7 +125,8 @@ def test_the_case_is_in_the_user_name():
     assert case_of("robot-busy", "robot") is CASES["busy"]
     assert case_of("robot", "robot") is None and case_of("100", "robot") is None
     assert case_of("robot-nonsense", "robot") is None and case_of("xrobot-busy", "robot") is None
-    assert {"order-karahi", "order-mutton", "busy", "declined", "no-answer", "busy-once", "voicemail", "hang-up"} == set(CASES)
+    assert {"order-karahi", "order-mutton", "busy", "declined", "no-answer", "busy-once", "voicemail", "hang-up", "staff", "staff-busy",
+            "staff-no-answer", "staff-silent"} == set(CASES)
 
 
 # --- whole calls
@@ -384,3 +385,33 @@ def test_a_recording_keeps_the_time_when_nothing_was_sent(monkeypatch):
         call.packet(packet)
     sound = np.concatenate(call.sound)
     assert len(sound) / 8000 == pytest.approx(2.2, abs=0.05) and not sound[:15000].any()
+
+
+async def test_staff_say_hello_and_then_answer_every_turn(robot, tmp_path):
+    robot._keep_sound = tmp_path / "staff"
+    async with SipCaller(robot.port, "robot-staff") as caller:
+        caller.invite()
+        await caller.final()
+        for _ in range(2):
+            before = len(caller.heard)
+            await asyncio.sleep(0.5)
+            await caller.speak(0.2)
+            await caller.until(lambda: np.any(np.abs(caller.heard[before + 4000:].astype(np.int32)) > 500))
+        caller.send("BYE")
+        (entry,) = await _logged(robot)
+    script = CASES["staff"].script
+    assert entry["lines_said"][:2] == [script.greeting, script.then]
+    assert (tmp_path / "staff" / entry["sound"]).is_file()  # what they heard can be checked
+
+
+@pytest.mark.parametrize("case, code", [("staff-busy", 486), ("staff-silent", 200)])
+async def test_staff_who_are_of_no_use(robot, case, code):
+    async with SipCaller(robot.port, f"robot-{case}") as caller:
+        caller.invite()
+        assert await caller.final() == code
+        await asyncio.sleep(0.5)
+        assert caller.loud_secs() == 0
+        if code == 200:
+            caller.send("BYE")
+        (entry,) = await _logged(robot)
+    assert entry["lines_said"] == []

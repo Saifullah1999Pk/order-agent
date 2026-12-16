@@ -23,7 +23,7 @@ import numpy as np
 
 from order_agent.evaltools.robot_phone import sip
 from order_agent.evaltools.robot_phone.audio import read_wav, write_wav
-from order_agent.evaltools.robot_phone.scripts import CALLS, Case, all_lines, voice_file
+from order_agent.evaltools.robot_phone.scripts import CALLS, NEED_STAFF, Case, all_lines, voice_file
 from order_agent.evaltools.robot_phone.talk import Talk, Timing, Udp, resend
 
 PASSWORD = "ORDER_AGENT_LINE_PASSWORD"
@@ -231,7 +231,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--user", default=os.environ.get("ORDER_AGENT_LINE_USER"), help="the line's user name")
     parser.add_argument("--port", type=int, default=5070, help="UDP port for SIP")
     parser.add_argument("--media-port", type=int, default=5080, help="UDP port for the sound")
-    parser.add_argument("--cases", default=",".join(CALLS), help=f"separated by commas; there are: {', '.join(CALLS)}")
+    parser.add_argument("--cases", default=",".join(case for case in CALLS if case not in NEED_STAFF),
+                        help=f"separated by commas; there are: {', '.join(CALLS)} (the last three need a staff phone)")
     parser.add_argument("--voices", type=Path, default=Path("voices"), help="the folder phone_tests.py voices made")
     parser.add_argument("--log", type=Path, default=Path("caller.jsonl"), help="one JSON line per call is added to it")
     parser.add_argument("--sound", type=Path, default=Path("heard"), help="a folder for what was heard on each call")

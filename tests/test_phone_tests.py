@@ -117,7 +117,16 @@ def test_the_phones_file_has_one_phone_per_case(tmp_path):
     phones = {p.id: p for p in load_phones(out)}
     assert (phones["robot-busy"].user, phones["robot-busy"].host) == ("robot-busy", "203.0.113.5:5070")
     assert phones["robot-unreachable"].host != "203.0.113.5:5070"
-    assert {f"robot-{case}" for case in expectations(attempts=3)} == set(phones)
+    assert {f"robot-{case}" for case in expectations(attempts=3)} | {"robot-staff"} == set(phones)
+    assert (phones["robot-staff"].user, phones["robot-staff"].purpose) == ("robot-staff", "staff")
+
+
+def test_the_staff_phone_plays_the_case_it_is_told_to(tmp_path):
+    out = tmp_path / "phones.robot.yaml"
+    phone_tests.main(["phones", "--robot", "203.0.113.5", "--staff", "staff-busy", "--out", str(out)])
+    assert next(p for p in load_phones(out) if p.purpose == "staff").user == "robot-staff-busy"
+    phone_tests.main(["phones", "--robot", "203.0.113.5", "--staff", "none", "--out", str(out)])
+    assert not [p for p in load_phones(out) if p.purpose == "staff"]
 
 
 class FakeApp:

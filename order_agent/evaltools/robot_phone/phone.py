@@ -223,6 +223,7 @@ class RobotPhone:
             "ended_at": datetime.now(timezone.utc).isoformat(), "result": result, "ended_by": ended_by,
             "talk_secs": round(talk.secs, 1) if talk else 0, "turns_heard": talk.turns if talk else 0,
             "heard_secs": round(talk.heard_secs, 2) if talk else 0, "lines_said": talk.said if talk else [],
+            "sound": f"{call.started:%Y%m%d-%H%M%S}-{call.case.name}.wav" if talk and talk.sound else "",
         }
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         with self.log_path.open("a", encoding="utf-8") as log:
@@ -230,5 +231,5 @@ class RobotPhone:
         print(f"{call.case.name}: {result} {ended_by}", flush=True)
         if talk is not None and talk.sound:
             self._keep_sound.mkdir(parents=True, exist_ok=True)
-            write_wav(self._keep_sound / f"{call.started:%Y%m%d-%H%M%S}-{call.case.name}.wav", np.concatenate(talk.sound))
+            write_wav(self._keep_sound / entry["sound"], np.concatenate(talk.sound))
             talk.sound = []

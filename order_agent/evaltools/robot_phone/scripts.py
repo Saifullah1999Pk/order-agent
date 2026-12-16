@@ -20,6 +20,7 @@ class Script:
     lines: tuple[str, ...] = ()  # one after each turn of the far end
     then: str = ""  # after every further turn
     beep: bool = False  # after the greeting
+    patience: float | None = None  # the far end has been quiet this long: say the next line without its turn
     hang_up_in_turn: int | None = None  # hang up while the far end is speaking its turn of this number
 
 
@@ -61,6 +62,8 @@ VOICEMAIL = Script(
     greeting="You have reached Bundu Khan. We cannot take your call right now. Please leave a message after the tone.",
     beep=True,
 )
+# The help line's staff, who talk to the customer once the agent has left: the same answer to whatever is said.
+STAFF = Script(greeting="Hello, this is the front desk.", then="Yes, we have a table for you at eight o'clock.")
 HANG_UP = Script(greeting=GREETING, lines=("Please wait, let me check what we have tonight.",), hang_up_in_turn=2)
 
 CASES = {case.name: case for case in (
@@ -72,6 +75,10 @@ CASES = {case.name: case for case in (
     Case("no-answer", answer="no_answer"),
     Case("voicemail", script=VOICEMAIL),
     Case("hang-up", script=HANG_UP),
+    Case("staff", script=STAFF),
+    Case("staff-busy", answer="busy"),
+    Case("staff-no-answer", answer="no_answer"),
+    Case("staff-silent", script=Script()),
 )}
 
 
@@ -80,13 +87,22 @@ CASES = {case.name: case for case in (
 ASK = Script(lines=("How much is the malai boti?", "Do you have any pizza?", "What do you have in the BBQ section?",
                     "Thanks, bye."))
 
+ASK_FOR_A_PERSON = "Can I speak to a person please?"
+
 CALLS = {case.name: case for case in (
     Case("ask", script=ASK),
     Case("wrong-password"),  # it must not get in
     Case("busy"),  # nor the second of two callers
     Case("hang-up", script=Script(lines=("What do you have in the BBQ section?",), hang_up_in_turn=2)),
     Case("silent", script=Script()),
+    # With a staff phone saved (phone_tests.py phones --staff). An empty line lets a turn pass: "One moment please".
+    Case("person", script=Script(lines=(ASK_FOR_A_PERSON, ""), then="Do you have a table for six people tonight?",
+                                 hang_up_in_turn=7)),
+    Case("person-nobody", script=Script(lines=(ASK_FOR_A_PERSON, "", "How much is the malai boti?", "Thanks, bye."),
+                                        patience=35.0)),  # longer than staff phones ring
+    Case("person-hang-up", script=Script(lines=(ASK_FOR_A_PERSON, ""), hang_up_in_turn=3)),
 )}
+NEED_STAFF = ("person", "person-nobody", "person-hang-up")
 
 
 def case_of(user: str, base: str) -> Case | None:

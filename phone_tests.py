@@ -42,7 +42,7 @@ from order_agent.evaltools.phone_checks import (
     plan,
     sip_minutes,
 )
-from order_agent.evaltools.robot_phone.scripts import all_lines, voice_file
+from order_agent.evaltools.robot_phone.scripts import CASES, NEED_STAFF, all_lines, voice_file
 
 ROOT = Path(__file__).parent.resolve()
 ROBOT_VOICE = "am_michael"  # not the agent's
@@ -82,8 +82,9 @@ def make_voices(folder: Path, kokoro: Any = None) -> int:
     return len(missing)
 
 
-def phones_file(robot: str, user: str) -> str:
-    """phones.yaml for the tests: one saved phone per case, and one at a port where nothing listens."""
+def phones_file(robot: str, user: str, staff: str) -> str:
+    """phones.yaml for the tests: one saved phone per case, one at a port where nothing listens, and a staff phone that
+    plays the case ``staff`` ("none": there is none)."""
     host, _, port = robot.partition(":")
     port = int(port or 5060)
     lines = ["# Made by phone_tests.py phones: the robot phone, one entry per case", "phones:"]
@@ -91,6 +92,8 @@ def phones_file(robot: str, user: str) -> str:
         there = port + 1 if case == UNREACHABLE else port
         lines.append(f'  - {{id: robot-{case}, name: "Robot: {case}", to: "sip:{user}-{case}@{host}:{there}", '
                      "purpose: restaurant}")
+    if staff != "none":
+        lines.append(f'  - {{id: robot-staff, name: "Robot: staff", to: "sip:{user}-{staff}@{host}:{port}", purpose: staff}}')
     return "\n".join(lines) + "\n"
 
 
@@ -167,10 +170,14 @@ def listener(settings: Settings) -> Callable[[Path], str]:
     return listen
 
 
+def _log_lines(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
 def _robot_log(args: argparse.Namespace) -> list[dict]:
     if args.fetch_log:
         subprocess.run(args.fetch_log, shell=True, check=True)  # the tester's own command
-    return [json.loads(line) for line in args.robot_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return _log_lines(args.robot_log)
 
 
 def incoming(args: argparse.Namespace, settings: Settings, sleep: Callable[[float], None]) -> int:
@@ -179,19 +186,27 @@ def incoming(args: argparse.Namespace, settings: Settings, sleep: Callable[[floa
     log = _robot_log(args)
     if not log:
         raise SystemExit("The robot caller's log is empty")
+    if args.staff_log is None and any(entry["case"] in NEED_STAFF for entry in log):
+        raise SystemExit("Callers asked for a person: give the staff phone's log too (--staff-log, --staff-sound)")
+    staff_log = _log_lines(args.staff_log) if args.staff_log else []
     sleep(BETWEEN_CALLS_SECS)  # the last call's record is closed a moment after the robot has gone
     saved = [r for path in (settings.reports_dir / "phone").glob("*.json") if (r := _json(path)) is not None]
     records = incoming_records(log, saved)
     if args.sound:
-        if lost := [e["sound"] for e in log if e["sound"] and not (args.sound / e["sound"]).is_file()]:
-            print(f"FAIL: missing in {args.sound}: {', '.join(lost)}")
+        wanted = [args.sound / e["sound"] for e in log if e["sound"]]
+        if args.staff_sound:
+            wanted += [args.staff_sound / e["sound"] for e in staff_log if e["sound"]]
+        if lost := [str(path) for path in wanted if not path.is_file()]:
+            print(f"FAIL: missing: {', '.join(lost)}")
             return 1
         listen = listener(settings)
     else:
         print("The answers are not checked by ear: no --sound")
     results = check_incoming(log, records, lambda name: _json(settings.reports_dir / name),
                              (lambda name: listen(args.sound / name)) if args.sound else None,
-                             (lambda name: first_word_secs(read_wav(args.sound / name))) if args.sound else None)
+                             (lambda name: first_word_secs(read_wav(args.sound / name))) if args.sound else None,
+                             staff_log,
+                             (lambda name: listen(args.staff_sound / name)) if args.sound and args.staff_sound else None)
     for case, problems in results:
         print(f"{case}: {'pass' if not problems else 'FAIL: ' + '; '.join(problems)}")
     passed = sum(not problems for _, problems in results)
@@ -241,6 +256,8 @@ def main(argv: list[str] | None = None, *, settings: Settings | None = None, req
     phones = commands.add_parser("phones", help="write the saved phones the tests call")
     phones.add_argument("--robot", required=True, help="the robot's address, host[:port]")
     phones.add_argument("--user", default="robot", help="the robot's --user")
+    phones.add_argument("--staff", default="staff", choices=[*(c for c in CASES if c.startswith("staff")), "none"],
+                        help="what the staff phone does that callers are handed over to; the agent reads it on each call")
     phones.add_argument("--out", type=Path, default=ROOT / "phones.robot.yaml")
     runs = commands.add_parser("run", help="make the calls and check them")
     runs.add_argument("--web", default="http://127.0.0.1:7860", help="the test web app on this machine")
@@ -252,13 +269,15 @@ def main(argv: list[str] | None = None, *, settings: Settings | None = None, req
     calls_in = commands.add_parser("incoming", help="check the calls the robot caller has made to the help line")
     calls_in.add_argument("--robot-log", type=Path, required=True, help="the robot caller's log of exactly this run")
     calls_in.add_argument("--sound", type=Path, help="the folder with what it heard, to check the answers by ear (Whisper)")
-    calls_in.add_argument("--fetch-log", help="a command that first brings both here")
+    calls_in.add_argument("--staff-log", type=Path, help="the log of the robot that plays the staff phone")
+    calls_in.add_argument("--staff-sound", type=Path, help="its --keep-sound folder")
+    calls_in.add_argument("--fetch-log", help="a command that first brings all of it here")
     args = parser.parse_args(argv)
     if args.command == "voices":
         print(f"{make_voices(args.out)} voice(s) made in {args.out}")
         return 0
     if args.command == "phones":
-        args.out.write_text(phones_file(args.robot, args.user), encoding="utf-8")
+        args.out.write_text(phones_file(args.robot, args.user, args.staff), encoding="utf-8")
         print(f"Wrote {args.out}")
         return 0
     if args.command == "incoming":

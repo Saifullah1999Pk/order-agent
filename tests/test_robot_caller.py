@@ -3,6 +3,7 @@ Whole calls against a test line on 127.0.0.1."""
 
 import asyncio
 import json
+from dataclasses import replace
 import wave
 
 import numpy as np
@@ -185,7 +186,7 @@ def test_the_password_comes_from_the_environment_only(tmp_path, monkeypatch, cap
         calling.main(base)
     monkeypatch.setenv("ORDER_AGENT_LINE_PASSWORD", PASSWORD)
     calling.main(base)
-    assert made[0]["password"] == PASSWORD and made[1] == ["ask", "wrong-password", "busy", "hang-up", "silent"]
+    assert made[0]["password"] == PASSWORD and made[1] == ["ask", "wrong-password", "busy", "hang-up", "silent"]  # without staff
     calling.main([*base, "--cases", "busy"])
     assert made[-1] == ["busy"]
     with pytest.raises(SystemExit):
@@ -199,3 +200,51 @@ async def test_the_password_is_in_no_log_and_no_output(tmp_path, robot, capsys):
     async with SipLine() as line:
         await robot(line, answer_secs=0.3, timing=Timing(**{**vars(FAST), "longest_call": 0.2})).run(["ask"])
     assert PASSWORD not in (tmp_path / "caller.jsonl").read_text() + "".join(capsys.readouterr())
+
+
+# --- asking for a person
+
+
+async def test_a_caller_who_wants_a_person_talks_to_whoever_comes(tmp_path, robot):
+    async with SipLine() as line:
+        calls = asyncio.ensure_future(robot(line).run(["person"]))
+        await line.until(lambda: line.media)
+        while not calls.done():  # greeting, "one moment", the person, and so on
+            await line.speak(0.3)
+            await asyncio.sleep(0.5)
+        assert "BYE" in line.methods()  # this caller ends the call
+    (entry,) = _log(tmp_path)
+    script = CALLS["person"].script
+    assert entry["lines_said"][0] == script.lines[0] and entry["lines_said"].count(script.then) >= 3
+    assert entry["ended_by"] == "robot"
+
+
+async def test_the_next_question_comes_also_when_two_turns_sounded_like_one(tmp_path, robot, monkeypatch):
+    """Busy staff are noticed within a second: "One moment please" and "nobody is free" may run together."""
+    script = CALLS["person-nobody"].script
+    monkeypatch.setitem(CALLS, "person-nobody", calling.Case("person-nobody", script=replace(script, patience=0.6)))
+    async with SipLine() as line:
+        calls = asyncio.ensure_future(robot(line).run(["person-nobody"]))
+        await line.until(lambda: line.media)
+        await line.speak(0.3)
+        await asyncio.sleep(0.6)
+        await line.speak(0.3)  # both lines in one turn, and then nothing more
+        await asyncio.sleep(2.5)
+        line.hang_up()
+        await calls
+    (entry,) = _log(tmp_path)
+    assert entry["lines_said"][:2] == [script.lines[0], script.lines[2]]
+
+
+async def test_a_caller_who_gives_up_while_staff_ring(tmp_path, robot):
+    async with SipLine() as line:
+        calls = asyncio.ensure_future(robot(line, timing=Timing(**{**vars(FAST), "hang_up_after": 0.5})).run(
+            ["person-hang-up"]))
+        await line.until(lambda: line.media)
+        for _ in range(2):
+            await line.speak(0.3)
+            await asyncio.sleep(0.6)
+        await calls
+        assert "BYE" in line.methods()
+    (entry,) = _log(tmp_path)
+    assert entry["lines_said"] == [CALLS["person-hang-up"].script.lines[0]] and entry["ended_by"] == "robot"

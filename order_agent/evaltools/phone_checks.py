@@ -19,7 +19,7 @@ TALK_TOLERANCE_SECS = 10.0  # our time runs until the agent has closed the call,
 SILENT_SECS = 0.2  # a click on the line is not speech
 _AS_THE_ROBOT_SAW_IT = {"answered": "answered", "voicemail": "answered", "busy": "busy", "declined": "declined",
                         "no_answer": "cancelled"}
-_ENDED_BY = {"hang-up": "robot", "voicemail": "far_end"}  # an order: the agent hangs up after its goodbye
+_ENDED_BY = {"hang-up": "robot", "person": "robot", "person-hang-up": "robot", "voicemail": "far_end"}  # an order: the agent hangs up after its goodbye
 
 
 @dataclass(frozen=True)
@@ -111,7 +111,7 @@ def compare_with_robot(calls: list[tuple[str, dict]], robot_log: list[dict]) -> 
 def sip_minutes(records: list[dict]) -> float:
     """The phone minutes these calls used at most: every attempt, ringing included (SC-008)."""
     secs = 0.0
-    for attempt in (a for record in records for a in record["attempts"]):
+    for attempt in (a for record in records for a in (*record["attempts"], *record.get("staff_attempts", ()))):
         ended = attempt["ended_at"] or attempt["started_at"]
         lasted = datetime.fromisoformat(ended) - datetime.fromisoformat(attempt["started_at"])
         secs += max(METER_MIN_SECS, lasted.total_seconds())
@@ -128,20 +128,37 @@ INCOMING = {  # by case; wrong-password never reaches us
     "busy": Expected(("busy",), "not_answered"),
     "hang-up": Expected(("answered",), "dropped", "call_dropped"),
     "silent": Expected(("answered",), "silence", "call_dropped"),
+    "person": Expected(("answered",), "handed_over", "handed_over"),
+    "person-nobody": Expected(("answered",), "completed", "answered"),
+    "person-hang-up": Expected(("answered",), "dropped", "call_dropped"),
+}
+STAFF_STOPS_SECS = 5.0  # after the customer has hung up, their phone must not ring on
+_STAFF = {  # by what the staff phone plays: its own result, and ours of the attempt
+    "staff": ("answered", "answered"), "staff-busy": ("busy", "busy"), "staff-no-answer": ("cancelled", "no_answer"),
+    "staff-silent": ("answered", "no_answer"),
+}
+_PRICE = r"\b790\b|seven hundred (?:and )?ninety"
+_GOODBYE = r"\bgood\s?-?bye\b"
+_STAFF_HEARD = {  # by the staff, from the agent and then from the customer
+    "who is on the line, from the agent": r"\bcustomer\b", "the customer's question": r"\btable for (?:six|6)\b"}
+_CUSTOMER_HEARD = {
+    "person": {"the staff's answer": r"\b(?:8|eight)\b"},
+    "person-nobody": {"that nobody is free": r"\b(?:nobody|no one|no-one|not available|unavailable|not free|busy)\b",
+                      "the price of malai boti, 790": _PRICE, "the goodbye": _GOODBYE},
 }
 _HEARD = {  # what the answers to the robot's questions must contain, as a recogniser writes it
     "the greeting": r"\breached\b",
-    "the price of malai boti, 790": r"\b790\b|seven hundred (?:and )?ninety",
+    "the price of malai boti, 790": _PRICE,
     "that pizza is not on the menu": r"(?:\bnot?\b|n't\b)[^.?!]{0,60}\b(?:menu|pizza|have|sell)|pizza[^.?!]{0,60}(?:\bnot?\b|n't\b)",
     "chicken in the BBQ list": r"\bchicken\b", "mutton in the BBQ list": r"\bmutton\b",
     "beef in the BBQ list": r"\bbeef\b",
-    "the goodbye": r"\bgood\s?-?bye\b",
+    "the goodbye": _GOODBYE,
 }
 
 
-def heard_problems(text: str) -> list[str]:
-    """Which answers of the case "ask" are missing in what the robot heard."""
-    return [f"not heard: {what}" for what, words in _HEARD.items() if not re.search(words, text, re.I)]
+def heard_problems(text: str, wanted: dict[str, str] = _HEARD) -> list[str]:
+    """Which of these are missing in what was heard; by default the answers of the case "ask"."""
+    return [f"not heard: {what}" for what, words in wanted.items() if not re.search(words, text, re.I)]
 
 
 def incoming_records(log: list[dict], records: list[dict]) -> list[dict]:
@@ -154,9 +171,11 @@ def incoming_records(log: list[dict], records: list[dict]) -> list[dict]:
 
 def check_incoming(log: list[dict], records: list[dict], report_of: Callable[[str], dict | None],
                    hear: Callable[[str], str] | None,
-                   first_word: Callable[[str], float | None] | None) -> list[tuple[str, list[str]]]:
+                   first_word: Callable[[str], float | None] | None, staff_log: list[dict] = (),
+                   hear_staff: Callable[[str], str] | None = None) -> list[tuple[str, list[str]]]:
     """(case, what is wrong with it) for every call in the robot caller's log. ``records``: ours of the same calls, in
-    order; ``hear``: the words in one of the robot's sound files, ``first_word``: when they start; None: not checked by ear."""
+    order; ``hear``: the words in one of the robot's sound files, ``first_word``: when they start; None: not checked by ear;
+    ``staff_log``, ``hear_staff``: the same of the robot that plays the staff phone."""
     results, waiting = [], list(records)
     for seen in sorted(log, key=lambda e: e["started_at"]):
         case = seen["case"]
@@ -190,7 +209,33 @@ def check_incoming(log: list[dict], records: list[dict], report_of: Callable[[st
                 problems.append("the agent was never heard" if waited is None else f"the greeting came after {waited:.1f} s")
         if case == "ask" and hear is not None and want == seen["result"]:
             problems += heard_problems(hear(seen["sound"]))
+        if case in _CUSTOMER_HEARD and hear is not None and want == seen["result"]:
+            problems += heard_problems(hear(seen["sound"]), _CUSTOMER_HEARD[case])
+        if case.startswith("person") and record is not None:
+            problems += _staff_problems(seen, record, staff_log, hear_staff)
         results.append((case, problems))
     if waiting:
         results.append(("records", [f"{len(waiting)} record(s) of calls the robot did not make"]))
     return results
+
+
+def _staff_problems(seen: dict, record: dict, staff_log: list[dict], hear: Callable[[str], str] | None) -> list[str]:
+    """Where our record and the staff phone's log of the same call do not tell the same story. Both robots run on one
+    machine, so their clocks agree."""
+    case, problems = seen["case"], []
+    if record["handed_over"] != (case == "person"):
+        problems.append(f"handed over: {record['handed_over']}")
+    rang = [e for e in staff_log if seen["started_at"] <= e["started_at"] <= seen["ended_at"]]
+    ours = [a["result"] for a in record["staff_attempts"]]
+    if not rang or len(rang) != len(ours):
+        return [*problems, f"we rang the staff {len(ours)} times, their phone saw {len(rang)} calls"]
+    for entry, result in zip(rang, ours):
+        if (entry["result"], result) != _STAFF.get(entry["case"]):
+            problems.append(f"the staff phone ({entry['case']}) saw {entry['result']}, we have {result}")
+    if case == "person-hang-up":
+        rang_on = datetime.fromisoformat(rang[-1]["ended_at"]) - datetime.fromisoformat(seen["ended_at"])
+        if rang_on.total_seconds() > STAFF_STOPS_SECS:
+            problems.append(f"the staff phone rang on for {rang_on.total_seconds():.0f} s")
+    if case == "person" and hear is not None and rang[-1]["sound"]:
+        problems += [f"by the staff, {problem}" for problem in heard_problems(hear(rang[-1]["sound"]), _STAFF_HEARD)]
+    return problems

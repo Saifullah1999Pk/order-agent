@@ -150,3 +150,94 @@ def test_the_first_word_in_a_recording():
     assert first_word_secs(np.concatenate([quiet, speech])) == pytest.approx(1.0)
     assert first_word_secs(np.concatenate([quiet, click, quiet, speech])) == pytest.approx(2.02)  # a click is no word
     assert first_word_secs(quiet) is None
+
+
+# --- handing over (T026, SC-004)
+
+FOR_STAFF = "Hello, I have a customer on the line who would like to speak to a person. Do you have a table for six people tonight?"
+FROM_STAFF = HEARD + " Hello, this is the front desk. Yes, we have a table for you at 8 o'clock."
+NOBODY = "One moment please. I'm sorry, nobody is free right now. The malai boti is 790 rupees. Goodbye."
+
+
+def _staff(case, result, start, secs=40, ended_by=""):
+    return {"case": case, "started_at": _at(start), "ended_at": _at(start + secs), "result": result, "ended_by": ended_by,
+            "talk_secs": 0, "turns_heard": 0, "heard_secs": 0, "lines_said": [],
+            "sound": "staff.wav" if result == "answered" else ""}
+
+
+def _handed(record, *results, over=False):
+    return {**record, "handed_over": over, "staff": {"id": "robot-staff", "name": "Robot: staff"}, "staff_attempts": [
+        {"number": n, "started_at": _at(10), "answered_at": None, "ended_at": _at(30), "result": r, "detail": ""}
+        for n, r in enumerate(results, 1)]}
+
+
+PERSON = (_entry("person", "answered", ended_by="robot"),
+          _handed(_record("answered", "handed_over", "handed_over", report="over.json"), "answered", over=True),
+          [_staff("staff", "answered", 12, ended_by="far_end")])
+NO_ONE = (_entry("person-nobody", "answered"),
+          _handed(_record("answered", "completed", "answered", report="ask.json"), "no_answer"),
+          [_staff("staff-no-answer", "cancelled", 12, 25)])
+GAVE_UP = (_entry("person-hang-up", "answered", ended_by="robot"),
+           _handed(_record("answered", "dropped", "call_dropped", report="drop.json"), "no_answer"),
+           [_staff("staff-no-answer", "cancelled", 12, 49)])
+
+
+def _check_staff(call, heard=FROM_STAFF, staff_heard=FOR_STAFF):
+    seen, record, staff = call
+    reports = {**REPORTS, "over.json": {"outcome": "handed_over", "lookups": []}}
+    ((_, problems),) = check_incoming([seen], [record], reports.get, lambda _s: heard, lambda _s: 1.0, staff,
+                                      lambda _s: staff_heard)
+    return problems
+
+
+def test_the_two_talk_to_each_other():
+    assert _check_staff(PERSON) == []
+    assert _check_staff(PERSON, heard=HEARD)  # the customer never heard the staff
+    assert _check_staff(PERSON, staff_heard=FOR_STAFF.replace("table for six", ""))  # nor they the customer
+    assert _check_staff(PERSON, staff_heard="Do you have a table for six people tonight?")  # nobody said who it was
+
+
+def test_nobody_free_and_the_agent_goes_on_helping():
+    assert _check_staff(NO_ONE, heard=NOBODY) == []
+    assert _check_staff(NO_ONE, heard=NOBODY.replace("790", ""))
+    assert _check_staff(NO_ONE, heard=NOBODY.replace("nobody is free", ""))
+    for case, result, ours in (("staff-busy", "busy", "busy"), ("staff-silent", "answered", "no_answer")):
+        call = (NO_ONE[0], _handed(NO_ONE[1], ours), [_staff(case, result, 12)])
+        assert _check_staff(call, heard=NOBODY) == [], case
+
+
+def test_the_staff_phone_stops_ringing_with_the_customer():
+    assert _check_staff(GAVE_UP) == []
+    assert _check_staff((*GAVE_UP[:2], [_staff("staff-no-answer", "cancelled", 12, 25 + 49)]))
+
+
+@pytest.mark.parametrize("call", [
+    (PERSON[0], {**PERSON[1], "handed_over": False}, PERSON[2]),
+    (PERSON[0], PERSON[1], []),  # the staff phone saw nothing
+    (PERSON[0], PERSON[1], PERSON[2] * 2),
+    (PERSON[0], _handed(PERSON[1], "busy", over=True), PERSON[2]),
+    (PERSON[0], {**PERSON[1], "how_ended": "completed"}, PERSON[2]),
+    (NO_ONE[0], _handed(NO_ONE[1], "no_answer", over=True), NO_ONE[2]),
+])
+def test_records_and_both_logs_must_agree(call):
+    assert _check_staff(call, heard=FROM_STAFF + NOBODY)
+
+
+def test_staff_minutes_count_too():
+    from order_agent.evaltools.phone_checks import sip_minutes
+
+    assert sip_minutes([PERSON[1]]) == pytest.approx((60 + 20) / 60)
+
+
+def test_the_command_takes_the_staff_phones_log_as_well(tmp_path, monkeypatch, capsys):
+    _files(tmp_path, [PERSON[0]], [PERSON[1]])
+    (tmp_path / "reports" / "over.json").write_text(json.dumps({"outcome": "handed_over", "lookups": []}), encoding="utf-8")
+    argv = ["incoming", "--robot-log", str(tmp_path / "caller.jsonl"), "--sound", str(tmp_path / "heard")]
+    settings = Settings(reports_dir=tmp_path / "reports")
+    monkeypatch.setattr(phone_tests, "listener", lambda _s: lambda path: FOR_STAFF if "staff" in path.name else FROM_STAFF)
+    with pytest.raises(SystemExit, match="--staff-log"):
+        phone_tests.main(argv, settings=settings, sleep=lambda _s: None)
+    (tmp_path / "robot.jsonl").write_text(json.dumps(PERSON[2][0]), encoding="utf-8")
+    write_wav(tmp_path / "heard" / "staff.wav", np.full(8000, 5000, np.int16))
+    argv += ["--staff-log", str(tmp_path / "robot.jsonl"), "--staff-sound", str(tmp_path / "heard")]
+    assert phone_tests.main(argv, settings=settings, sleep=lambda _s: None) == 0, capsys.readouterr().out
