@@ -47,6 +47,7 @@ from order_agent.heads.shared.call_request import karachi_now
 from order_agent.jobs.registry import CallRequest, JobRegistry
 
 
+CALL_START_SECS = 20.0  # by then the greeting is over
 CHECK_IN_SECS = 5.0  # on a phone call; the web app gives an agent up after 20 s without one
 
 
@@ -101,6 +102,36 @@ def preload_turn_detector() -> None:
     local_inference.init_eot()
 
 
+def no_load() -> float:
+    """What LiveKit is told of this machine's load. LiveKit passes over an agent that reports a high one, and a second
+    caller would ring unheard instead of getting the busy signal. The web app's one-call slot is the limit."""
+    return 0.0
+
+
+class SpareProcess:
+    """LiveKit starts the next call's process, which loads the speech models, the moment a call takes the waiting one. That
+    is when the new call needs the processor most, so the spare waits a little (through the SDK's own setting for it)."""
+
+    def __init__(self, agent_server: Any, *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+        self._agent_server = agent_server
+        self._sleep = sleep
+        self._again: asyncio.Task | None = None
+
+    def hold(self) -> None:
+        pool = getattr(self._agent_server, "_proc_pool", None)
+        if pool is None:
+            return
+        if self._again is not None:
+            self._again.cancel()
+        pool.set_target_idle_processes(0)
+
+        async def again() -> None:
+            await self._sleep(CALL_START_SECS)
+            pool.set_target_idle_processes(1)
+
+        self._again = asyncio.ensure_future(again())
+
+
 @dataclass
 class _PhoneCall:
     """What has to be stopped when a phone call's job ends."""
@@ -133,6 +164,7 @@ class CallServer:
         self._free_room = free_room
         self._clock = clock
         self._sleep = sleep
+        self.accepted: Callable[[], None] = lambda: None  # a call is about to take the waiting process
 
     async def on_request(self, req: Any) -> None:
         """Accept the job only when the metadata is a valid call request and the web app says it is the current
@@ -154,6 +186,7 @@ class CallServer:
         else:
             status = await self.callbacks.call_start_status(call_id, room, request.job_id)
         if status == 200:
+            self.accepted()
             try:
                 await req.accept(name="Agent")
             except Exception:
@@ -340,6 +373,7 @@ class CallServer:
 # --- module-level hooks for the AgentServer (a job process finds them by import)
 
 _SERVER: CallServer | None = None
+_SPARE: SpareProcess | None = None
 
 
 def _call_server() -> CallServer:
@@ -357,7 +391,10 @@ def prewarm(proc: Any) -> None:
 
 
 async def on_request(req: Any) -> None:
-    await _call_server().on_request(req)
+    server = _call_server()
+    if _SPARE is not None:
+        server.accepted = _SPARE.hold
+    await server.on_request(req)
 
 
 async def entrypoint(ctx: Any) -> None:
@@ -372,11 +409,12 @@ def build_server(settings: Settings) -> Any:
         api_key=settings.livekit_api_key,
         api_secret=settings.livekit_api_secret,
         num_idle_processes=1,
-        # LiveKit would offer no job above a CPU load that one call can reach, and a second caller would ring unheard
-        # instead of getting the busy signal. The web app's one-call slot is the limit.
-        load_threshold=math.inf,
+        load_threshold=math.inf,  # neither the agent's own limit nor LiveKit's choice may turn a caller away (no_load)
+        load_fnc=no_load,
         setup_fnc=prewarm,
     )
+    global _SPARE
+    _SPARE = SpareProcess(agent_server)
     agent_server.rtc_session(entrypoint, agent_name=settings.livekit_name, on_request=on_request)
     return agent_server
 

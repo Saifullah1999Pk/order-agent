@@ -2,13 +2,14 @@
 
 import json
 import math
+from types import SimpleNamespace
 
 import pytest
 
 from livekit_web_fakes import FakeClock, settle
 from order_agent.config import Settings
 from order_agent.heads.livekit.phone.rooms import incoming_call_id
-from order_agent.heads.livekit.server import CallServer, build_server
+from order_agent.heads.livekit.server import CallServer, SpareProcess, build_server
 from order_agent.jobs.help_line.job import HelpLineJob
 from order_agent.jobs.registry import JobRegistry
 from test_livekit_server import NOW, RESTAURANTS, FakeCallbacks, FakeCtx, FakeRequest
@@ -175,6 +176,38 @@ def test_a_busy_machine_is_still_offered_calls():
     assert math.isinf(server._load_threshold)
 
 
+async def test_livekit_is_told_of_no_load():
+    """Review I2: LiveKit's own side passes over an agent that reports more than 70%, whatever the agent's limit."""
+    server = build_server(Settings(livekit_url="ws://x", livekit_api_key="k", livekit_api_secret="s" * 32))
+    assert await server._invoke_load_fnc() == 0.0
+
+
+async def test_the_spare_process_waits_until_the_call_has_started():
+    """It loads the speech models for the next call, which takes the processor the greeting needs."""
+    clock, targets = FakeClock(), []
+    pool = SimpleNamespace(set_target_idle_processes=targets.append)
+    spare = SpareProcess(SimpleNamespace(_proc_pool=pool), sleep=clock.sleep)
+    spare.hold()
+    await clock.advance(10)
+    assert targets == [0]
+    spare.hold()  # another call
+    await clock.advance(15)
+    assert targets == [0, 0]
+    await clock.advance(10)
+    assert targets == [0, 0, 1]
+    SpareProcess(SimpleNamespace(), sleep=clock.sleep).hold()  # a later SDK without it: nothing happens
+
+
+async def test_an_accepted_call_holds_the_spare_process(tmp_path):
+    rig = Rig(tmp_path)
+    rig.server.accepted = lambda: rig.log.append(("hold",))
+    await rig.offer()
+    assert rig.steps() == ["phone_in", "hold", "accept"]
+    rig.callbacks.phone_in_status = 409
+    await rig.offer()
+    assert rig.steps().count("hold") == 1
+
+
 async def test_the_callback_asks_with_the_room_and_the_job():
     from order_agent.heads.livekit.callbacks import WebAppCallbacks
 
@@ -188,3 +221,13 @@ async def test_the_callback_asks_with_the_room_and_the_job():
     assert await callbacks.phone_in(ROOM, "help_line", "bundu_khan") == 409
     assert sent == [("http://app/internal/livekit/phone-in",
                      {"room": ROOM, "job_id": "help_line", "choice_id": "bundu_khan"})]
+
+
+async def test_the_agents_own_requests_hold_it(monkeypatch, tmp_path):
+    from order_agent.heads.livekit import server
+
+    rig, held = Rig(tmp_path), []
+    monkeypatch.setattr(server, "_SERVER", rig.server)
+    monkeypatch.setattr(server, "_SPARE", SimpleNamespace(hold=lambda: held.append(True)))
+    await server.on_request(FakeRequest(METADATA, room=ROOM, log=rig.log))
+    assert held == [True]
