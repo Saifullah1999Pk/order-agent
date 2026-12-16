@@ -3,6 +3,9 @@
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+from loguru import logger
+
 
 from livekit_web_fakes import FakeClock, settle
 from order_agent.heads.livekit.phone.first_words import FirstWords, sounds_of
@@ -115,3 +118,61 @@ async def test_the_sound_goes_through_the_agents_own_recogniser(monkeypatch):
     listening.cancel()
     await settle()
     assert heard == [("speaking", ""), ("silent", ""), ("words", "Front desk, hello.")]
+
+
+async def test_a_recogniser_that_fails_is_not_silence():
+    """Review M6: somebody picked up, and our own fault must not hang up on them."""
+    clock, lines = FakeClock(), []
+
+    async def breaks():
+        await clock.sleep(1)
+        raise RuntimeError("secret words")
+        yield
+
+    sink = logger.add(lines.append, level=0)
+    try:
+        words = FirstWords(breaks(), clock=lambda: clock.now, sleep=clock.sleep)
+        found = asyncio.ensure_future(words.verdict())
+        await clock.advance(2)
+    finally:
+        logger.remove(sink)
+    assert found.result() == "answered" and not words.machine
+    assert "RuntimeError" in "".join(lines) and "secret" not in "".join(lines)
+    await words.stop()
+
+
+@pytest.mark.parametrize("broken", ["sound", "recogniser"])
+async def test_errors_of_the_sound_and_the_recogniser_come_out(monkeypatch, broken):
+    import numpy as np
+    from livekit import rtc
+
+    from livekit_audio_fakes import RATE, _VAD
+    from order_agent.heads.livekit import local_stt
+
+    class FakeStream:
+        @classmethod
+        def from_track(cls, **_options):
+            return cls()
+
+        async def __aiter__(self):
+            if broken == "sound":
+                raise ValueError("no sound")
+            for level in [1000] * 30 + [0] * 30:
+                await asyncio.sleep(0)
+                yield SimpleNamespace(frame=rtc.AudioFrame(np.full(160, level, np.int16).tobytes(), RATE, 1, 160))
+            await asyncio.Event().wait()
+
+        async def aclose(self):
+            pass
+
+    async def fails(*_args, **_options):
+        raise ValueError("no model")
+
+    monkeypatch.setattr(rtc, "AudioStream", FakeStream)
+    monkeypatch.setattr(local_stt.WhisperSTT, "_recognize_impl", fails)
+    phone = SimpleNamespace(track_publications={"t": SimpleNamespace(track=object(), kind=rtc.TrackKind.KIND_AUDIO)})
+    with pytest.raises(Exception) as caught:
+        async with asyncio.timeout(20):
+            async for _sound in sounds_of(phone, SimpleNamespace(whisper=None, vad=_VAD())):
+                pass
+    assert not isinstance(caught.value, TimeoutError)  # an error, not our own time limit

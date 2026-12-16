@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Literal
 
 from livekit import rtc
+from loguru import logger
 
 from order_agent.heads.livekit.phone.results import ANSWERED, NO_ANSWER, VOICEMAIL
 from order_agent.heads.livekit.phone.voicemail import VoicemailScreen
@@ -32,6 +33,7 @@ class FirstWords:
         self._screen = VoicemailScreen()
         self._speaking = False
         self._heard = False
+        self._deaf = False  # the recogniser failed: nothing is known
         self._last = clock()  # when they last stopped
         self._recognising_until = 0.0
         self._listening = asyncio.ensure_future(self._listen(sounds))
@@ -41,6 +43,13 @@ class FirstWords:
         return self._screen.found
 
     async def _listen(self, sounds: AsyncIterator[Sound]) -> None:
+        try:
+            await self._hear(sounds)
+        except Exception as exc:  # ours, not theirs: somebody did pick up
+            self._deaf = True
+            logger.error(f"The staff phone could not be listened to ({type(exc).__name__}); going on with the handover")
+
+    async def _hear(self, sounds: AsyncIterator[Sound]) -> None:
         async for kind, text in sounds:
             if kind == "speaking":
                 self._speaking = True
@@ -53,12 +62,14 @@ class FirstWords:
                 self._screen.heard(text)
 
     async def verdict(self) -> str:
-        """answered: a person is there and waits for us; no_answer: nobody said a word; voicemail."""
+        """answered: a person is there and waits for us, or we cannot tell; no_answer: nobody said a word; voicemail."""
         start = self._clock()
         while (now := self._clock()) - start < LONGEST_SECS:
             busy = self._speaking or now < self._recognising_until
             if self.machine:
                 return VOICEMAIL
+            if self._deaf:
+                return ANSWERED
             if not busy and self._heard and now - self._last >= PAUSE_SECS:
                 return ANSWERED
             if not busy and not self._heard and now - start >= FIRST_WORDS_SECS:
@@ -84,8 +95,11 @@ async def sounds_of(participant: Any, models: Any) -> AsyncIterator[Sound]:
     audio = rtc.AudioStream.from_track(track=track, sample_rate=16000, num_channels=1)
 
     async def feed() -> None:
-        async for event in audio:
-            recogniser.push_frame(event.frame)
+        try:
+            async for event in audio:
+                recogniser.push_frame(event.frame)
+        finally:
+            recogniser.end_input()
 
     feeding = asyncio.ensure_future(feed())
     kinds = {stt.SpeechEventType.START_OF_SPEECH: "speaking", stt.SpeechEventType.END_OF_SPEECH: "silent",
@@ -94,6 +108,7 @@ async def sounds_of(participant: Any, models: Any) -> AsyncIterator[Sound]:
         async for event in recogniser:
             if event.type in kinds:
                 yield kinds[event.type], event.alternatives[0].text if event.alternatives else ""
+        await feeding  # its error, if that is why nothing more comes
     finally:
         feeding.cancel()
         await recogniser.aclose()
