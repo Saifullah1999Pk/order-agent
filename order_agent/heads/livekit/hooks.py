@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
 from loguru import logger
@@ -32,6 +32,7 @@ class LiveKitHooks:
         send_result: Callable[[], Awaitable[object]] | None = None,
         delete_room: Callable[[], Awaitable[object]] | None = None,
         drain_timeout: float = DRAIN_TIMEOUT_SECS,
+        opening_sound: Sequence[Any] | None = None,
     ) -> None:
         self._session = session
         self._agent = agent
@@ -44,6 +45,25 @@ class LiveKitHooks:
         self._caller_speech = getattr(getattr(session, "stt", None), "caller_speech", None)
         if self._caller_speech is None:  # text mode: nobody speaks over the goodbye, it ends the call at once
             self.goodbye_over = None
+        self._opening_sound = opening_sound
+        if opening_sound is None:  # the LLM opens the call
+            self.say_line = None
+
+    async def say_line(self, text: str) -> str:
+        """The opening's line, whose sound was made beforehand. The LLM sees it in the conversation, and a caller may
+        speak over it as over any other words of the agent."""
+
+        async def sound() -> AsyncIterator[Any]:
+            for frame in self._opening_sound:
+                yield frame
+
+        try:
+            handle = self._session.say(text, audio=sound())
+        except RuntimeError as exc:
+            logger.debug(f"The opening was not said: the call is over ({exc})")
+            return ""
+        await handle.wait_for_playout()
+        return " ".join(item.text_content or "" for item in handle.chat_items if item.type == "message")
 
     async def inject(self, text: str) -> None:
         ctx = self._agent.chat_ctx.copy()

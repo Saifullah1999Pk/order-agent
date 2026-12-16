@@ -121,6 +121,7 @@ def sip_minutes(records: list[dict]) -> float:
 # --- customers phoning the help line (T023, SC-003)
 
 BUSY_SECS = 4.0  # from the caller's first message to the busy signal; about 2 s of it are ours
+GREETING_SECS = 2.5  # from the pickup to the agent's first word
 CLOCKS_SECS = 10.0  # the robot's machine and ours may disagree by this much
 INCOMING = {  # by case; wrong-password never reaches us
     "ask": Expected(("answered",), "completed", "answered"),
@@ -152,9 +153,10 @@ def incoming_records(log: list[dict], records: list[dict]) -> list[dict]:
 
 
 def check_incoming(log: list[dict], records: list[dict], report_of: Callable[[str], dict | None],
-                   hear: Callable[[str], str] | None) -> list[tuple[str, list[str]]]:
+                   hear: Callable[[str], str] | None,
+                   first_word: Callable[[str], float | None] | None) -> list[tuple[str, list[str]]]:
     """(case, what is wrong with it) for every call in the robot caller's log. ``records``: ours of the same calls, in
-    order; ``hear``: the words in one of the robot's sound files, None: not checked by ear."""
+    order; ``hear``: the words in one of the robot's sound files, ``first_word``: when they start; None: not checked by ear."""
     results, waiting = [], list(records)
     for seen in sorted(log, key=lambda e: e["started_at"]):
         case = seen["case"]
@@ -182,6 +184,10 @@ def check_incoming(log: list[dict], records: list[dict], report_of: Callable[[st
                 problems.append("the price of malai boti was not looked up")
             if not any(item == "BBQ" for item, _ in found):
                 problems.append("the BBQ section was not looked up")
+        if first_word is not None and seen["result"] == want == "answered":
+            waited = first_word(seen["sound"])
+            if waited is None or waited > GREETING_SECS:
+                problems.append("the agent was never heard" if waited is None else f"the greeting came after {waited:.1f} s")
         if case == "ask" and hear is not None and want == seen["result"]:
             problems += heard_problems(hear(seen["sound"]))
         results.append((case, problems))

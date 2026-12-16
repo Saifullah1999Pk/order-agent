@@ -39,6 +39,7 @@ class CallHooks(Protocol):
     # Optional, on a head that knows what was played and hears the caller over it:
     # async def goodbye_over(self) -> None: the queued goodbye has played (or was cut off) and nothing the caller
     # said over it is still to be recognised
+    # async def say_line(self, text: str) -> str: say the opening's exact line, without the LLM; what was played of it
 
 
 class CallSession:
@@ -96,6 +97,8 @@ class CallSession:
     def add_line(self, role: Literal["agent", "restaurant"], text: str) -> None:
         self.transcript.append(TranscriptLine(role=role, text=text, at=datetime.now()))
         if role == "restaurant":
+            self._restaurant_has_spoken = True
+            self._opening.cancel()
             self.job.heard(text)
         else:
             self.job.said(text, spoken=False)
@@ -277,9 +280,10 @@ class CallSession:
 
     def restaurant_spoke(self, text: str | None = None) -> None:
         """The restaurant's turn started: reset the nudge flags, cancel a pending nudge."""
-        self._restaurant_has_spoken = True
         self.job.caller_turn_started()
-        self._opening.cancel()
+        if not self._opens_with_line:  # a line that is said at once waits for words, not for noise
+            self._restaurant_has_spoken = True
+            self._opening.cancel()
         self._nudges.on_user_turn_started()
         self._nudge_scheduler.cancel()
         if text is not None:
@@ -310,6 +314,11 @@ class CallSession:
         if self._hooks is not None and not self.finished:
             await self._hooks.inject(self.nudge_text)  # read now: a plan made meanwhile changes it
 
+    @property
+    def _opens_with_line(self) -> bool:
+        opening = self.job.opening
+        return opening is not None and opening.line is not None and getattr(self._hooks, "say_line", None) is not None
+
     def channel_opened(self) -> None:
         """Start the opening timer: if nobody speaks first, the agent opens the call."""
         if self._opened or self._hooks is None:
@@ -321,4 +330,8 @@ class CallSession:
     async def _fire_opening(self) -> None:
         if self._hooks is None or self.finished or self._restaurant_has_spoken or self.job.opening is None:
             return  # the normal turn flow answers them
+        if self._opens_with_line:
+            if played := await self._hooks.say_line(self.job.opening.line):
+                self.add_line("agent", played)
+            return
         await self._hooks.inject(self.opening_text)

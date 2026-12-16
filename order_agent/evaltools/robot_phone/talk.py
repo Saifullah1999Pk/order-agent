@@ -11,8 +11,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from order_agent.evaltools.robot_phone.audio import PACKET, PACKET_SECS, SILENCE, FarEnd, beep, from_ulaw, to_ulaw
+from order_agent.evaltools.robot_phone.audio import PACKET, PACKET_SECS, RATE, SILENCE, FarEnd, beep, from_ulaw, to_ulaw
 from order_agent.evaltools.robot_phone.scripts import Script
+
+
+PAUSE_SECS = 0.2  # packets missing for longer than this are a pause, not jitter
 
 
 @dataclass
@@ -56,7 +59,8 @@ class Talk:
         self._answered = time.monotonic()
         self.said: list[str] = []
         self.turns = 0  # of the far end
-        self.sound: list[np.ndarray] = []
+        self.sound: list[np.ndarray] = []  # what was heard, from the pickup on
+        self._kept = 0  # samples in it
 
     @property
     def secs(self) -> float:
@@ -73,7 +77,14 @@ class Talk:
         samples = from_ulaw(data[12 + 4 * (data[0] & 0x0F):])
         self._far.heard(samples, time.monotonic())
         if self._keep_sound:
-            self.sound.append(samples)
+            missing = int(self.secs * RATE) - self._kept - len(samples)
+            if missing > PAUSE_SECS * RATE:  # nothing is sent while nobody speaks: the recording keeps the time
+                self._keep(np.zeros(missing, np.int16))
+            self._keep(samples)
+
+    def _keep(self, samples: np.ndarray) -> None:
+        self.sound.append(samples)
+        self._kept += len(samples)
 
     async def play(self, send: Callable[[bytes], object]) -> str:
         """Sends sound every 20 ms, speech or silence, until the script or the time limit ends the call; who ended it."""

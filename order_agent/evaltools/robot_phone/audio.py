@@ -13,6 +13,7 @@ PACKET_SECS = 0.02
 PACKET = int(RATE * PACKET_SECS)  # samples, and bytes of u-law
 SILENCE = b"\xff"
 LOUD = 250.0  # RMS of a packet with speech in it; a phone line's silence is far below
+WORD_SECS = 0.1  # shorter than this it is a click, not a word
 _BIAS, _CLIP = 132, 32635
 
 
@@ -70,6 +71,20 @@ def beep() -> np.ndarray:
     return (8000 * np.sin(2 * np.pi * 1000 * np.arange(RATE // 2) / RATE)).astype(np.int16)
 
 
+def loud(samples: np.ndarray) -> bool:
+    return len(samples) > 0 and float(np.sqrt(np.mean(samples.astype(np.float64) ** 2))) >= LOUD
+
+
+def first_word_secs(sound: np.ndarray) -> float | None:
+    """When the first speech starts in a recording, a click aside; None: there is none."""
+    run = 0
+    for number in range(len(sound) // PACKET):
+        run = run + 1 if loud(sound[number * PACKET:(number + 1) * PACKET]) else 0
+        if run * PACKET_SECS >= WORD_SECS:
+            return (number + 1 - run) * PACKET_SECS
+    return None
+
+
 class FarEnd:
     """Whether the far end has taken its turn: enough speech (more than the agent's short "Okay."), then a gap longer
     than its pauses between sentences. No packets at all count as silence."""
@@ -81,7 +96,7 @@ class FarEnd:
         self.voiced_secs = 0.0  # of the whole call
 
     def heard(self, samples: np.ndarray, now: float) -> None:
-        if len(samples) and float(np.sqrt(np.mean(samples.astype(np.float64) ** 2))) >= LOUD:
+        if loud(samples):
             if now - self._last_loud > self._turn_gap:
                 self._turn_secs = 0.0  # what came before the gap was too short to be a turn
             secs = len(samples) / RATE

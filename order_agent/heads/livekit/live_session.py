@@ -47,9 +47,10 @@ async def prepare(ctx: Any, settings: Settings) -> LiveParts:
 
 def wire(ctx: Any, call: CallSession, settings: Settings, parts: LiveParts,
          *, delete_room: Callable[[], Awaitable[object]] | None = None,
-         machine: Callable[[], bool] | None = None) -> LiveSession:
+         machine: Callable[[], bool] | None = None, opening_sound: Any = None) -> LiveSession:
     """The AgentSession from settings, the job's agent, the event bridge, latency lines, the result card and the hooks;
-    the room is connected, the session not started. ``machine``: whether the far end is no person (JobAgent)."""
+    the room is connected, the session not started. ``machine``: whether the far end is no person (JobAgent);
+    ``opening_sound``: the job's opening line as sound, made beforehand (LiveKitHooks)."""
     from order_agent.heads.livekit.agent import build_agent
     from order_agent.heads.livekit.bridge import SessionBridge
     from order_agent.heads.livekit.hooks import LiveKitHooks, ResultSender
@@ -59,7 +60,7 @@ def wire(ctx: Any, call: CallSession, settings: Settings, parts: LiveParts,
     session = build_session(settings, call.job, models=parts.models, llm=build_llm(settings, parts.model))
     agent = build_agent(call, settings, machine)
     hooks = LiveKitHooks(session, agent, send_result=ResultSender(ctx.room.local_participant, call).send,
-                         delete_room=delete_room or (lambda: ctx.delete_room()))
+                         delete_room=delete_room or (lambda: ctx.delete_room()), opening_sound=opening_sound)
     bridge = SessionBridge(call, hangup=hooks.hangup)
     bridge.attach(session)
     LatencyLogger(llm_stage=agent.llm_stage_secs).attach(session)

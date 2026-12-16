@@ -173,3 +173,11 @@ def test_model_download_is_written_under_a_temp_name_then_renamed(tmp_path, monk
     assert local_tts.load_kokoro(model, voices)[0] == "kokoro"
     assert model.read_bytes() == b"model bytes" and voices.read_bytes() == b"model bytes"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["kokoro-v1.0.onnx", "voices-v1.0.bin"]  # no temp left
+
+
+async def test_a_line_made_beforehand_is_the_voices_own_sound_in_short_frames():
+    from order_agent.heads.livekit.local_tts import line_frames
+
+    frames = await line_frames(FakeKokoro(), "Hello there. How can I help you?")
+    assert all(f.sample_rate == SAMPLE_RATE and f.duration <= 0.1 for f in frames)
+    assert sum(f.duration for f in frames) > 0

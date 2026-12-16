@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from livekit import blingfire
+from livekit import blingfire, rtc
 from livekit.agents import tokenize, tts, utils
 from livekit.agents.tokenize.tokenizer import TokenData
 from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions
@@ -154,6 +154,14 @@ class _KokoroStream(tts.ChunkedStream):
                 # clipped first: a sample just past full scale would wrap around to a loud click as int16
                 output_emitter.push((np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16).tobytes())
         output_emitter.flush()
+
+
+async def line_frames(kokoro: Any, text: str) -> list[rtc.AudioFrame]:
+    """A fixed line as sound, made before it is needed: in short frames, so that it can be interrupted."""
+    whole = await KokoroTTS(kokoro=kokoro).synthesize(text).collect()
+    samples, step = np.frombuffer(whole.data, np.int16), SAMPLE_RATE // 20
+    parts = [samples[start:start + step] for start in range(0, len(samples), step)]
+    return [rtc.AudioFrame(part.tobytes(), SAMPLE_RATE, 1, len(part)) for part in parts]
 
 
 def clause_tts(voice: tts.TTS) -> tts.StreamAdapter:

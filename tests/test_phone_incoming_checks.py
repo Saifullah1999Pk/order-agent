@@ -4,11 +4,13 @@ heard, compared. Files only: no call is made and nothing is transcribed."""
 import json
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
 import pytest
 
 import phone_tests
 from order_agent.config import Settings
 from order_agent.evaltools.phone_checks import check_incoming, heard_problems
+from order_agent.evaltools.robot_phone.audio import first_word_secs, write_wav
 
 T0 = datetime(2026, 12, 16, 9, 0, tzinfo=timezone.utc)
 HEARD = ("Hello, you have reached Bundu Khan. How can I help you? The malai boti is 790 rupees. I'm sorry, pizza is not on "
@@ -52,8 +54,8 @@ GOOD = (
 REPORTS = {"ask.json": REPORT, "drop.json": {"outcome": "call_dropped", "lookups": []}}
 
 
-def _check(log, records, heard=HEARD):
-    return check_incoming(log, records, REPORTS.get, lambda _sound: heard)
+def _check(log, records, heard=HEARD, silent=1.2):
+    return check_incoming(log, records, REPORTS.get, lambda _sound: heard, lambda _sound: silent)
 
 
 def test_a_run_that_went_as_it_must():
@@ -85,7 +87,7 @@ def test_the_answers_are_checked_in_the_report_and_by_ear():
     assert heard_problems(HEARD.replace("mutton", "")) and heard_problems(HEARD.replace("Goodbye", ""))
     assert heard_problems(HEARD.replace("reached", ""))
     wrong = {**REPORT, "lookups": REPORT["lookups"][1:]}
-    (_, problems), *_ = check_incoming(GOOD[0][:1], GOOD[1][:1], lambda _name: wrong, lambda _sound: HEARD)
+    (_, problems), *_ = check_incoming(GOOD[0][:1], GOOD[1][:1], lambda _name: wrong, lambda _sound: HEARD, lambda _sound: 1.0)
     assert problems
 
 
@@ -100,7 +102,7 @@ def _files(tmp_path, log, records):
     (tmp_path / "heard").mkdir()
     for entry in log:
         if entry["sound"]:
-            (tmp_path / "heard" / entry["sound"]).write_bytes(b"")
+            write_wav(tmp_path / "heard" / entry["sound"], np.full(8000, 5000, np.int16))
 
 
 def test_the_command_reads_the_log_the_records_of_that_time_and_the_sound(tmp_path, monkeypatch, capsys):
@@ -134,3 +136,17 @@ def test_listening_gives_the_recogniser_16k_samples(tmp_path, monkeypatch):
     write_wav(tmp_path / "x.wav", np.full(800, 16384, np.int16))
     assert phone_tests.listener(Settings())(tmp_path / "x.wav") == "Hello there."
     assert len(given[0]) == 1600 and given[0].dtype == np.float32 and given[0][100] == 0.5
+
+
+@pytest.mark.parametrize("silent, good", [(2.4, True), (2.6, False), (None, False)])
+def test_the_greeting_must_come_soon_after_the_pickup(silent, good):
+    """Review I1: the live callers heard up to 7.5 s of silence."""
+    problems = dict(_check([GOOD[0][0]], [GOOD[1][0]], silent=silent))["ask"]
+    assert (problems == []) is good, problems
+
+
+def test_the_first_word_in_a_recording():
+    quiet, click, speech = np.zeros(8000, np.int16), np.full(160, 9000, np.int16), np.full(4000, 4000, np.int16)
+    assert first_word_secs(np.concatenate([quiet, speech])) == pytest.approx(1.0)
+    assert first_word_secs(np.concatenate([quiet, click, quiet, speech])) == pytest.approx(2.02)  # a click is no word
+    assert first_word_secs(quiet) is None

@@ -21,10 +21,13 @@ from order_agent.model.report import TranscriptLine
 
 @dataclass(frozen=True)
 class Opening:
-    """If nobody speaks within ``wait_secs`` after the channel opens, ``text`` is injected (the agent speaks first)."""
+    """If nobody speaks within ``wait_secs`` after the channel opens, ``text`` is injected (the agent speaks first).
+    ``line``: the exact words, when there is nothing to think about; a head that can say them does so at once and leaves
+    the LLM out of it."""
 
     wait_secs: float
     text: str
+    line: str | None = None
 
 
 @dataclass(frozen=True)

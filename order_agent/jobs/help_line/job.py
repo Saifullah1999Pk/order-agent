@@ -77,7 +77,7 @@ class HelpLineJob(Job):
         self.restaurant = restaurant
         self.greeting = GREETING.format(name=restaurant.name)
         if speaks_first:
-            self.opening = Opening(0.0, OPENING_TEXT.format(greeting=self.greeting))
+            self.opening = Opening(0.0, OPENING_TEXT.format(greeting=self.greeting), line=self.greeting)
         self.tools = HelpLineTools(restaurant, clock=clock)
         self.closing_line = self.tools.closing_line
         self.guard = PriceGuard.for_restaurant(restaurant)

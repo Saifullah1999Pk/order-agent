@@ -8,6 +8,7 @@ from livekit import rtc
 
 from livekit_fakes import NOW, FakeJob, settle, written_reports
 from order_agent.config import Settings
+from order_agent.controller.job import Opening
 from order_agent.controller.session import CallSession
 from order_agent.heads.livekit.phone import live
 from order_agent.heads.livekit.phone.live import PhoneLine
@@ -61,7 +62,10 @@ def rig(tmp_path, monkeypatch):
     opened = []
     hooks = SimpleNamespace(hangup=None)
 
+    given = {}
+
     def wire(_ctx, _call, _settings, _parts, **options):
+        given.update(options)
         return SimpleNamespace(session=session, agent="agent", hooks=hooks, options=options,
                                bridge=SimpleNamespace(channel_up=lambda: opened.append(True)))
 
@@ -73,7 +77,8 @@ def rig(tmp_path, monkeypatch):
         freed.append(name)
 
     line = PhoneLine(ctx, Settings(), parts=None, free_room=free_room)
-    return SimpleNamespace(room=room, ctx=ctx, session=session, opened=opened, call=call, line=line, hooks=hooks, freed=freed)
+    return SimpleNamespace(room=room, ctx=ctx, session=session, opened=opened, call=call, line=line, hooks=hooks, freed=freed,
+                           options=given)
 
 
 async def _note(*_args, **_kwargs):
@@ -260,3 +265,22 @@ async def test_a_customer_is_never_taken_for_a_voicemail(incoming):
         is_final=True, transcript="Can I leave a message after the tone? Please leave a message after the tone."))
     await settle()
     assert said == []
+
+
+async def test_the_greeting_is_ready_before_the_phone_is_answered(incoming, monkeypatch):
+    """Review I1: callers heard 7.5 s of silence while Gemini and then Kokoro made a fixed sentence."""
+    incoming.call.job.opening = Opening(0.0, "Say hello.", line="Hello, this is us.")
+    order = []
+
+    async def make_sound(_parts, text):
+        order.append(("sound", text))
+        return ["frame"]
+
+    async def start(agent, *, room, room_options):
+        order.append("answered")
+
+    monkeypatch.setattr(live, "make_sound", make_sound)
+    incoming.session.start = start
+    await incoming.answer()
+    assert order == [("sound", "Hello, this is us."), "answered"]
+    assert incoming.options["opening_sound"] == ["frame"]

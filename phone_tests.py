@@ -174,6 +174,8 @@ def _robot_log(args: argparse.Namespace) -> list[dict]:
 
 
 def incoming(args: argparse.Namespace, settings: Settings, sleep: Callable[[float], None]) -> int:
+    from order_agent.evaltools.robot_phone.audio import first_word_secs, read_wav
+
     log = _robot_log(args)
     if not log:
         raise SystemExit("The robot caller's log is empty")
@@ -188,7 +190,8 @@ def incoming(args: argparse.Namespace, settings: Settings, sleep: Callable[[floa
     else:
         print("The answers are not checked by ear: no --sound")
     results = check_incoming(log, records, lambda name: _json(settings.reports_dir / name),
-                             (lambda name: listen(args.sound / name)) if args.sound else None)
+                             (lambda name: listen(args.sound / name)) if args.sound else None,
+                             (lambda name: first_word_secs(read_wav(args.sound / name))) if args.sound else None)
     for case, problems in results:
         print(f"{case}: {'pass' if not problems else 'FAIL: ' + '; '.join(problems)}")
     passed = sum(not problems for _, problems in results)

@@ -197,6 +197,7 @@ class VoiceCall:
         self.job = job
         self.call = CallSession(job, reports_dir=tmp_path, now=NOW, hooks=None if live_hooks else RecordingHooks())
         self._live_hooks = live_hooks
+        self.opening_sound = None
         self.closed = False
         self.llm = ScriptedLLM(llm)
         self.caller, self.voice = Caller(), _Voice()
@@ -218,7 +219,7 @@ class VoiceCall:
         SessionBridge(self.call).attach(self.session)
         self.session.on("close", lambda _ev: setattr(self, "closed", True))
         if self._live_hooks:
-            self.call.attach_hooks(LiveKitHooks(self.session, self.agent))
+            self.call.attach_hooks(LiveKitHooks(self.session, self.agent, opening_sound=self.opening_sound))
         await self.session.start(self.agent)
         return self
 

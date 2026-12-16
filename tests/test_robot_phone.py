@@ -368,3 +368,19 @@ def test_a_missing_voice_is_noticed_before_the_first_call(tmp_path):
 
 def test_read_wav_gives_8k(voices):
     assert len(read_wav(next(voices.iterdir()))) == 2400
+
+
+def test_a_recording_keeps_the_time_when_nothing_was_sent(monkeypatch):
+    """LiveKit may send no packets while nobody speaks; the pause must still be in the recording."""
+    from order_agent.evaltools.robot_phone import talk
+
+    now = [100.0]
+    monkeypatch.setattr(talk.time, "monotonic", lambda: now[0])
+    call = talk.Talk(CASES["busy-once"].script, {}, FAST, keep_sound=True)
+    packet = bytes([0x80, 0]) + bytes(10) + to_ulaw(np.full(160, 5000, np.int16))
+    now[0] += 2.0
+    for _ in range(10):
+        now[0] += 0.02
+        call.packet(packet)
+    sound = np.concatenate(call.sound)
+    assert len(sound) / 8000 == pytest.approx(2.2, abs=0.05) and not sound[:15000].any()

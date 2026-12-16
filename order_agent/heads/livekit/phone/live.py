@@ -38,6 +38,12 @@ class Note(Protocol):
     async def __call__(self, result: str, detail: str = "") -> object: ...
 
 
+async def make_sound(parts: LiveParts, text: str) -> list[rtc.AudioFrame]:
+    from order_agent.heads.livekit.local_tts import line_frames
+
+    return await line_frames(parts.models.kokoro, text)
+
+
 def phone_room_options(identity: str) -> room_io.RoomOptions:
     return room_io.RoomOptions(participant_identity=identity, close_on_disconnect=True,
                                participant_kinds=[rtc.ParticipantKind.PARTICIPANT_KIND_SIP])
@@ -198,9 +204,12 @@ class PhoneLine:
     async def answer(self, call: CallSession, note: Note, identity: str,
                      answered: Callable[[], Awaitable[object]]) -> None:
         """Pick up a customer's call and start the conversation. LiveKit answers the phone because the session brings sound
-        into the room; nothing is said before it has."""
+        into the room; nothing is said before it has. The greeting's sound is made while the phone still rings, since
+        nobody waits in silence for a fixed sentence."""
         hung_up = self._end_with(identity)
-        live, watch = await self._start(call, LineWatch(call, note, they_called=True), identity)
+        opening = call.job.opening
+        sound = await make_sound(self._parts, opening.line) if opening is not None and opening.line else None
+        live, watch = await self._start(call, LineWatch(call, note, they_called=True), identity, opening_sound=sound)
         await self._until_connected(identity)
         if not hung_up():
             live.bridge.channel_up()
@@ -229,9 +238,11 @@ class PhoneLine:
         self._ctx.room.on("participant_disconnected", left)
         return lambda: gone
 
-    async def _start(self, call: CallSession, watch: LineWatch, identity: str) -> tuple[LiveSession, LineWatch]:
+    async def _start(self, call: CallSession, watch: LineWatch, identity: str, *,
+                     opening_sound: Any = None) -> tuple[LiveSession, LineWatch]:
         """The session on this call, linked to this phone; it says nothing until the channel is up."""
-        live = wire(self._ctx, call, self._settings, self._parts, delete_room=self.hang_up_phone, machine=watch.machine)
+        live = wire(self._ctx, call, self._settings, self._parts, delete_room=self.hang_up_phone, machine=watch.machine,
+                    opening_sound=opening_sound)
         watch.attach(live)
         live.session.on("user_input_transcribed", watch.transcribed)
         live.session.on("conversation_item_added", watch.item_added)
