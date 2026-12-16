@@ -42,7 +42,7 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
 - [x] T021 `server.py`: incoming dispatch, busy signal by deleting the room, session linked to the phone participant
 - [x] T022 Help line greets first on the phone only
 - [x] T023 Robot phone, calling side: password login, questions, goodbye, busy signal, wrong password
-- [ ] T024 [LIVE] Stage 2 cases (SC-003); review; PR with Saif's OK
+- [x] T024 [LIVE] Stage 2 cases (SC-003) and review: done 2026-12-17. The PR waits for Saif's OK
 
 ## Stage 3: handing over to a person
 
@@ -50,5 +50,5 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
 - [x] T026 The handover itself: dial staff, one line, agent leaves, slot kept until the room is empty; staff unavailable;
   customer hangs up while staff ring
 - [x] T027 Records for handovers
-- [ ] T028 [LIVE] Two robot phones (SC-004); SC-006 comparison; review; PR with Saif's OK
+- [ ] T028 [LIVE] Two robot phones (SC-004) and review: done 2026-12-17. Still open: the SC-006 comparison, and the PR with Saif's OK
 - [ ] T029 Remind Saif about Deepgram
