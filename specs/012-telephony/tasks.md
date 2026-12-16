@@ -8,7 +8,7 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
 - [x] T001 Settings in `order_agent/config.py`: `livekit_name` (default `order-agent`), `phones_path` (default
   `phones.yaml`), `sip_host`, `sip_user`, `sip_password` (`repr=False`), `sip_from`, `phone_attempts` 3,
   `phone_retry_secs` 30, `phone_ring_secs` 30. `server.py` and `web.py` use `livekit_name` (FR-014)
-- [ ] T002 `order_agent/heads/livekit/phone/phones.py`: read and check `phones.yaml`; `phones.example.yaml`; git-ignore
+- [x] T002 `order_agent/heads/livekit/phone/phones.py`: read and check `phones.yaml`; `phones.example.yaml`; git-ignore
   `phones.yaml` (FR-002)
 - [ ] T003 `phone/results.py`: LiveKit errors → attempt result, for every code in research R2; which results are retried
   (FR-004, FR-005)

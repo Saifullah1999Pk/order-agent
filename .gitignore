@@ -5,3 +5,4 @@ evals/results/
 __pycache__/
 .superpowers/
 recordings/
+phones.yaml

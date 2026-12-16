@@ -1,0 +1,7 @@
+# The phones the agent may call. Copy to phones.yaml (git-ignored) and edit; the call page shows only the names.
+#   to:      sip:user@host[:port]  dialled directly, no phone company and no cost
+#            tel:+number           dialled through ORDER_AGENT_SIP_HOST (a phone company: costs money)
+#   purpose: restaurant (the agent orders from it) or staff (the help line hands callers over to it)
+phones:
+  - {id: robot, name: Test restaurant, to: "sip:robot@203.0.113.5:5070", purpose: restaurant}
+  - {id: desk, name: Front desk, to: "sip:desk@sip.example.com", purpose: staff}
