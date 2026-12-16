@@ -10,6 +10,7 @@ from typing import Any
 LOGGERS = ("livekit", "livekit.agents", "livekit.plugins.google", "livekit.plugins.silero")  # a filter sees only its own
 _CALLER = re.compile(r"\bsips?:[^@\s\"'>]+@|\bsip_\+?\w+|\bPhone \+?\d+|(?<![\w.-])\+\d{7,15}\b")
 HIDDEN = "the caller"
+_PLAIN = logging.Formatter()
 
 
 def _hidden(value: Any) -> Any:
@@ -27,6 +28,10 @@ class _HideCallers(logging.Filter):
         for name, value in list(record.__dict__.items()):
             if name not in ("name", "pathname", "filename", "module", "funcName"):
                 record.__dict__[name] = _hidden(value)
+        if record.exc_info:  # handlers write it out after us, so it becomes text here if it names anybody
+            whole = _PLAIN.formatException(record.exc_info)
+            if (text := _hidden(whole)) != whole:
+                record.exc_info, record.exc_text = None, text
         return True
 
 
