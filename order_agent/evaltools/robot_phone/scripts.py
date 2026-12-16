@@ -7,6 +7,7 @@ whose second portion would be over the 3000 budget of the sample restaurant's go
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -79,9 +80,9 @@ def case_of(user: str, base: str) -> Case | None:
     return CASES.get(user[len(prefix):]) if user.startswith(prefix) else None
 
 
-def all_lines() -> list[str]:
-    """Every line any case says, once."""
-    lines = [line for case in CASES.values() if case.script
+def all_lines(cases: Iterable[Case] | None = None) -> list[str]:
+    """Every line these cases (all there are) say, once."""
+    lines = [line for case in cases or CASES.values() if case.script
              for line in (case.script.greeting, *case.script.lines, case.script.then) if line]
     return list(dict.fromkeys(lines))
 
