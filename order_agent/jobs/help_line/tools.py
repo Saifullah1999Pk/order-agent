@@ -144,6 +144,7 @@ class HelpLineTools:
         self._clock = clock
         self._reach_person = reach_person
         self._hand_overs = 0
+        self._handing_over = False
         self._lines: list[str] = []  # the caller's
 
     def heard(self, text: str) -> None:
@@ -173,14 +174,19 @@ class HelpLineTools:
             return ToolOutcome(ok=False, message="Refused: the call has already ended.", run_llm=False)
         nobody = ("Nobody is free to talk right now. Tell the caller so, and that they can call again later; then offer to go "
                   "on helping with the menu.")
+        if self._handing_over:
+            return ToolOutcome(ok=False, message="Refused: the caller is being connected already.", run_llm=False)
         if not self.can_hand_over:
             return ToolOutcome(ok=False, message=f"Refused: you have tried that {MAX_HAND_OVERS} times. {nobody}")
         self._hand_overs += 1
+        self._handing_over = True
         try:
             connected = await self._reach_person(HandOver(WAIT_LINE, introduction(self._lines)))
         except Exception as exc:  # noqa: BLE001 - to the caller it is the same
             logger.error(f"Nobody could be reached ({type(exc).__name__})")
             connected = False
+        finally:
+            self._handing_over = False
         if not connected:
             return ToolOutcome(ok=False, message=nobody)
         self.ended = True

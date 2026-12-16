@@ -1,6 +1,7 @@
 """Handing a caller over to a person: the help line's side (spec 012 T025, FR-009). The job knows "a person" and two lines;
 who that is and how they are reached is the head's."""
 
+import asyncio
 from datetime import datetime
 from pathlib import Path
 
@@ -91,7 +92,7 @@ async def test_nobody_free_goes_on_and_is_tried_twice_at_most(bundu):
     assert not first.ok and first.end is None and first.run_llm
     assert "nobody" in first.message.lower() and "menu" in first.message
     assert "hand_over" in [s.name for s in job.tool_specs()]
-    second = await job.dispatch("hand_over", {})
+    second = await asyncio.wait_for(job.dispatch("hand_over", {}), 2)
     assert not second.ok and "hand_over" not in [s.name for s in job.tool_specs()]
     third = await job.dispatch("hand_over", {})
     assert not third.ok and len(desk.asked) == 2
@@ -105,3 +106,22 @@ async def test_a_head_that_fails_means_nobody_is_free(bundu):
 
     outcome = await HelpLineJob(bundu, reach_person=breaks).dispatch("hand_over", {})
     assert not outcome.ok and "Nobody is free" in outcome.message and outcome.run_llm
+
+
+async def test_a_second_request_while_one_runs_is_refused_and_is_no_try(bundu):
+    """Review I4: the LLM may call the tool twice in one step."""
+    answer, asked = asyncio.Event(), []
+
+    async def slow(words):
+        asked.append(words)
+        await answer.wait()
+        return False
+
+    job = HelpLineJob(bundu, reach_person=slow)
+    first = asyncio.ensure_future(job.dispatch("hand_over", {}))
+    await asyncio.sleep(0)
+    second = await asyncio.wait_for(job.dispatch("hand_over", {}), 2)
+    assert not second.ok and second.end is None and not second.run_llm  # the first one's result gets the reply
+    answer.set()
+    assert (await first).run_llm and len(asked) == 1
+    assert "hand_over" in [s.name for s in job.tool_specs()]  # one try is left
