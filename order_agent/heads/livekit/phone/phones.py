@@ -39,10 +39,10 @@ class SavedPhone:
 def load_phones(path: Path) -> tuple[SavedPhone, ...]:
     """Every saved phone; none when there is no file. PhonesError when anything in the file is wrong."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = Path(path).read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return ()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise PhonesError(f"the phones file cannot be read ({type(exc).__name__})") from None
     try:
         data = yaml.safe_load(text)

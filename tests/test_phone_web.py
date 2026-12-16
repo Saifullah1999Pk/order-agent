@@ -238,6 +238,17 @@ async def test_the_page_follows_the_call_to_its_result(tmp_path):
     assert (await rig.item("POST", data["call_id"])).status == 405
 
 
+async def test_a_badly_encoded_phones_file_leaves_browser_calls_alone(tmp_path):
+    rig = Rig(tmp_path, None)
+    rig.settings.phones_path.write_bytes(PHONES.encode("utf-16"))
+    response = await asgi(JobsApi(rig.calls), "GET", "/api/livekit/jobs")
+    assert response.status == 200 and "phones" not in response.json()[0]
+    assert (await rig.call()).status == 503
+    joined = await asgi(JoinApi(rig.calls), "POST", "/api/livekit/join", json.dumps(rig.body()).encode(),
+                        {"content-type": "application/json"})
+    assert joined.status == 200
+
+
 # --- the agent's status posts
 
 

@@ -61,6 +61,18 @@ def test_a_broken_file_is_a_plain_error(tmp_path, text):
         load_phones(_file(tmp_path, text))
 
 
+def test_a_file_in_another_encoding_is_a_plain_error(tmp_path):
+    """Review I5: PowerShell's ">" writes UTF-16; Notepad may add a byte order mark, which is fine."""
+    path = tmp_path / "phones.yaml"
+    path.write_bytes(_one("sip:robot@203.0.113.5").encode("utf-16"))
+    with pytest.raises(PhonesError, match="cannot be read"):
+        load_phones(path)
+    path.write_bytes(_one("sip:robot@203.0.113.5").encode("utf-8-sig"))
+    assert len(load_phones(path)) == 1
+    with pytest.raises(PhonesError, match="cannot be read"):
+        load_phones(tmp_path)  # a folder
+
+
 def test_an_address_never_shows_in_a_repr(tmp_path):
     phone = load_phones(_file(tmp_path, _one("sip:robot@203.0.113.5:5070")))[0]
     assert "203.0.113.5" not in repr(phone) and "203.0.113.5" not in str(phone)
