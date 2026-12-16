@@ -102,7 +102,7 @@ def test_after_a_real_exchange_nothing_is_looked_at():
 class Rig:
     def __init__(self) -> None:
         self.log, self.clock = [], FakeClock()
-        self.call = SimpleNamespace(job=SimpleNamespace(unavailable_line="I have to go. Goodbye."), finished=False,
+        self.call = SimpleNamespace(job=SimpleNamespace(silence_line="I have to go. Goodbye."), finished=False,
                                     finish=self.finish)
         self.session = SimpleNamespace(
             interrupt=lambda *, force: self.log.append(("interrupt", force)),

@@ -113,7 +113,7 @@ class LineWatch:
             return  # it is saying goodbye already
         logger.warning(f"No words from the phone for {SILENCE_SECS:.0f} s; ending the call")
         await self._end(f"Nobody spoke on the line for {SILENCE_SECS / 60:.0f} minutes.", ANSWERED, "silence",
-                        goodbye=self._call.job.unavailable_line)
+                        goodbye=self._call.job.silence_line)
 
     async def _end(self, reason: str, result: str, detail: str = "", goodbye: str = "") -> None:
         await self._note(result, detail)

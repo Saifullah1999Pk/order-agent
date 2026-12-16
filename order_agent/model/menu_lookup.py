@@ -63,8 +63,12 @@ class MenuLookup:
     unknown: str | None = None
 
 
+# Barbecue, barbeque, bar-b-q, B.B.Q.
+_BBQ = re.compile(r"\b(?:bar[\s-]*b[\s-]*e?[\s-]*(?:cue|que|q)|b[\s.]*b[\s.]*q)\b", re.I)
+
+
 def _key(text: str) -> frozenset[str]:
-    return normalise(text) - _FILLERS
+    return normalise(_BBQ.sub("bbq", text)) - _FILLERS
 
 
 def _asks_whole_menu(query: str) -> bool:

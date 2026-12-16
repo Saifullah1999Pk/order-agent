@@ -78,6 +78,11 @@ class Job(Protocol):
 
     # --- optional members, with their defaults
 
+    @property
+    def silence_line(self) -> str:
+        """Said before hanging up on a line where nobody has spoken for a long time."""
+        return self.unavailable_line
+
     def speaking(self, text: str) -> None:
         """A sentence is about to be spoken, and may still be cut off: no fact the caller must have heard may be
         taken from it (``said`` brings it once it was played)."""

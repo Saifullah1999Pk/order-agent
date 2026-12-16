@@ -24,6 +24,7 @@ from order_agent.model.report import TranscriptLine
 from order_agent.model.restaurant import Restaurant
 
 UNAVAILABLE_LINE = "I'm sorry, I can't answer questions right now. Please call again later. Goodbye."
+SILENCE_LINE = "I can't hear you, so I'll end the call. Please call again. Goodbye."
 NUDGE_TEXT = ("Your last turn said nothing out loud. Answer the caller's last question now in one or two short "
               "sentences; look it up with lookup_menu first if you have not.")
 
@@ -71,6 +72,7 @@ class HelpLineJob(Job):
     role: Literal["calling", "answering"] = "answering"
     opening: Opening | None = None  # the caller speaks first
     unavailable_line = UNAVAILABLE_LINE
+    silence_line = SILENCE_LINE
 
     def __init__(self, restaurant: Restaurant, *, clock: Callable[[], datetime] = datetime.now,
                  speaks_first: bool = False) -> None:
