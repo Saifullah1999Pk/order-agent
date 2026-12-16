@@ -24,6 +24,9 @@ trial server, UDP). Nothing was left behind: no trunk, no rule, no open port.
 ## R3. Calling in
 - **Decision**: one stored inbound trunk (a line name in `numbers`, username and password) and one individual dispatch
   rule naming the agent, with `hide_phone_number`. Created or updated by an explicit command, not at every start.
+- **Changed in Stage 2**: the rule is LiveKit's *callee* rule with `randomize`, not the individual one the tests used: even
+  with `hide_phone_number` the individual rule puts the caller's last four digits in the room's name (livekit/protocol
+  `sip/sip.go`, read 2026-12-16). Both give each caller a room of their own.
 - **Tested**: wrong password → 401 in 0.3 s, no room created. Right password → 180 Ringing until someone in the room
   subscribes and publishes, then 200. A new trunk needs a few seconds to propagate.
 - **Busy signal (tested)**: deleting the room while it rings gives the caller `486`. So the agent, refused a slot by

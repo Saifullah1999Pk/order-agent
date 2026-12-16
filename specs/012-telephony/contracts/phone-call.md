@@ -1,4 +1,6 @@
-# Contract: An outgoing phone call
+# Contract: Phone calls
+
+The first parts are about calls the agent makes; "A customer's call" is about those it takes.
 
 ## Page → web app
 
@@ -51,12 +53,38 @@ A phone is off the line only when LiveKit says its room is gone (or was never th
 - An agent that has not checked in for 20 s (60 s before its first time) is taken for dead: the call ends as a fault.
 - After a start the web app does this for every record still open, before any new call. Only one that got its port does.
 
+## A customer's call
+
+`python -m order_agent.heads.livekit.phone setup-line | remove-line` makes, updates or removes the line: an inbound trunk
+(`numbers`: ORDER_AGENT_LINE_NAME; login: ORDER_AGENT_LINE_USER and _PASSWORD, 12 characters or more) and a dispatch rule, both
+named `<ORDER_AGENT_LIVEKIT_NAME> phone-in`. Nothing with another name is touched.
+
+LiveKit puts each caller in a room of their own, `<ORDER_AGENT_LIVEKIT_NAME>-phone-in_<line name>_<random>`, and dispatches the
+agent with the metadata `{"phone_in": "help_line", "choice_id"}`. The call id is made from the room's name, so every process
+has the same one; no record and no log line of ours holds the room's name.
+
+`POST /internal/livekit/phone-in` `{room, job_id, choice_id}`, instead of call-start and before the job is accepted:
+
+| Answer | Meaning | The agent |
+|---|---|---|
+| 200 | the call has the slot; its record is open (also when the same call is offered again) | accepts the job |
+| 409 | another call has it; this one has a finished record, `busy` | deletes the room: the caller hears 486 |
+| 400 | not a call to our line | deletes the room |
+| none, other | it is not known who has the slot | deletes the room, posts call-end |
+
+From then on it is a phone call like the others: `phone-status` with attempt 1 (`alive`, `answered`, `finished` with
+`no_answer`, `fault`, or `answered` and detail `silence`), call-end, the check-ins, and the line taken down the same way. The
+agent joins the room only when it can speak; LiveKit answers the phone when the agent's sound is there, and the greeting
+starts once the phone's `sip.callStatus` is `active`.
+
 ## The record: `reports/phone/<UTC start>-<call id>.json`
 
 `call_id, direction, phone {id, name}, job_id, choice_id, attempts_allowed, started_at, state (open|finished), step,
 attempts [{number, started_at, answered_at, ended_at, result, detail}], result, how_ended, talk_secs, handed_over, outcome,
 report, ended_at`
 
+- `direction`: `outgoing` or `incoming`. An incoming call has `phone` `{"id": "line", "name": "Help line"}` and one attempt,
+  which starts when it rings; `not_answered` with result `busy`, or `no_answer` when the caller gave up.
 - An attempt's `result`: `answered`, `busy`, `no_answer`, `declined`, `voicemail`, `fault`. The call's: the last attempt's,
   or `cancelled`, or `fault` when the call broke off.
 - `how_ended`: `completed`, `dropped`, `silence`, `voicemail`, `not_answered`, `cancelled`, `time_limit`, `fault`.

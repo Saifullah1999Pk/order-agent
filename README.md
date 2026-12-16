@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 2506 passing |
+| Unit tests | 2596 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -125,6 +125,20 @@ Copy `phones.example.yaml` to `phones.yaml` and edit it; only phones in that fil
 | `ORDER_AGENT_SIP_FROM` | The caller name or number the phone shows |
 | `ORDER_AGENT_LIVEKIT_NAME` | The agent's name on LiveKit, default `order-agent`. A test agent and its web app use another one, so test calls never reach the live agent |
 
+**Customers can phone the help line.** They dial the line's name at the LiveKit project's SIP address with its user name and password; a SIP phone app does. The agent greets them, answers menu questions as on the page, and says goodbye when they do. One call runs at a time, whichever way it started: while one does, a caller hears the busy signal. Each call has its record in `reports/phone/`, and no record, log line or room name holds the caller's number.
+
+| Setting | Effect |
+|---|---|
+| `ORDER_AGENT_LINE_NAME`, `ORDER_AGENT_LINE_USER` | What callers dial, and their user name |
+| `ORDER_AGENT_LINE_PASSWORD` | At least 12 characters: an open line would let strangers use up the free minutes |
+
+```bash
+uv run python -m order_agent.heads.livekit.phone setup-line    # makes the line, or changes it to the settings (--choice: the restaurant)
+uv run python -m order_agent.heads.livekit.phone remove-line
+```
+
+The line belongs to the agent named in `ORDER_AGENT_LIVEKIT_NAME`; a test line needs its own line name as well.
+
 **Automated phone tests.** A robot phone plays the restaurant from a script with only one possible order, so no person and no language model is needed on that side, and the right total is known beforehand. It also plays busy, declined, never answers, busy once, voicemail and hanging up mid-call.
 
 ```bash
@@ -141,6 +155,19 @@ uv run python phone_tests.py run --robot-log robot.jsonl --fetch-log "<command t
 ```
 
 `run --only busy,voicemail --repeat 1` calls only some cases. A run uses LiveKit phone minutes and Gemini's free quota, and starts no new call after 60 phone minutes (`--max-minutes`).
+
+The robot also phones the help line: three questions and a goodbye, a wrong password, a second caller who must hear busy, hanging up in the middle of an answer, and saying nothing. Its password comes from the environment only.
+
+```bash
+# on the machine with the public address, with ORDER_AGENT_LINE_PASSWORD in the environment:
+uv run python -m order_agent.evaltools.robot_phone.caller --domain <project>.sip.livekit.cloud --public-ip 203.0.113.5 \
+    --number helpline-test --user caller --log caller.jsonl --sound heard
+
+# here, where the test web app and agent ran, with caller.jsonl and heard/ copied back:
+uv run python phone_tests.py incoming --robot-log caller.jsonl --sound heard
+```
+
+The check compares the robot's log with the records and reports, and has Whisper write down what the robot heard.
 
 ### Restaurants
 
@@ -345,9 +372,11 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/livekit/phone/phones.py` | LiveKit head, phone | The saved phones (`phones.yaml`), checked when read; only id and name go anywhere else |
 | `order_agent/heads/livekit/phone/results.py` | LiveKit head, phone | LiveKit's dialling errors as attempt results (busy, no answer, declined, fault), and which ones are tried again |
 | `order_agent/heads/livekit/phone/dialer.py` | LiveKit head, phone | Dials a saved phone: attempts, waits, ringing limit, status posts to the web app, cancelling |
-| `order_agent/heads/livekit/phone/live.py` | LiveKit head, phone | The answered call on the live room: the session is linked to the phone, and a voicemail or two minutes without words end it |
+| `order_agent/heads/livekit/phone/live.py` | LiveKit head, phone | The phone call on the live room, either way: the session is linked to the phone, and a voicemail or two minutes without words end it |
+| `order_agent/heads/livekit/phone/line.py` | LiveKit head, phone | The help line's number on LiveKit: a trunk with a password and a rule that sends its calls to our agent |
+| `order_agent/heads/livekit/phone/__main__.py` | LiveKit head, phone | `setup-line` and `remove-line` |
 | `order_agent/heads/livekit/phone/voicemail.py` | LiveKit head, phone | Recognises a voicemail greeting by its wording |
-| `order_agent/heads/livekit/phone/rooms.py` | LiveKit head, phone | Deletes a call's room, the only sure way to take a phone off the line |
+| `order_agent/heads/livekit/phone/rooms.py` | LiveKit head, phone | Deletes a call's room, the only sure way to take a phone off the line, and gives an incoming call its id |
 | `order_agent/heads/livekit/phone/records.py` | LiveKit head, phone (web app side) | One JSON record per phone call in `reports/phone/`, always closed, names only |
 | `order_agent/heads/livekit/textmode.py` | LiveKit head | `TextCall`: one call of a job in an in-process `AgentSession` with only the LLM (no room, STT or TTS), with the same agent, bridge, hooks and LLM connection options (no LiveKit retries, 6 s per request) as a live call; caller lines go in as text, the agent's whole turns (tool rounds included) come out one at a time, and the call is kept in Pipecat's conversation-file format; used by `livekit_textsim.py` for SC-001 |
 | `order_agent/heads/livekit/__main__.py` | LiveKit head | `uv run python -m order_agent.heads.livekit dev` (or `start`, `download-files`; LiveKit's CLI around the agent server) |
@@ -360,10 +389,12 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/evaltools/suite.py` | Eval tools | Deterministic report checks, error classification, summary |
 | `order_agent/evaltools/throttle.py` | Eval tools | Judge rate limiting and 429 retries |
 | `order_agent/evaltools/robot_phone/__main__.py` | Eval tools | Runs the robot phone: `python -m order_agent.evaltools.robot_phone` |
-| `order_agent/evaltools/robot_phone/phone.py` | Eval tools | The robot phone: answers, refuses or ignores SIP calls, plays a script after each of the agent's turns, logs every call |
-| `order_agent/evaltools/robot_phone/sip.py` | Eval tools | The SIP and SDP messages an answering phone needs |
+| `order_agent/evaltools/robot_phone/phone.py` | Eval tools | The robot phone: answers, refuses or ignores SIP calls, logs every call |
+| `order_agent/evaltools/robot_phone/caller.py` | Eval tools | The robot phone's calling side: logs in to the help line, asks, says goodbye; `python -m order_agent.evaltools.robot_phone.caller` |
+| `order_agent/evaltools/robot_phone/talk.py` | Eval tools | What the robot does on an answered call, either way: each scripted line after the far end's turn, in sound packets |
+| `order_agent/evaltools/robot_phone/sip.py` | Eval tools | The SIP and SDP messages a phone needs to answer and to make a call, with the password login |
 | `order_agent/evaltools/robot_phone/audio.py` | Eval tools | G.711 u-law, 8 kHz, and noticing that the far end has finished speaking |
-| `order_agent/evaltools/robot_phone/scripts.py` | Eval tools | The cases the robot plays, with the one possible order's total |
+| `order_agent/evaltools/robot_phone/scripts.py` | Eval tools | The cases the robot plays, with the one possible order's total, and its questions to the help line |
 | `order_agent/evaltools/phone_checks.py` | Eval tools | What each phone test must lead to, checked against the record, the report and the robot's log |
 | `order_agent/evaltools/persona_guard.py` | Eval tools | Refuses the simulated restaurant's hang-up before the bot says goodbye (at most twice per call) |
 | `order_agent/evaltools/eval_llm.py` | Eval tools | LLM factories for the simulated restaurant and judge |
@@ -406,7 +437,7 @@ The endpoints are described in [specs/001-headless-mvc/contracts/http-api.md](sp
 bot.py                 entry point: starts the voice agent (wiring only)
 run_suite.py           entry point: eval runner (pass@3, report checks, quota handling, --rescore, --stack livekit)
 livekit_textsim.py     one text-mode attempt on the LiveKit stack (Pipecat's persona and judge), run by run_suite; or any job with scripted caller lines (--job, --choice, --caller-lines)
-phone_tests.py         the automated phone tests: the robot's voices and saved phones, the calls and their checks
+phone_tests.py         the automated phone tests: the robot's voices and saved phones, the calls both ways and their checks
 phones.example.yaml    the phones the agent may call; copy to phones.yaml (git-ignored)
 replay_calls.py        dev tool: replay saved calls through two versions of the rules (offline)
 replay_noise.py        dev tool: replay saved calls with speech-to-text-like noise (offline)
@@ -421,9 +452,9 @@ order_agent/
   heads/voice/         Pipecat voice head: pipeline, event bridge, LLM factory
   heads/http_api/      FastAPI head for local use: app, schemas, in-memory sessions
   heads/livekit/       LiveKit voice head (spec 011, being built): tools, local speech, agent, event bridge; page/vendor/ client
-  heads/livekit/phone/  phone calls (spec 012): saved phones, dialler, voicemail, call records
+  heads/livekit/phone/  phone calls (spec 012): saved phones, dialler, the help line's number, voicemail, call records
   evaltools/           eval suite tooling: checks, throttle, preflight, eval LLM factories
-  evaltools/robot_phone/ a scripted SIP phone for the phone tests
+  evaltools/robot_phone/ a scripted SIP phone for the phone tests, answering and calling
   config.py            settings and API keys
   eval_llm.py          re-export shim so evals/*.yaml factory paths keep working
   (every module is listed in the Architecture section above)

@@ -77,14 +77,14 @@ CASES = {case.name: case for case in (
 
 # The robot phones the help line of the sample restaurant: a dish and its price, something it does not sell, and a whole
 # section. The answers are checked in what it heard (evaltools/phone_checks.py).
-ASK = Script(lines=("How much is the malai boti?", "Do you have any pizza?", "What do you have in the barbecue section?",
+ASK = Script(lines=("How much is the malai boti?", "Do you have any pizza?", "What do you have in the BBQ section?",
                     "Thanks, bye."))
 
 CALLS = {case.name: case for case in (
     Case("ask", script=ASK),
     Case("wrong-password"),  # it must not get in
     Case("busy"),  # nor the second of two callers
-    Case("hang-up", script=Script(lines=("What do you have in the barbecue section?",), hang_up_in_turn=2)),
+    Case("hang-up", script=Script(lines=("What do you have in the BBQ section?",), hang_up_in_turn=2)),
     Case("silent", script=Script()),
 )}
 
