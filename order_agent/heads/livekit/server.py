@@ -8,6 +8,9 @@ entrypoint builds the job from the metadata and starts the call; however the cal
 an error, the agent shutting down) the job's shutdown callback writes a call_dropped report if none exists and
 tells the web app (call-end), so the slot is freed.
 
+When the metadata also names a saved phone ("phone_id", spec 012), the agent phones it: the dialler rings it, with its
+retries, and only an answered phone gets a conversation.
+
 Each process loads Whisper, Kokoro, Silero VAD and the turn detector once (setup_fnc), and only one idle process is
 kept (LiveKit's default would load the speech models once per CPU).
 """
@@ -15,6 +18,7 @@ kept (LiveKit's default would load the speech models once per CPU).
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 from collections.abc import Awaitable, Callable
 from datetime import datetime
@@ -25,12 +29,13 @@ from loguru import logger
 from order_agent.config import Settings, load_settings
 from order_agent.controller.session import CallSession
 from order_agent.heads.livekit.callbacks import WebAppCallbacks
+from order_agent.heads.livekit.live_session import MODELS_KEY, start_live_session
+from order_agent.heads.livekit.phone.dialer import Dialer
+from order_agent.heads.livekit.phone.phones import find_phone, load_phones
+from order_agent.heads.livekit.phone.results import ANSWERED, FAULT
 from order_agent.heads.livekit.session_factory import load_speech_models
 from order_agent.heads.shared.call_request import karachi_now
 from order_agent.jobs.registry import CallRequest, JobRegistry
-
-MODELS_KEY = "speech_models"
-CALLER_JOIN_SECS = 60.0  # the join pass is valid for 60 s; a caller who has not joined by then never will
 
 
 def read_dispatch(metadata: str, registry: JobRegistry) -> tuple[str, CallRequest]:
@@ -49,52 +54,23 @@ def read_dispatch(metadata: str, registry: JobRegistry) -> tuple[str, CallReques
     return call_id, registry.parse_request(data, None)
 
 
+def read_phone_id(metadata: str) -> str | None:
+    """The saved phone a (valid) dispatch asks to call; None for a browser call."""
+    phone_id = json.loads(metadata).get("phone_id")
+    return phone_id if isinstance(phone_id, str) else None
+
+
+async def open_phone_line(ctx: Any, settings: Settings) -> Any:
+    from order_agent.heads.livekit.phone.live import PhoneLine
+
+    return await PhoneLine.open(ctx, settings)
+
+
 def preload_turn_detector() -> None:
     """The local v1-mini end-of-turn model's weights, once per process."""
     import livekit.local_inference as local_inference
 
     local_inference.init_eot()
-
-
-async def start_live_session(ctx: Any, call: CallSession, settings: Settings) -> None:
-    """Wires one call onto LiveKit: the AgentSession from settings, the job's agent, the event bridge, latency lines,
-    the result card and the hooks; then waits for the caller and opens the call."""
-    from order_agent.heads.livekit.agent import build_agent
-    from order_agent.heads.livekit.bridge import SessionBridge
-    from order_agent.heads.livekit.hooks import LiveKitHooks, ResultSender
-    from order_agent.heads.livekit.latency import LatencyLogger
-    from order_agent.heads.livekit.session_factory import build_llm, build_session, choose_model, room_options
-
-    models = ctx.proc.userdata.get(MODELS_KEY)
-    if models is None:
-        models = ctx.proc.userdata[MODELS_KEY] = load_speech_models(settings)
-    model = await choose_model(settings)
-    logger.info(f"Using gemini model {model}")
-    session = build_session(settings, call.job, models=models, llm=build_llm(settings, model))
-    agent = build_agent(call, settings)
-    hooks: list[LiveKitHooks] = []
-
-    async def hang_up() -> None:
-        if hooks:
-            await hooks[0].hangup()
-
-    bridge = SessionBridge(call, hangup=hang_up)
-    bridge.attach(session)
-    LatencyLogger(llm_stage=agent.llm_stage_secs).attach(session)
-    session.on("close", lambda _ev: ctx.shutdown(reason="agent session closed"))  # the job ends with the session
-
-    await ctx.connect()
-    result = ResultSender(ctx.room.local_participant, call)
-    hooks.append(LiveKitHooks(session, agent, send_result=result.send, delete_room=lambda: ctx.delete_room()))
-    call.attach_hooks(hooks[0])
-    await session.start(agent, room=ctx.room, room_options=room_options())
-    try:
-        await asyncio.wait_for(ctx.wait_for_participant(), CALLER_JOIN_SECS)
-    except asyncio.TimeoutError:
-        logger.warning("The caller never joined; ending the call")
-        ctx.shutdown(reason="caller never joined")
-        return
-    bridge.channel_up()
 
 
 class CallServer:
@@ -107,13 +83,17 @@ class CallServer:
         registry: JobRegistry | None = None,
         callbacks: Any = None,
         start_session: Callable[[Any, CallSession, Settings], Awaitable[None]] = start_live_session,
+        open_line: Callable[[Any, Settings], Awaitable[Any]] = open_phone_line,
         clock: Callable[[], datetime] = karachi_now,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self.settings = settings
         self.registry = registry or JobRegistry()
         self.callbacks = callbacks or WebAppCallbacks.from_settings(settings)
         self._start_session = start_session
+        self._open_line = open_line
         self._clock = clock
+        self._sleep = sleep
 
     async def on_request(self, req: Any) -> None:
         """Accept the job only when the metadata is a valid call request and the web app says it is the current
@@ -163,9 +143,11 @@ class CallServer:
             await self._ended(calls[0] if calls else None, call_id, room)
 
         ctx.add_shutdown_callback(ended)  # before the job is built: however the job ends, call-end is posted
+        if (phone_id := read_phone_id(ctx.job.metadata)) is not None:
+            await self._phone_call(ctx, call_id, request, phone_id, calls)
+            return
         try:
-            job = self.registry.create(request, self._clock(), None)
-            call = CallSession(job, reports_dir=self.settings.reports_dir, now=self._clock())
+            call = self._new_call(request)
         except Exception:
             logger.exception("Call not started: the job could not be built")
             ctx.shutdown(reason="bad call request")
@@ -176,6 +158,53 @@ class CallServer:
             await self._start_session(ctx, call, self.settings)
         except Exception:
             logger.exception("The call could not be started")
+            ctx.shutdown(reason="call setup failed")
+
+    def _new_call(self, request: CallRequest) -> CallSession:
+        job = self.registry.create(request, self._clock(), None)
+        return CallSession(job, reports_dir=self.settings.reports_dir, now=self._clock())
+
+    async def _phone_call(self, ctx: Any, call_id: str, request: CallRequest, phone_id: str,
+                          calls: list[CallSession]) -> None:
+        """Dials the saved phone and, once it is answered, holds the conversation. ``calls`` gets the conversation then
+        and not before, so a call nobody answered writes no report."""
+        post = functools.partial(self.callbacks.phone_status, call_id, ctx.room.name)
+        attempt = 0
+
+        async def post_attempt(status: str, **values: Any) -> int | None:
+            nonlocal attempt
+            attempt = values["attempt"]
+            return await post(status, **values)
+
+        async def note(result: str, detail: str = "") -> None:
+            await post("finished", attempt=attempt, result=result, detail=detail)
+
+        try:
+            phone = find_phone(load_phones(self.settings.phones_path), phone_id, "restaurant")
+            if phone is None:
+                raise ValueError("the phone is not saved")
+            self._new_call(request)  # a job that cannot be built must not ring anybody's phone
+            line = await self._open_line(ctx, self.settings)
+            dialer = Dialer(lambda: line.dial(phone), post_attempt, attempts=self.settings.phone_attempts,
+                            retry_secs=self.settings.phone_retry_secs, sleep=self._sleep)
+            line.watch(ringing=dialer.ringing, gone=dialer.cancel)
+        except Exception:
+            logger.exception("Phone call not started")
+            await note(FAULT)
+            ctx.shutdown(reason="phone call not started")
+            return
+        logger.info(f"LiveKit call {call_id} phones {phone.name}")
+        result = await dialer.run()
+        if result != ANSWERED:
+            ctx.shutdown(reason=f"phone call: {result}")
+            return
+        try:
+            call = self._new_call(request)  # its clock starts now, not when the first attempt was made
+            calls.append(call)
+            await line.talk(call, note)
+        except Exception:
+            logger.exception("The phone was answered but the conversation could not be started")
+            await note(ANSWERED, FAULT)
             ctx.shutdown(reason="call setup failed")
 
     async def _ended(self, call: CallSession | None, call_id: str, room: str) -> None:

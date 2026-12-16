@@ -19,7 +19,7 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
   in the page data; double press makes one call; busy (FR-002, FR-008)
 - [x] T007 `web.py` safety checks for phone calls: dialling, waiting and talking; the watcher is not the caller; the page
   closing doesn't end the call
-- [ ] T008 `server.py`: dial before the session, start it on answer, link it to the phone participant; failed calls end
+- [x] T008 `server.py`: dial before the session, start it on answer, link it to the phone participant; failed calls end
   without a conversation report (FR-001, FR-003, FR-010)
 - [ ] T009 `phone/voicemail.py` and its use in the call; nothing about the order is said (FR-006)
 - [ ] T010 The silence limit on phone calls

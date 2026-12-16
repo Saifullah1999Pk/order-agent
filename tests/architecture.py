@@ -48,6 +48,13 @@ LAYERS = {
                       "order_agent.heads.http_api", "order_agent.evaltools")
         + _HEAD_NARROWING,
     },
+    "heads/livekit/phone": {
+        # Phone calls (spec 012): who to ring, when to try again and what became of it. They know no job and no rules.
+        "third_party": {"livekit", "loguru", "yaml"},
+        "internal": ("order_agent.controller", "order_agent.config", "order_agent.heads.livekit"),
+        "forbidden": ("pipecat", "google", "fastapi", "starlette", "uvicorn", "order_agent.model", "order_agent.jobs",
+                      "order_agent.heads.voice", "order_agent.heads.http_api", "order_agent.evaltools"),
+    },
     "heads/voice": {
         # openai: Groq's OpenAI-compatible client for hosted Whisper; numpy: audio samples for local Whisper (2026-12-06)
         "third_party": {"pipecat", "google", "loguru", "dotenv", "openai", "numpy"},

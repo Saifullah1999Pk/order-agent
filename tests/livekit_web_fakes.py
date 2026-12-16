@@ -95,7 +95,7 @@ class FakeClock:
     async def advance(self, secs: float) -> None:
         target = self.now + secs
         while True:
-            await settle()
+            await settle(100)  # a call has several layers between two sleeps
             due = [w for w in self._waiters if w[0] <= target and not w[1].done()]
             if not due:
                 break
