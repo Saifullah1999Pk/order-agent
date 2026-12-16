@@ -12,7 +12,7 @@ tests, then the code. **[LIVE]** uses LiveKit SIP minutes and Gemini's free quot
   `phones.yaml` (FR-002)
 - [x] T003 `phone/results.py`: LiveKit errors → attempt result, for every code in research R2; which results are retried
   (FR-004, FR-005)
-- [ ] T004 `phone/dialer.py`: attempts, waits, ringing limit, status posts, cancel during dialling and during a wait;
+- [x] T004 `phone/dialer.py`: attempts, waits, ringing limit, status posts, cancel during dialling and during a wait;
   API, clock and sleep injected (US2)
 - [ ] T005 `phone/records.py`: one record per call, atomic writes, closing open records at start-up, names only (FR-011)
 - [ ] T006 `web.py`: `POST`/`DELETE /api/livekit/phone-call`, `/internal/livekit/phone-status`, the watcher pass, phones
