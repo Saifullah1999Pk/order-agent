@@ -235,3 +235,37 @@ async def test_a_call_hears_the_gateway_and_holds_for_its_interim_words(tmp_path
         await c.until(lambda: ("restaurant", "The delivery fee is 650.") in c.lines())
         assert not c.stt.caller_speech.pending and c.stt.caller_speech.words == 1
         assert [h.recogniser for h in c.stt.transcripts] == ["deepgram"]
+
+
+# --- the end-of-call line (T005, FR-005)
+
+
+def _wired(tmp_path, monkeypatch, settings):
+    from types import SimpleNamespace
+
+    from livekit_fakes import NOW, written_reports
+    from order_agent.controller.session import CallSession
+    from order_agent.heads.livekit.live_session import LiveParts, wire
+
+    written_reports(monkeypatch)
+    ctx = SimpleNamespace(room=SimpleNamespace(local_participant=None), shutdown=lambda reason="": None,
+                          delete_room=lambda: asyncio.sleep(0))
+    call = CallSession(FakeJob(), reports_dir=tmp_path, now=NOW)
+    return wire(ctx, call, settings, LiveParts(models=_models(), model="gemini-2.5-flash"))
+
+
+async def test_the_call_ends_with_the_gateway_seconds_in_the_log(tmp_path, monkeypatch, logged):
+    settings = Settings(stt="deepgram", google_api_key="g", livekit_url="wss://x", livekit_api_key="k",
+                        livekit_api_secret="s")
+    live = _wired(tmp_path, monkeypatch, settings)
+    live.session.stt.gateway_secs = 74.24
+    live.session.emit("close", type("Closed", (), {"reason": "test"})())
+    await asyncio.sleep(0)
+    assert ("INFO", "Deepgram used 74.2 s of audio (gateway)") in logged
+
+
+async def test_local_calls_log_no_gateway_line(tmp_path, monkeypatch, logged):
+    live = _wired(tmp_path, monkeypatch, Settings(google_api_key="g"))
+    live.session.emit("close", type("Closed", (), {"reason": "test"})())
+    await asyncio.sleep(0)
+    assert not any("Deepgram used" in m for _, m in logged)
