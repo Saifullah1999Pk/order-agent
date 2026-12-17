@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 2746 passing |
+| Unit tests | 2785 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -180,6 +180,20 @@ uv run python -m order_agent.evaltools.robot_phone.caller ... --port 5074 --medi
 #   person-nobody with staff-busy, staff-no-answer or staff-silent; person-hang-up with staff-no-answer; person-early-hang-up with staff
 uv run python phone_tests.py incoming --robot-log caller.jsonl --sound heard --staff-log robot.jsonl --staff-sound staff-heard
 ```
+
+### Speech recognition on LiveKit
+
+The LiveKit agent hears the caller with local Whisper by default (`ORDER_AGENT_STT=local`). With `ORDER_AGENT_STT=deepgram` it uses Deepgram Nova-3 through LiveKit Cloud's gateway (spec 013), which needs no new key: the same `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`, and LiveKit's free gateway credit. The job's dish names go to Deepgram as key terms, the language is English, and amounts are read as rupees as on Whisper. `ORDER_AGENT_STT=groq` is for the Pipecat voice agent only; the LiveKit agent refuses it.
+
+| Setting | Effect |
+|---|---|
+| `ORDER_AGENT_STT` | `local` (default) or `deepgram` |
+| `ORDER_AGENT_DEEPGRAM_MODEL` | The gateway's model, default `deepgram/nova-3` |
+| `ORDER_AGENT_SAVE_AUDIO` | A folder: each call's audio is saved as `<call start>.wav` (16 kHz, mono) with `<call start>.txt` listing each final transcript with its time, recogniser and text. Off by default; use `recordings/`, which git ignores |
+
+**Fallback.** Whisper takes over for the rest of the call if the gateway fails, times out or refuses (for example when the free credit is used up). The agent logs one warning, `Speech recognition moved from deepgram to local Whisper for this call: <reason>`, and the call goes on. LiveKit's own recovery check moves the call back to Deepgram when it answers again.
+
+**Minutes used.** At the end of each `deepgram` call the log has one line, such as `Deepgram used 74.2 s of audio (gateway)`: the audio seconds the gateway reported. Add these up to see how much of the free credit is gone.
 
 ### Restaurants
 
@@ -375,6 +389,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/livekit/bridge.py` | LiveKit head | Maps each AgentSession event to one CallSession call (caller speaking, caller line, agent thinking, session closed); a finished generation is rebuilt step by step from its speech handle (text before each tool round, then the final text, cut to what was played when interrupted); an LLM that fails for good gets the job's unavailable line, a `call_dropped` report and a hang-up |
 | `order_agent/heads/livekit/hooks.py` | LiveKit head | The two things only the channel can do (`inject`: a developer message added to the agent's context, then one LLM run; `hangup`: the result card, then shut down after queued speech, then delete the room), and `ResultSender` (the job's card on the `order-agent.call_result` text stream) |
 | `order_agent/heads/livekit/hedged_llm.py` | LiveKit head | `HedgedLLM`: asks a second Gemini model when the first is slow (2.5 s) or fails, and uses whichever answers first |
+| `order_agent/heads/livekit/call_recording.py` | LiveKit head | `CallRecording`: with `ORDER_AGENT_SAVE_AUDIO=<folder>`, the caller's audio for the whole call as one 16 kHz mono WAV plus a `.txt` of the final transcripts (time, recogniser, text); off by default |
 | `order_agent/heads/livekit/stt_chain.py` | LiveKit head | `RecogniserChain`: with `ORDER_AGENT_STT=deepgram`, Deepgram through LiveKit's gateway first and local Whisper second (LiveKit's `FallbackAdapter`); carries the one `CallerSpeech` both feed, reads the gateway's final text for rupees, logs the switch to Whisper with its reason, and adds up the gateway's audio seconds |
 | `order_agent/heads/livekit/session_factory.py` | LiveKit head | The call's `AgentSession` from settings: local Whisper and clause-by-clause Kokoro, Gemini through LiveKit's Google plugin (probe-picked model, same retry options), the local v1-mini turn detector (or VAD alone with `ORDER_AGENT_TURN=vad`), VAD interruptions with false-interruption resume, preemptive generation, up to 10 tool steps, no caller-away timer; the speech models are loaded once per process |
 | `order_agent/heads/livekit/latency.py` | LiveKit head | Logs every turn's wait from LiveKit's own per-message metrics in the Pipecat head's `Turn latency:` format (so `turn_latencies` reads both stacks), plus a `Turn latency part:` line with the four stages (end of turn, speech to text, LLM first text token counted from the later of the run's start and the caller's committed line, so a preemptive run's wait for endpointing is not counted twice, TTS first audio) |
