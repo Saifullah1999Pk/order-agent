@@ -4,13 +4,13 @@ Format: `- [ ] T### [Story] [LIVE?] Description`. [LIVE] uses the gateway credit
 
 ## Stage 1: the switch and the fallback (US1, US2)
 
-- [ ] T001 [US1] `config.py`: `stt` accepts `local|deepgram` (and `groq` for the Pipecat head only); `deepgram_model` (`ORDER_AGENT_DEEPGRAM_MODEL`, default `deepgram/nova-3`). Tests in `tests/test_config.py`.
-- [ ] T002 [US1] `heads/shared/hearing.py`: `hint_terms(hint)` (at most 100 terms, 1,200 characters). Tests: both jobs' hints, sizes, limits, an empty hint.
-- [ ] T003 [US1] `session_factory.py`: `build_stt` and `RecogniserChain` (FallbackAdapter, gateway STT first with key terms, English, smart format, numerals; Whisper second with the session VAD; one shared `caller_speech`). `local` unchanged; `groq` refused on LiveKit with a plain message. Tests with fakes (no network).
-- [ ] T004 [US1] `agent.py` `stt_node`: feeds `CallerSpeech` from a streaming recogniser's interim and final events; applies `as_rupees` to final text from the gateway; records the recogniser per final transcript. `local` behaviour pinned by the existing hold tests, which must stay green unchanged.
-- [ ] T005 [US2] Fallback: a failing or refusing primary moves to Whisper in the same call and logs the reason (fake primary in tests). The end-of-call minutes line (FR-005) from STT metrics.
-- [ ] T006 [US1] Saving the caller's audio on LiveKit (FR-006): WAV and timed transcript per call, off by default.
-- [ ] T007 README: the setting, the fallback, the minutes line and audio saving. Full suite green.
+- [x] T001 [US1] `config.py`: `stt` accepts `local|deepgram` (and `groq` for the Pipecat head only); `deepgram_model` (`ORDER_AGENT_DEEPGRAM_MODEL`, default `deepgram/nova-3`). Tests in `tests/test_config.py`.
+- [x] T002 [US1] `heads/shared/hearing.py`: `hint_terms(hint)` (at most 100 terms, 1,200 characters). Tests: both jobs' hints, sizes, limits, an empty hint.
+- [x] T003 [US1] `session_factory.py`: `build_stt` and `RecogniserChain` (FallbackAdapter, gateway STT first with key terms, English, smart format, numerals; Whisper second with the session VAD; one shared `caller_speech`). `local` unchanged; `groq` refused on LiveKit with a plain message. Tests with fakes (no network).
+- [x] T004 [US1] `agent.py` `stt_node`: feeds `CallerSpeech` from a streaming recogniser's interim and final events; applies `as_rupees` to final text from the gateway; records the recogniser per final transcript. `local` behaviour pinned by the existing hold tests, which must stay green unchanged.
+- [x] T005 [US2] Fallback: a failing or refusing primary moves to Whisper in the same call and logs the reason (fake primary in tests). The end-of-call minutes line (FR-005) from STT metrics.
+- [x] T006 [US1] Saving the caller's audio on LiveKit (FR-006): WAV and timed transcript per call, off by default.
+- [x] T007 README: the setting, the fallback, the minutes line and audio saving. Full suite green.
 
 ## Stage 2: the comparison (US3)
 
