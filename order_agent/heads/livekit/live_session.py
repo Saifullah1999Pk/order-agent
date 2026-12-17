@@ -70,6 +70,7 @@ def wire(ctx: Any, call: CallSession, settings: Settings, parts: LiveParts,
     LatencyLogger(llm_stage=agent.llm_stage_secs).attach(session)
     if isinstance(session.stt, RecogniserChain):  # the gateway's minutes (spec 013 FR-005)
         session.on("close", lambda _ev: logger.info(session.stt.usage_line()))
+    session.on("close", lambda _ev: agent.stop_recording())
     session.on("close", lambda _ev: ctx.shutdown(reason="agent session closed"))  # the job ends with the session
     call.attach_hooks(hooks)
     return LiveSession(session, agent, bridge, hooks)

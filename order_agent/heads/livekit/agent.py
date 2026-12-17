@@ -41,6 +41,7 @@ from livekit.agents import Agent, ModelSettings, RunContext, StopResponse, llm, 
 from livekit.agents.types import FlushSentinel
 
 from order_agent.config import Settings
+from order_agent.heads.livekit.call_recording import CallRecording
 from order_agent.controller.session import CallSession
 from order_agent.controller.speech import SpokenTextGuard
 from order_agent.controller.tools import END_CALL, HAND_OVER
@@ -98,11 +99,13 @@ async def _nothing() -> AsyncIterator[Any]:
 class JobAgent(Agent):
     """``machine``: says whether the far end turned out to be a machine (a voicemail): its words get no reply.
     ``away``: says whether the agent is out of the conversation (it connects the caller with a person): what is said
-    meanwhile is not for it, so it is neither kept nor sent to the LLM."""
+    meanwhile is not for it, so it is neither kept nor sent to the LLM. ``recording``: saves the caller's audio and
+    transcripts (ORDER_AGENT_SAVE_AUDIO)."""
 
-    def __init__(self, call: CallSession, *, acknowledge: bool = True,
-                 machine: Callable[[], bool] | None = None, away: Callable[[], bool] | None = None) -> None:
+    def __init__(self, call: CallSession, *, acknowledge: bool = True, machine: Callable[[], bool] | None = None,
+                 away: Callable[[], bool] | None = None, recording: CallRecording | None = None) -> None:
         self._call = call
+        self._recording = recording
         self._far_end_is_a_machine = machine or (lambda: False)
         self._away = away or (lambda: False)
         self._acknowledge = acknowledge
@@ -155,21 +158,44 @@ class JobAgent(Agent):
     # --- hearing the caller
 
     def stt_node(self, audio: AsyncIterable[rtc.AudioFrame], model_settings: ModelSettings):
-        """LiveKit's own node, with the events of a streaming recogniser (Deepgram, spec 013) passed through the chain
-        that feeds CallerSpeech from them and reads their final text for rupees. With Whisper alone (``local``) the
-        events pass untouched: Whisper feeds CallerSpeech itself."""
-        events = Agent.default.stt_node(self, audio, model_settings)
+        """LiveKit's own node, plus two things that only apply when asked for. With a streaming recogniser (Deepgram,
+        spec 013) its events pass through the chain that feeds CallerSpeech from them and reads their final text for
+        rupees; with Whisper alone (``local``) they pass untouched, Whisper feeds CallerSpeech itself. With
+        ``recording`` the audio and the final transcripts are saved on the way."""
+        recording = self._recording
         chain = getattr(self.session, "stt", None)
-        if not isinstance(chain, RecogniserChain):
+        chain = chain if isinstance(chain, RecogniserChain) else None
+        if recording is not None:
+            audio = self._saved(audio, recording)
+        events = Agent.default.stt_node(self, audio, model_settings)
+        if chain is None and recording is None:
             return events
-        return self._heard(events, chain)
+        return self._heard(events, chain, recording)
 
-    async def _heard(self, events: AsyncIterable[stt.SpeechEvent | str], chain: RecogniserChain) -> AsyncIterator[Any]:
+    @staticmethod
+    async def _saved(audio: AsyncIterable[rtc.AudioFrame], recording: CallRecording) -> AsyncIterator[rtc.AudioFrame]:
+        async for frame in audio:
+            recording.push(frame)
+            yield frame
+
+    async def _heard(self, events: AsyncIterable[stt.SpeechEvent | str], chain: RecogniserChain | None,
+                     recording: CallRecording | None) -> AsyncIterator[Any]:
         try:
             async for event in events:
-                yield chain.heard(event) if isinstance(event, stt.SpeechEvent) else event
+                if isinstance(event, stt.SpeechEvent):
+                    if chain is not None:
+                        event = chain.heard(event)
+                    if recording is not None and event.type == stt.SpeechEventType.FINAL_TRANSCRIPT and event.alternatives:
+                        recording.note(chain.recogniser if chain is not None else "whisper", event.alternatives[0].text)
+                yield event
         finally:
-            chain.stream_ended()
+            if chain is not None:
+                chain.stream_ended()
+
+    def stop_recording(self) -> None:
+        """The call is over: the saved audio is finished."""
+        if self._recording is not None:
+            self._recording.close()
 
     # --- preemptive generation
 
@@ -338,5 +364,7 @@ class JobAgent(Agent):
 
 def build_agent(call: CallSession, settings: Settings, machine: Callable[[], bool] | None = None,
                 away: Callable[[], bool] | None = None) -> JobAgent:
-    """The call's agent; the "Okay." follows ORDER_AGENT_ACK as on the Pipecat head (on unless set to off)."""
-    return JobAgent(call, acknowledge=settings.acknowledge == "on", machine=machine, away=away)
+    """The call's agent; the "Okay." follows ORDER_AGENT_ACK as on the Pipecat head (on unless set to off), and the
+    caller's audio is saved with ORDER_AGENT_SAVE_AUDIO (named by the call's start, like its report)."""
+    recording = CallRecording(settings.save_audio, f"{call.started_at:%Y%m%d-%H%M%S}") if settings.save_audio else None
+    return JobAgent(call, acknowledge=settings.acknowledge == "on", machine=machine, away=away, recording=recording)

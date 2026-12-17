@@ -269,3 +269,15 @@ async def test_local_calls_log_no_gateway_line(tmp_path, monkeypatch, logged):
     live.session.emit("close", type("Closed", (), {"reason": "test"})())
     await asyncio.sleep(0)
     assert not any("Deepgram used" in m for _, m in logged)
+
+
+async def test_the_saved_audio_is_finished_when_the_call_closes(tmp_path, monkeypatch):
+    import wave
+
+    settings = Settings(google_api_key="g", save_audio=tmp_path / "audio")
+    live = _wired(tmp_path, monkeypatch, settings)
+    live.agent._recording.push(_frame())
+    live.session.emit("close", type("Closed", (), {"reason": "test"})())
+    (wav,) = (tmp_path / "audio").glob("*.wav")
+    with wave.open(str(wav)) as w:  # the header is written on close: a file still open cannot be read
+        assert w.getnframes() > 0
