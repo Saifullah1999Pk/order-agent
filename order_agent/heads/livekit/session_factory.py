@@ -1,6 +1,7 @@
 """The call's AgentSession, built from Settings (spec 011, research R2, R6, R12; FR-006).
 
-Speech is local (Whisper STT and Kokoro TTS spoken clause by clause); the LLM is Gemini through LiveKit's Google
+Speech is local (Whisper STT, or with ORDER_AGENT_STT=deepgram Deepgram through LiveKit's gateway with Whisper as the
+fallback, stt_chain.py; and Kokoro TTS spoken clause by clause); the LLM is Gemini through LiveKit's Google
 plugin, with the model the probe picks (primary, else the fallback, as on the Pipecat head) and the same HTTP retry
 options. End of turn is LiveKit's local v1-mini turn detector (pinned: free, on CPU) over Silero VAD segments, or VAD
 alone with ORDER_AGENT_TURN=vad (open item O3's fallback); endpointing keeps LiveKit's defaults (0.3/2.5 s with the
@@ -20,6 +21,7 @@ from typing import Any
 
 from google.genai import types as genai_types
 from livekit.agents import APIConnectOptions, AgentSession, SessionConnectOptions, inference
+from livekit.agents.types import NOT_GIVEN
 from livekit.agents.voice import room_io
 from livekit.agents.voice.turn import TurnHandlingOptions
 from livekit.plugins import google, silero
@@ -30,6 +32,8 @@ from order_agent.controller.job import Job
 from order_agent.heads.livekit.hedged_llm import HedgedLLM
 from order_agent.heads.livekit.local_stt import load_whisper_model, whisper_for_job
 from order_agent.heads.livekit.local_tts import KokoroTTS, clause_tts, load_kokoro
+from order_agent.heads.livekit.stt_chain import RecogniserChain
+from order_agent.heads.shared.hearing import hint_terms
 from order_agent.heads.shared.gemini_probe import llm_http_options, make_probe
 
 MAX_TOOL_STEPS = 10
@@ -99,9 +103,27 @@ def llm_session_options() -> dict:
     }
 
 
+def build_stt(settings: Settings, job: Job, models: SpeechModels) -> Any:
+    """The call's recogniser (spec 013). ``local``: Whisper alone, as before. ``deepgram``: Deepgram Nova-3 through
+    LiveKit Cloud's gateway, English, with the job's dish names as key terms, smart formatting and numbers as digits;
+    Whisper (streamed by the session's VAD) takes over for the call if the gateway fails or refuses."""
+    if settings.stt == "groq":
+        raise ValueError("ORDER_AGENT_STT=groq is for the Pipecat voice agent only; on LiveKit use 'local' or 'deepgram'")
+    whisper = whisper_for_job(job, models.whisper)
+    if settings.stt != "deepgram":
+        return whisper
+    options: dict[str, Any] = {"smart_format": True, "numerals": True}
+    if terms := hint_terms(job.stt_hint()):
+        options["keyterm"] = terms
+    gateway = inference.STT(
+        settings.deepgram_model, language="en", extra_kwargs=options,
+        api_key=settings.livekit_api_key or NOT_GIVEN, api_secret=settings.livekit_api_secret or NOT_GIVEN)
+    return RecogniserChain(gateway, whisper, vad=models.vad)
+
+
 def build_session(settings: Settings, job: Job, *, models: SpeechModels, llm: Any) -> AgentSession:
     return AgentSession(
-        stt=whisper_for_job(job, models.whisper),
+        stt=build_stt(settings, job, models),
         vad=models.vad,
         llm=llm,
         tts=clause_tts(KokoroTTS(kokoro=models.kokoro)),

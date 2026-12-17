@@ -10,10 +10,10 @@ from types import SimpleNamespace
 
 import numpy as np
 from livekit import rtc
-from livekit.agents import AgentSession, tts, utils
+from livekit.agents import AgentSession, stt, tts, utils
 from livekit.agents import vad as lk_vad
 from livekit.agents.tokenize import basic
-from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS
+from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, NOT_GIVEN
 from livekit.agents.vad import VADEvent, VADEventType
 from livekit.agents.voice import io
 
@@ -23,6 +23,7 @@ from order_agent.heads.livekit.agent import JobAgent
 from order_agent.heads.livekit.bridge import SessionBridge
 from order_agent.heads.livekit.hooks import LiveKitHooks
 from order_agent.heads.livekit.local_stt import WhisperSTT
+from order_agent.heads.livekit.stt_chain import RecogniserChain
 
 RATE = 16000
 FRAME_SECS = 0.01
@@ -70,6 +71,57 @@ class SlowWhisper:
         text, secs = self.answers.pop(0) if self.answers else ("", 0.0)
         time.sleep(secs)  # called in a worker thread, as Whisper is
         return iter([SimpleNamespace(text=text, no_speech_prob=0.1, avg_logprob=-0.2, start=0.0, end=1.0)]), None
+
+
+class FakeGateway(stt.STT):
+    """A streaming recogniser for the gateway's place (spec 013), with no network: the test sends its events
+    (``interim``, ``final``, ``usage``) to the open stream, or it fails (``fail``: the error each stream raises)."""
+
+    def __init__(self, fail: Exception | None = None) -> None:
+        super().__init__(capabilities=stt.STTCapabilities(streaming=True, interim_results=True))
+        self.fail = fail
+        self.streams: list[_GatewayStream] = []
+
+    @property
+    def model(self) -> str:
+        return "fake-nova"
+
+    @property
+    def provider(self) -> str:
+        return "fake"
+
+    async def _recognize_impl(self, buffer, *, language=None, conn_options=None):  # pragma: no cover
+        raise NotImplementedError
+
+    def stream(self, *, language=NOT_GIVEN, conn_options=DEFAULT_API_CONNECT_OPTIONS):
+        self.streams.append(_GatewayStream(self, conn_options))
+        return self.streams[-1]
+
+    def send(self, kind: stt.SpeechEventType, text: str = "") -> None:
+        data = [stt.SpeechData(language="en", text=text)] if text else []
+        self.streams[-1]._event_ch.send_nowait(stt.SpeechEvent(type=kind, alternatives=data))
+
+    def interim(self, text: str) -> None:
+        self.send(stt.SpeechEventType.INTERIM_TRANSCRIPT, text)
+
+    def final(self, text: str) -> None:
+        self.send(stt.SpeechEventType.FINAL_TRANSCRIPT, text)
+
+    def usage(self, secs: float) -> None:
+        self.streams[-1]._event_ch.send_nowait(stt.SpeechEvent(
+            type=stt.SpeechEventType.RECOGNITION_USAGE, recognition_usage=stt.RecognitionUsage(audio_duration=secs)))
+
+
+class _GatewayStream(stt.RecognizeStream):
+    def __init__(self, gateway: FakeGateway, conn_options) -> None:
+        super().__init__(stt=gateway, conn_options=conn_options)
+        self._gateway = gateway
+
+    async def _run(self) -> None:
+        if self._gateway.fail is not None:
+            raise self._gateway.fail
+        async for _ in self._input_ch:  # audio is not looked at: the test sends the events
+            pass
 
 
 class _VAD(lk_vad.VAD):
@@ -203,7 +255,7 @@ class VoiceCall:
     """One call of a job over the fakes. ``whisper`` and ``llm`` are the scripts. ``live_hooks``: the LiveKit head's own
     hooks (the call really hangs up) instead of recording ones."""
 
-    def __init__(self, job, tmp_path, *, whisper=(), llm=(), live_hooks=False, **agent_options) -> None:
+    def __init__(self, job, tmp_path, *, whisper=(), llm=(), live_hooks=False, gateway=None, **agent_options) -> None:
         self.job = job
         self.call = CallSession(job, reports_dir=tmp_path, now=NOW, hooks=None if live_hooks else RecordingHooks())
         self._live_hooks = live_hooks
@@ -213,6 +265,9 @@ class VoiceCall:
         self.caller, self.voice = Caller(), _Voice()
         self.speaker = Speaker(self.voice)
         self.stt = WhisperSTT(model=SlowWhisper(*whisper))
+        self.gateway = gateway  # a FakeGateway: the session's recogniser is then the chain of it and Whisper (spec 013)
+        if gateway is not None:
+            self.stt = RecogniserChain(gateway, self.stt, vad=_VAD())
         self.agent = JobAgent(self.call, acknowledge=False, **agent_options)
         self.session = AgentSession(
             stt=self.stt, vad=_VAD(), llm=self.llm,

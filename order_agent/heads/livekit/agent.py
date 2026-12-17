@@ -36,7 +36,8 @@ import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable
 from typing import Any
 
-from livekit.agents import Agent, ModelSettings, RunContext, StopResponse, llm
+from livekit import rtc
+from livekit.agents import Agent, ModelSettings, RunContext, StopResponse, llm, stt
 from livekit.agents.types import FlushSentinel
 
 from order_agent.config import Settings
@@ -45,6 +46,7 @@ from order_agent.controller.speech import SpokenTextGuard
 from order_agent.controller.tools import END_CALL, HAND_OVER
 from order_agent.heads.livekit.hold import CallerSpeech, ReplyHold
 from order_agent.heads.livekit.sentences import SentenceCutter
+from order_agent.heads.livekit.stt_chain import RecogniserChain
 from order_agent.heads.livekit.tools import JobTools
 
 
@@ -149,6 +151,25 @@ class JobAgent(Agent):
         if self._call.goodbye_answered and not self._lines_forgotten:
             self._lines_forgotten = True
             self._guard.forget_lines()
+
+    # --- hearing the caller
+
+    def stt_node(self, audio: AsyncIterable[rtc.AudioFrame], model_settings: ModelSettings):
+        """LiveKit's own node, with the events of a streaming recogniser (Deepgram, spec 013) passed through the chain
+        that feeds CallerSpeech from them and reads their final text for rupees. With Whisper alone (``local``) the
+        events pass untouched: Whisper feeds CallerSpeech itself."""
+        events = Agent.default.stt_node(self, audio, model_settings)
+        chain = getattr(self.session, "stt", None)
+        if not isinstance(chain, RecogniserChain):
+            return events
+        return self._heard(events, chain)
+
+    async def _heard(self, events: AsyncIterable[stt.SpeechEvent | str], chain: RecogniserChain) -> AsyncIterator[Any]:
+        try:
+            async for event in events:
+                yield chain.heard(event) if isinstance(event, stt.SpeechEvent) else event
+        finally:
+            chain.stream_ended()
 
     # --- preemptive generation
 
