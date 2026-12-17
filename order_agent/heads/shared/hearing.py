@@ -148,3 +148,29 @@ def as_rupees(text: str) -> str:
     if read != text:
         logger.info(f"Amounts read as rupees: {text!r} -> {read!r}")
     return read
+
+
+# Key terms for a streaming recogniser (spec 013): the dish names of a job's one hint string, within the gateway's limits.
+MAX_TERMS = 100
+MAX_TERM_CHARS = 1200  # the terms joined with ", "
+
+
+def hint_terms(hint: str | None) -> list[str]:
+    """The dish names in a job's hint ("Restaurant order: chicken tikka, naan." -> ["chicken tikka", "naan"]), without
+    repeats, at most MAX_TERMS terms and MAX_TERM_CHARS characters (whole terms only; later ones are left out)."""
+    if not hint:
+        return []
+    body = re.sub(r"^\s*restaurant\s+order\b\s*:?", "", hint, flags=re.I).strip().rstrip(".")
+    terms: list[str] = []
+    size = 0
+    seen: set[str] = set()
+    for name in (" ".join(part.split()) for part in body.split(",")):
+        if not name or name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        added = len(name) + (2 if terms else 0)
+        if len(terms) >= MAX_TERMS or size + added > MAX_TERM_CHARS:
+            break
+        terms.append(name)
+        size += added
+    return terms
