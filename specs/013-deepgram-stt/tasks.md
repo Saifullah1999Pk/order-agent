@@ -14,8 +14,8 @@ Format: `- [ ] T### [Story] [LIVE?] Description`. [LIVE] uses the gateway credit
 
 ## Stage 2: the comparison (US3)
 
-- [ ] T008 [US3] `order_agent/evaltools/stt_compare.py`: phone-quality conversion, number and dish-name scoring, word error rate, log delays. Tests on hand-checked small cases.
-- [ ] T009 [US3] `compare_stt.py`: the sets, the credit estimate and `--yes`, the report. A fake gateway in tests.
+- [x] T008 [US3] `order_agent/evaltools/stt_compare.py`: phone-quality conversion, number and dish-name scoring, word error rate, log delays. Tests on hand-checked small cases.
+- [x] T009 [US3] `compare_stt.py`: the sets, the credit estimate and `--yes`, the report. A fake gateway in tests.
 - [ ] T010 [US3] Draft `recordings/reference/` for Saif's 25 clips (git-ignored).
 
 ## Stage 3: live checks and the default (US1 to US4)

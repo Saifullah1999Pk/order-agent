@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 2792 passing |
+| Unit tests | 2838 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -194,6 +194,8 @@ The LiveKit agent hears the caller with local Whisper by default (`ORDER_AGENT_S
 **Fallback.** A brief drop of the connection is retried once. If the gateway fails, times out or refuses (for example when the free credit is used up), Whisper takes over for the rest of that call: the agent logs one warning, `Speech recognition moved from deepgram to local Whisper for this call: <reason>`, and the call goes on. The call does not move back to Deepgram, even if it answers again (the log then says so); the next call starts on Deepgram again.
 
 **Minutes used.** At the end of each `deepgram` call the log has one line, such as `Deepgram used 74.2 s of audio (gateway)`: the seconds of caller audio the agent passed on during the call, silence included. It can only be too high, never too low. Add these up to see how much of the free credit is gone.
+
+**Comparing Whisper and Deepgram.** `compare_stt.py` scores both on the same audio: `--set browser` (the recordings with their reference text), `phone` (the same at phone quality), `robot` and `robot-phone` (the robot phone's voices) and `calls` (`--calls <folder>` of saved call audio with `<call>.reference.txt`). It prints the minutes of audio it would send to the gateway and stops unless you add `--yes`; `--only whisper` uses no gateway. It writes `evals/results/stt-<date>.md` (git-ignored) with, per set and recogniser, numbers right, dish names right, word error rate and gateway minutes, then the clips where they disagree, to check by ear. `--logs <files or folders>` adds the median recognition and reply delays per recogniser from call logs.
 
 ### Restaurants
 
@@ -417,6 +419,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/http_api/store.py` | HTTP head | In-memory sessions, one Controller each |
 | `order_agent/heads/http_api/__main__.py` | HTTP head | Starts the server locally |
 | `order_agent/evaltools/suite.py` | Eval tools | Deterministic report checks, error classification, summary |
+| `order_agent/evaltools/stt_compare.py` | Eval tools | Scoring two speech recognisers on the same audio: phone-quality conversion (8 kHz, mu-law), transcript normalising (number words as digits), numbers right, dish names right, word error rate, and delays per recogniser from call logs |
 | `order_agent/evaltools/throttle.py` | Eval tools | Judge rate limiting and 429 retries |
 | `order_agent/evaltools/robot_phone/__main__.py` | Eval tools | Runs the robot phone: `python -m order_agent.evaltools.robot_phone` |
 | `order_agent/evaltools/robot_phone/phone.py` | Eval tools | The robot phone: answers, refuses or ignores SIP calls, logs every call |
