@@ -64,8 +64,14 @@ class RecogniserChain(stt.FallbackAdapter):
     # --- the gateway's side
 
     def audio_sent(self, frame: Any) -> None:
-        """A frame of the caller's audio went on to the recognisers (the agent's stt_node calls this for each)."""
-        self.gateway_secs += frame.duration
+        """A frame of the caller's audio went on to the recognisers (the agent's stt_node calls this for each). It counts
+        while the gateway hears it: the call is on Deepgram, or a recovery stream to it is open (never after a refusal)."""
+        if not self._moved or self._recovering():
+            self.gateway_secs += frame.duration
+
+    def _recovering(self) -> bool:
+        task = self._status[0].recovering_stream_task  # private to LiveKit 1.9.1 (pinned), like _active_instance
+        return task is not None and not task.done()
 
     @staticmethod
     def _reason(error: Any) -> str:
@@ -74,6 +80,7 @@ class RecogniserChain(stt.FallbackAdapter):
 
     def _on_gateway_error(self, error: Any) -> None:
         self._last_error = self._reason(error)
+        self._recognition_over("")  # a retry opens a new connection: the words heard on the old one die with it
 
     def _on_whisper_error(self, error: Any) -> None:
         self._whisper_error = self._reason(error)
@@ -125,8 +132,10 @@ class RecogniserChain(stt.FallbackAdapter):
         return event
 
     def stream_ended(self) -> None:
-        """The agent's stream of events is over: nothing is being recognised any more."""
+        """The agent's stream of events is over: nothing is being recognised any more. A stream that starts next starts
+        on whichever recogniser is available then, so the move to Whisper is forgotten."""
         self._recognition_over("")
+        self._moved = False
 
     def _recognition_over(self, text: str) -> None:
         if self._running:

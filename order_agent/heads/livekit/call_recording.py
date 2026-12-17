@@ -75,9 +75,12 @@ class CallRecording:
     def close(self) -> None:
         """Finishes the WAV (its header is written now); later frames are ignored."""
         self._closed = True
-        if self._wav is not None and self._resampler is not None:
-            for out in self._resampler.flush():  # the last few milliseconds
-                self._write(out.data)
-        if self._wav is not None:
-            self._wav.close()
-            self._wav = None
+        if self._wav is None:
+            return
+        try:
+            if self._resampler is not None:
+                for out in self._resampler.flush():  # the last few milliseconds
+                    self._write(out.data)
+        finally:  # also when that last write fails: the header is finished and the file is released
+            wav, self._wav = self._wav, None
+            wav.close()

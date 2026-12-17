@@ -319,10 +319,9 @@ async def test_a_failure_in_the_middle_of_a_sentence_ends_the_recognition_and_wh
     assert chain.caller_speech.pending and chain.recogniser == "deepgram"
     started = time.monotonic()
     gateway.streams[-1].drop(APIConnectionError("credit used up", retryable=False))
-    while chain.caller_speech.pending:  # nobody waits the hold's 6 s for words that will never come
+    while chain.caller_speech.pending or chain.recogniser != "whisper":  # nobody waits the hold's 6 s for the words
         assert time.monotonic() - started < 1.0
         await asyncio.sleep(0.01)
-    assert chain.recogniser == "whisper"
     assert any("moved from deepgram to local Whisper" in m and "credit used up" in m for lvl, m in logged
                if lvl == "WARNING")
     reader.say()
@@ -417,7 +416,7 @@ async def test_an_error_in_reading_an_event_is_logged_and_the_event_passes(tmp_p
         await c.caller.say(0.2)
         c.gateway.final("Second line.")
         await c.until(lambda: ("restaurant", "Second line.") in c.lines())
-    assert any(lvl == "ERROR" and "boom" in m or "Reading a speech event failed" in m for lvl, m in logged)
+    assert any(lvl == "ERROR" and "Reading a speech event failed" in m for lvl, m in logged)
 
 
 def test_groq_is_refused_at_start_up_not_in_a_call():
@@ -432,3 +431,95 @@ def written_reports_(monkeypatch):
     from livekit_fakes import written_reports
 
     written_reports(monkeypatch)
+
+
+# --- fix round 2 (re-review N1-N5)
+
+
+async def test_a_retried_drop_ends_the_recognition_whose_words_died_with_the_connection(logged):
+    from livekit.agents import APIConnectionError
+
+    gateway = FakeGateway()
+    chain = _chain(gateway)
+    reader = _Reader(chain)
+    await asyncio.sleep(0.1)
+    gateway.interim("the fee")
+    await asyncio.sleep(0.05)
+    assert chain.caller_speech.pending
+    gateway.streams[-1].drop(APIConnectionError("connection closed unexpectedly"))  # retryable: the stream reconnects
+    await asyncio.sleep(0.4)
+    assert not chain.caller_speech.pending  # no final will ever come for those words
+    gateway.final("Still Deepgram.")
+    await reader.finals(1)
+    assert [h.recogniser for h in chain.transcripts] == ["deepgram"]
+    await reader.close()
+
+
+async def test_a_new_stream_that_starts_on_deepgram_is_heard_as_deepgram(logged):
+    from livekit.agents import APIConnectionError
+
+    gateway = FakeGateway()
+    chain = _chain(gateway, ("Whisper.", 0.0))
+    first = _Reader(chain)
+    await asyncio.sleep(0.1)
+    gateway.streams[-1].drop(APIConnectionError("gone", retryable=False))
+    await asyncio.sleep(0.3)
+    gateway.final("Deepgram is back.")  # the recovery stream: the gateway is available for the next stream
+    await asyncio.sleep(0.3)
+    assert chain.recogniser == "whisper"
+    chain.stream_ended()  # the node ended (as when the pump makes a new one)
+    await first.close()
+    second = _Reader(chain)
+    await asyncio.sleep(0.1)
+    gateway.final("The fee is $1.50.")
+    await second.finals(1)
+    assert chain.recogniser == "deepgram" and [h.recogniser for h in chain.transcripts][-1] == "deepgram"
+    assert second.events[-1].alternatives[0].text == "The fee is 150."  # as_rupees ran again
+    await second.close()
+
+
+async def test_seconds_are_counted_while_deepgram_is_used_or_being_tried_again_but_not_after_a_refusal():
+    from livekit.agents import APIConnectionError
+
+    refused = _chain(FakeGateway(fail=APIConnectionError("credit used up", retryable=False)), ("Hi.", 0.0))
+    reader = _Reader(refused)
+    await asyncio.sleep(0.4)  # moved to Whisper; the recovery stream was refused too
+    refused.audio_sent(_frame(secs=1.0))
+    assert refused.gateway_secs == 0.0
+    await reader.close()
+
+    gateway = FakeGateway()
+    dropped = _chain(gateway, ("Hi.", 0.0))
+    reader = _Reader(dropped)
+    await asyncio.sleep(0.1)
+    dropped.audio_sent(_frame(secs=1.0))
+    gateway.streams[-1].drop(APIConnectionError("gone", retryable=False))
+    await asyncio.sleep(0.3)  # moved to Whisper, a recovery stream is open on the healthy gateway
+    dropped.audio_sent(_frame(secs=1.0))
+    assert dropped.gateway_secs == pytest.approx(2.0)
+    await reader.close()
+
+
+def test_the_wav_is_closed_even_when_the_last_write_fails(tmp_path):
+    import wave
+
+    from order_agent.heads.livekit.call_recording import CallRecording
+
+    rec = CallRecording(tmp_path, "full")
+    rec.push(_frame(secs=0.5))
+    first = rec._wav
+    rec.push(_frame_at(48000))  # a resampler is now in use
+    real = rec._write
+    rec._write = lambda data: (_ for _ in ()).throw(OSError("disk full"))
+    with pytest.raises(OSError):
+        rec.close()
+    rec._write = real
+    assert rec._wav is None
+    with wave.open(str(tmp_path / "full.wav")) as w:  # the header was finished: the file is readable
+        assert w.getnframes() > 0
+    assert first is not None
+
+
+def _frame_at(rate, secs=0.1):
+    data = np.full(int(rate * secs), 1000, np.int16)
+    return rtc.AudioFrame(data=data.tobytes(), sample_rate=rate, num_channels=1, samples_per_channel=len(data))
