@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-17
 
-**Status**: Draft, for Saif's approval. The approach was agreed on 2026-12-17: "yeah let's do deepgram", then "sounds good" to the proposal. Deepgram through LiveKit first, Whisper as the fallback, and the default on every call if it wins.
+**Status**: Approved by Saif 2026-12-17 ("continue"). The approach was agreed on 2026-12-17: "yeah let's do deepgram", then "sounds good" to the proposal. Deepgram through LiveKit first, Whisper as the fallback, and the default on every call if it wins.
 
 **Input**: User description: "Add Deepgram speech recognition to the LiveKit agent, compare it with local Whisper on phone and browser audio, keep Whisper as the fallback. Free only."
 
