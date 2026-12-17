@@ -21,7 +21,10 @@ class Settings(BaseModel):
     groq_model: str = "qwen/qwen3.8-27b"
     # Groq is for testing (the judge), not part of the agent (Saif, 2026-12-06): both Groq uses are off unless asked.
     backup_llm: Literal["groq", "none"] = "none"  # "groq": Groq answers when Gemini fails mid-call (needs GROQ_API_KEY)
-    stt: Literal["groq", "local"] = "local"  # "groq": Groq's hosted Whisper first, local as a hedge (needs GROQ_API_KEY)
+    # "local": Whisper on this machine. "deepgram": Deepgram through LiveKit's gateway, local Whisper second (LiveKit
+    # head only, spec 013). "groq": Groq's hosted Whisper first, local as a hedge (Pipecat head only; needs GROQ_API_KEY).
+    stt: Literal["groq", "local", "deepgram"] = "local"
+    deepgram_model: str = "deepgram/nova-3"  # the gateway's model name
     acknowledge: Literal["on", "off"] = "on"  # a short "Okay." while a turn's tools run (off in scored text runs)
     ollama_model: str = "qwen3:8b"
     ollama_base_url: str = "http://localhost:11434/v1"
@@ -85,6 +88,7 @@ def load_settings() -> Settings:
         "groq_model": os.getenv("ORDER_AGENT_GROQ_MODEL"),
         "backup_llm": os.getenv("ORDER_AGENT_BACKUP_LLM"),
         "stt": os.getenv("ORDER_AGENT_STT"),
+        "deepgram_model": os.getenv("ORDER_AGENT_DEEPGRAM_MODEL"),
         "acknowledge": os.getenv("ORDER_AGENT_ACK"),
         "ollama_model": os.getenv("ORDER_AGENT_OLLAMA_MODEL"),
         "ollama_base_url": os.getenv("ORDER_AGENT_OLLAMA_URL"),
