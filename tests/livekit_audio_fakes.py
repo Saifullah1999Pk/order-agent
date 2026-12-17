@@ -116,12 +116,33 @@ class _GatewayStream(stt.RecognizeStream):
     def __init__(self, gateway: FakeGateway, conn_options) -> None:
         super().__init__(stt=gateway, conn_options=conn_options)
         self._gateway = gateway
+        self._drop = asyncio.Event()
+        self._drop_error: Exception | None = None
+
+    def drop(self, error: Exception) -> None:
+        """The connection fails now, in the middle of the call (once: a retry connects again)."""
+        self._drop_error = error
+        self._drop.set()
 
     async def _run(self) -> None:
         if self._gateway.fail is not None:
             raise self._gateway.fail
-        async for _ in self._input_ch:  # audio is not looked at: the test sends the events
-            pass
+
+        async def drain() -> None:  # audio is not looked at: the test sends the events
+            async for _ in self._input_ch:
+                pass
+
+        tasks = [asyncio.ensure_future(drain()), asyncio.ensure_future(self._drop.wait())]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            if self._drop.is_set():
+                error, self._drop_error = self._drop_error, None
+                self._drop.clear()
+                raise error
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class _VAD(lk_vad.VAD):

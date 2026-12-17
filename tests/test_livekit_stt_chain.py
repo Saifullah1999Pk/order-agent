@@ -46,10 +46,6 @@ def _frame(level=1000, secs=0.01):
 # --- build_stt (T003)
 
 
-class _Models(SpeechModels):
-    pass
-
-
 def _models():
     return SpeechModels(whisper=object(), kokoro=object(), vad=_VAD())
 
@@ -125,24 +121,6 @@ async def test_a_final_without_interim_words_is_one_recognition_too():
     assert chain.caller_speech.words == 1 and not chain.caller_speech._running
 
 
-async def test_whisper_events_are_not_fed_twice():
-    chain = _chain()
-    chain._active_instance = chain._stt_instances[1]  # Whisper is the one answering
-    chain.heard(_interim("x"))
-    chain.heard(_final("Chicken tikka."))
-    assert chain.caller_speech.words == 0  # WhisperSTT feeds it itself, from inside
-    assert chain.transcripts[0].recogniser == "whisper"
-
-
-async def test_a_recognition_left_open_by_the_gateway_is_closed_when_whisper_takes_over():
-    chain = _chain()
-    chain.heard(_interim("the fee"))
-    assert chain.caller_speech.pending
-    chain._active_instance = chain._stt_instances[1]
-    chain.heard(_final("The fee is 150."))
-    assert not chain.caller_speech.pending
-
-
 async def test_stream_end_closes_an_open_recognition():
     chain = _chain()
     chain.heard(_interim("the fee"))
@@ -197,25 +175,22 @@ async def test_a_refusing_gateway_with_a_plain_error_is_logged_too(logged):
     await chain.aclose()
 
 
-async def test_the_gateway_audio_seconds_are_added_up_for_the_end_of_call_line():
-    gateway = FakeGateway()
-    chain = _chain(gateway)
-    stream = chain.stream()
-    stream.push_frame(_frame())
-    await asyncio.sleep(0.05)
-    gateway.usage(3.5)
-    gateway.usage(2.0)
-    gateway.final("Hello.")
-    got = []
-    async for ev in stream:
-        got.append(ev)
-        if ev.type == stt.SpeechEventType.FINAL_TRANSCRIPT:
-            break
-    await asyncio.sleep(0.05)
-    assert chain.gateway_secs == pytest.approx(5.5)
-    assert chain.usage_line() == "Deepgram used 5.5 s of audio (gateway)"
-    await stream.aclose()
-    await chain.aclose()
+async def test_audio_sent_adds_up_for_the_end_of_call_line():
+    chain = _chain()
+    for _ in range(300):
+        chain.audio_sent(_frame(secs=0.01))
+    assert chain.gateway_secs == pytest.approx(3.0)
+    assert chain.usage_line() == "Deepgram used 3.0 s of audio (gateway)"
+
+
+async def test_a_call_counts_the_audio_it_sent_even_when_no_final_came(tmp_path, monkeypatch):
+    """Review I5: LiveKit reports the gateway's seconds only with a final transcript; a silent call reported none."""
+    from livekit_fakes import written_reports
+
+    written_reports(monkeypatch)
+    async with VoiceCall(FakeJob(), tmp_path, gateway=FakeGateway(), llm=[(0.0, [])]) as c:
+        await asyncio.sleep(0.6)
+    assert c.stt.gateway_secs > 0.4  # every frame the microphone gave, with no transcript at all
 
 
 # --- a whole call with the chain (T004)
@@ -279,5 +254,181 @@ async def test_the_saved_audio_is_finished_when_the_call_closes(tmp_path, monkey
     live.agent._recording.push(_frame())
     live.session.emit("close", type("Closed", (), {"reason": "test"})())
     (wav,) = (tmp_path / "audio").glob("*.wav")
-    with wave.open(str(wav)) as w:  # the header is written on close: a file still open cannot be read
+    with wave.open(str(wav)) as w:  # the header's length is final only once the file is closed
         assert w.getnframes() > 0
+
+
+# --- the gateway fails in the middle of the call (US2 scenario 1; review I1, I2, I6)
+
+
+class _Reader:
+    """Reads the chain's stream as the agent's stt_node does: every event through ``chain.heard``."""
+
+    def __init__(self, chain):
+        self.chain, self.stream, self.events = chain, chain.stream(), []
+        self.task = asyncio.ensure_future(self._read())
+
+    async def _read(self):
+        async for ev in self.stream:
+            self.events.append(self.chain.heard(ev))
+
+    def say(self, secs=0.3):
+        for _ in range(int(secs / 0.01)):
+            self.stream.push_frame(_frame(1000))
+        for _ in range(20):
+            self.stream.push_frame(_frame(0))
+
+    async def finals(self, count, timeout=5.0):
+        end = time.monotonic() + timeout
+        while sum(e.type == stt.SpeechEventType.FINAL_TRANSCRIPT for e in self.events) < count:
+            assert time.monotonic() < end, f"timed out: {self.events}"
+            await asyncio.sleep(0.01)
+
+    async def close(self):
+        self.stream.end_input()
+        await asyncio.wait_for(self.task, 5)
+        await self.chain.aclose()
+
+
+async def test_a_brief_drop_is_retried_and_the_call_stays_on_deepgram(logged):
+    from livekit.agents import APIConnectionError
+
+    gateway = FakeGateway()
+    chain = _chain(gateway, ("Whisper heard this.", 0.0))
+    assert chain._max_retry_per_stt == 1  # LiveKit's default: one retry of the same recogniser first
+    reader = _Reader(chain)
+    await asyncio.sleep(0.1)
+    gateway.streams[-1].drop(APIConnectionError("connection closed unexpectedly"))  # retryable
+    await asyncio.sleep(0.5)
+    gateway.final("Still Deepgram.")
+    await reader.finals(1)
+    assert [h.recogniser for h in chain.transcripts] == ["deepgram"]
+    assert not any("moved from deepgram" in m for _, m in logged)
+    await reader.close()
+
+
+async def test_a_failure_in_the_middle_of_a_sentence_ends_the_recognition_and_whisper_hears_the_next(logged):
+    from livekit.agents import APIConnectionError
+
+    gateway = FakeGateway()
+    chain = _chain(gateway, ("The fee is 150.", 0.0))
+    reader = _Reader(chain)
+    await asyncio.sleep(0.1)
+    gateway.interim("the fee")
+    await asyncio.sleep(0.05)
+    assert chain.caller_speech.pending and chain.recogniser == "deepgram"
+    started = time.monotonic()
+    gateway.streams[-1].drop(APIConnectionError("credit used up", retryable=False))
+    while chain.caller_speech.pending:  # nobody waits the hold's 6 s for words that will never come
+        assert time.monotonic() - started < 1.0
+        await asyncio.sleep(0.01)
+    assert chain.recogniser == "whisper"
+    assert any("moved from deepgram to local Whisper" in m and "credit used up" in m for lvl, m in logged
+               if lvl == "WARNING")
+    reader.say()
+    await reader.finals(1)
+    assert [h.recogniser for h in chain.transcripts] == ["whisper"]
+    assert chain.caller_speech.words == 1  # Whisper fed CallerSpeech itself; heard() did not feed it again
+    await reader.close()
+
+
+async def test_after_a_move_the_log_says_the_call_stays_on_whisper(logged):
+    from livekit.agents import APIConnectionError
+
+    gateway = FakeGateway()
+    chain = _chain(gateway, ("Yes.", 0.0))
+    reader = _Reader(chain)
+    await asyncio.sleep(0.1)
+    gateway.streams[-1].drop(APIConnectionError("gone", retryable=False))
+    await asyncio.sleep(0.3)
+    gateway.final("Deepgram is back.")  # the recovery stream gets a transcript
+    await asyncio.sleep(0.3)
+    assert ("INFO", "Speech recognition: deepgram answers again; this call stays on Whisper") in logged
+    assert not any("available again" in m for _, m in logged)
+    reader.say()
+    await reader.finals(1)
+    assert [h.recogniser for h in chain.transcripts] == ["whisper"]  # as LiveKit does not move a running stream back
+    await reader.close()
+
+
+async def test_the_reason_for_a_timeout_names_its_kind(logged):
+    chain = _chain(FakeGateway(fail=asyncio.TimeoutError()), ("Hello.", 0.0))
+    await _speak_through(chain)
+    assert any("moved from deepgram to local Whisper for this call: TimeoutError" in m for lvl, m in logged
+               if lvl == "WARNING")
+    await chain.aclose()
+
+
+# --- hearing never stops (review I3, I4)
+
+
+async def test_a_failing_recording_is_switched_off_and_the_call_still_hears(tmp_path, monkeypatch, logged):
+    from order_agent.heads.livekit.call_recording import CallRecording
+
+    class Broken(CallRecording):
+        def push(self, frame):
+            raise OSError("disk full")
+
+    written_reports_(monkeypatch)
+    async with VoiceCall(FakeJob(), tmp_path, whisper=[("One.", 0.0), ("Two.", 0.0)], llm=[(0.0, []), (0.0, [])],
+                         recording=Broken(tmp_path, "x")) as c:
+        await c.caller.say(0.2)
+        await c.until(lambda: ("restaurant", "One.") in c.lines())
+        await c.caller.say(0.2)
+        await c.until(lambda: ("restaurant", "Two.") in c.lines())
+        assert c.agent._recording is None
+    assert len([m for lvl, m in logged if lvl == "WARNING" and "Saving the call's audio failed" in m]) == 1
+
+
+async def test_a_failing_note_is_switched_off_too(tmp_path, monkeypatch, logged):
+    from order_agent.heads.livekit.call_recording import CallRecording
+
+    class Broken(CallRecording):
+        def note(self, recogniser, text):
+            raise OSError("not writable")
+
+    written_reports_(monkeypatch)
+    async with VoiceCall(FakeJob(), tmp_path, whisper=[("One.", 0.0), ("Two.", 0.0)], llm=[(0.0, []), (0.0, [])],
+                         recording=Broken(tmp_path, "x")) as c:
+        await c.caller.say(0.2)
+        await c.until(lambda: ("restaurant", "One.") in c.lines())
+        await c.caller.say(0.2)
+        await c.until(lambda: ("restaurant", "Two.") in c.lines())
+    assert any("Saving the call's audio failed" in m for lvl, m in logged if lvl == "WARNING")
+
+
+async def test_an_error_in_reading_an_event_is_logged_and_the_event_passes(tmp_path, monkeypatch, logged):
+    written_reports_(monkeypatch)
+    async with VoiceCall(FakeJob(), tmp_path, gateway=FakeGateway(), llm=[(0.0, []), (0.0, [])]) as c:
+        real = c.stt.heard
+        calls = []
+
+        def heard(event):
+            calls.append(event)
+            if len(calls) == 1:
+                raise RuntimeError("boom")
+            return real(event)
+
+        c.stt.heard = heard
+        await c.until(lambda: c.gateway.streams)
+        await c.caller.say(0.2)
+        c.gateway.final("First line.")
+        await c.until(lambda: ("restaurant", "First line.") in c.lines())  # passed on although reading it failed
+        await c.caller.say(0.2)
+        c.gateway.final("Second line.")
+        await c.until(lambda: ("restaurant", "Second line.") in c.lines())
+    assert any(lvl == "ERROR" and "boom" in m or "Reading a speech event failed" in m for lvl, m in logged)
+
+
+def test_groq_is_refused_at_start_up_not_in_a_call():
+    import pytest
+    from order_agent.heads.livekit import server
+
+    with pytest.raises(ValueError, match="ORDER_AGENT_STT=groq"):
+        server.build_server(Settings(stt="groq", livekit_url="ws://x", livekit_api_key="k", livekit_api_secret="s" * 32))
+
+
+def written_reports_(monkeypatch):
+    from livekit_fakes import written_reports
+
+    written_reports(monkeypatch)

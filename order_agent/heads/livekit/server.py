@@ -44,7 +44,7 @@ from order_agent.heads.livekit.phone.records import HANDED_OVER
 from order_agent.heads.livekit.phone.results import ANSWERED, FAULT, NO_ANSWER, fault_text
 from order_agent.heads.livekit.phone.rooms import free_room as free_livekit_room
 from order_agent.heads.livekit.phone.rooms import incoming_call_id
-from order_agent.heads.livekit.session_factory import load_speech_models
+from order_agent.heads.livekit.session_factory import check_stt, load_speech_models
 from order_agent.heads.shared.call_request import karachi_now
 from order_agent.jobs.registry import CallRequest, JobRegistry
 
@@ -444,6 +444,7 @@ async def entrypoint(ctx: Any) -> None:
 def build_server(settings: Settings) -> Any:
     from livekit.agents import AgentServer
 
+    check_stt(settings)  # a setting this head cannot use is refused now, not in the first call
     hide_callers()
     agent_server = AgentServer(
         ws_url=settings.livekit_url,

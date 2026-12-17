@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 2785 passing |
+| Unit tests | 2792 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -183,7 +183,7 @@ uv run python phone_tests.py incoming --robot-log caller.jsonl --sound heard --s
 
 ### Speech recognition on LiveKit
 
-The LiveKit agent hears the caller with local Whisper by default (`ORDER_AGENT_STT=local`). With `ORDER_AGENT_STT=deepgram` it uses Deepgram Nova-3 through LiveKit Cloud's gateway (spec 013), which needs no new key: the same `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`, and LiveKit's free gateway credit. The job's dish names go to Deepgram as key terms, the language is English, and amounts are read as rupees as on Whisper. `ORDER_AGENT_STT=groq` is for the Pipecat voice agent only; the LiveKit agent refuses it.
+The LiveKit agent hears the caller with local Whisper by default (`ORDER_AGENT_STT=local`). With `ORDER_AGENT_STT=deepgram` it uses Deepgram Nova-3 through LiveKit Cloud's gateway (spec 013), which needs no new key: the same `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` as the agent, and LiveKit's free gateway credit. It reaches LiveKit Cloud's gateway (LiveKit's default address, or `LIVEKIT_INFERENCE_URL`), not `LIVEKIT_URL`, so keys of a local dev server are refused and every call then falls back to Whisper. The job's dish names go to Deepgram as key terms, the language is English, and amounts are read as rupees as on Whisper. `ORDER_AGENT_STT=groq` is for the Pipecat voice agent only; the LiveKit agent refuses it when it starts.
 
 | Setting | Effect |
 |---|---|
@@ -191,9 +191,9 @@ The LiveKit agent hears the caller with local Whisper by default (`ORDER_AGENT_S
 | `ORDER_AGENT_DEEPGRAM_MODEL` | The gateway's model, default `deepgram/nova-3` |
 | `ORDER_AGENT_SAVE_AUDIO` | A folder: each call's audio is saved as `<call start>.wav` (16 kHz, mono) with `<call start>.txt` listing each final transcript with its time, recogniser and text. Off by default; use `recordings/`, which git ignores |
 
-**Fallback.** Whisper takes over for the rest of the call if the gateway fails, times out or refuses (for example when the free credit is used up). The agent logs one warning, `Speech recognition moved from deepgram to local Whisper for this call: <reason>`, and the call goes on. LiveKit's own recovery check moves the call back to Deepgram when it answers again.
+**Fallback.** A brief drop of the connection is retried once. If the gateway fails, times out or refuses (for example when the free credit is used up), Whisper takes over for the rest of that call: the agent logs one warning, `Speech recognition moved from deepgram to local Whisper for this call: <reason>`, and the call goes on. The call does not move back to Deepgram, even if it answers again (the log then says so); the next call starts on Deepgram again.
 
-**Minutes used.** At the end of each `deepgram` call the log has one line, such as `Deepgram used 74.2 s of audio (gateway)`: the audio seconds the gateway reported. Add these up to see how much of the free credit is gone.
+**Minutes used.** At the end of each `deepgram` call the log has one line, such as `Deepgram used 74.2 s of audio (gateway)`: the seconds of caller audio the agent passed on during the call, silence included. It can only be too high, never too low. Add these up to see how much of the free credit is gone.
 
 ### Restaurants
 

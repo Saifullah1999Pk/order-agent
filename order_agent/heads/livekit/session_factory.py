@@ -103,12 +103,17 @@ def llm_session_options() -> dict:
     }
 
 
+def check_stt(settings: Settings) -> None:
+    """Refuses a speech setting the LiveKit head cannot use, in plain words (at start-up, and again for each call)."""
+    if settings.stt == "groq":
+        raise ValueError("ORDER_AGENT_STT=groq is for the Pipecat voice agent only; on LiveKit use 'local' or 'deepgram'")
+
+
 def build_stt(settings: Settings, job: Job, models: SpeechModels) -> Any:
     """The call's recogniser (spec 013). ``local``: Whisper alone, as before. ``deepgram``: Deepgram Nova-3 through
     LiveKit Cloud's gateway, English, with the job's dish names as key terms, smart formatting and numbers as digits;
     Whisper (streamed by the session's VAD) takes over for the call if the gateway fails or refuses."""
-    if settings.stt == "groq":
-        raise ValueError("ORDER_AGENT_STT=groq is for the Pipecat voice agent only; on LiveKit use 'local' or 'deepgram'")
+    check_stt(settings)
     whisper = whisper_for_job(job, models.whisper)
     if settings.stt != "deepgram":
         return whisper

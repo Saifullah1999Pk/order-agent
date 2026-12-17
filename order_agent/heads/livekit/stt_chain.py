@@ -3,15 +3,19 @@
 RecogniserChain is LiveKit's stt.FallbackAdapter over [gateway STT, WhisperSTT]: the gateway (Deepgram through
 LiveKit Cloud's inference gateway) streams, and Whisper is wrapped for streaming with the session's VAD, as LiveKit
 requires. A failing or refusing gateway (an error, a timeout, the credit used up) moves the call to Whisper, and the
-reason is logged; the adapter's own recovery check brings the gateway back when it answers again.
+reason is logged. LiveKit retries a brief drop once first. A running stream is never switched back: once the call has
+moved to Whisper it stays there until it ends (LiveKit's recovery check only makes the gateway the first choice for
+the next stream, i.e. the next call).
 
 The chain carries the one ``caller_speech`` the agent and the hooks look for on ``session.stt`` (hold.py). Whisper
 feeds it from inside, as on ``local``. A streaming recogniser cannot: ``heard`` is called for every event the agent's
 stt_node passes on, and, while the gateway is the one answering, the first interim words start a recognition, a final
 transcript ends it, and the final text is read for rupees (``as_rupees``). Whisper-only filters stay in WhisperSTT.
 
-The gateway's audio seconds are summed from its STT metrics (a streaming STT reports RECOGNITION_USAGE; LiveKit 1.9.1
-turns it into STTMetrics.audio_duration) for the end-of-call line (FR-005).
+The gateway's audio seconds for the end-of-call line (FR-005) are the seconds of caller audio the agent passed on
+while the chain existed (``audio_sent``), so the number can only be too high. The gateway's own figure
+(RECOGNITION_USAGE, reported only when a final transcript arrives) is not used: it misses silent stretches and calls
+without a transcript.
 """
 
 from __future__ import annotations
@@ -41,36 +45,50 @@ class Heard:
 
 class RecogniserChain(stt.FallbackAdapter):
     def __init__(self, gateway: stt.STT, whisper: WhisperSTT, *, vad: Any) -> None:
-        # No retry of the same recogniser: a refusing gateway moves on to Whisper at once (a retry waits 5 s)
-        super().__init__([gateway, whisper], vad=vad, max_retry_per_stt=0)
+        # LiveKit's default retries: a brief drop retries the gateway after 0.1 s; a refusal (credit used up) is not
+        # retryable and moves on to Whisper at once
+        super().__init__([gateway, whisper], vad=vad)
         self.gateway = gateway
         self.whisper = whisper
         self.caller_speech = whisper.caller_speech  # one object: Whisper feeds it itself, ``heard`` feeds it for Deepgram
         self.gateway_secs = 0.0
         self.transcripts: list[Heard] = []
         self._running = False  # a gateway recognition has started (interim words) and not ended (a final transcript)
+        self._moved = False  # the call has moved to Whisper and stays there
         self._last_error = ""
-        gateway.on("metrics_collected", self._on_gateway_metrics)
+        self._whisper_error = ""
         gateway.on("error", self._on_gateway_error)
+        self._stt_instances[1].on("error", self._on_whisper_error)  # the adapter around Whisper
         self.on("stt_availability_changed", self._on_availability)
 
     # --- the gateway's side
 
-    def _on_gateway_metrics(self, metrics: Any) -> None:
-        self.gateway_secs += getattr(metrics, "audio_duration", 0.0) or 0.0
+    def audio_sent(self, frame: Any) -> None:
+        """A frame of the caller's audio went on to the recognisers (the agent's stt_node calls this for each)."""
+        self.gateway_secs += frame.duration
+
+    @staticmethod
+    def _reason(error: Any) -> str:
+        inner = getattr(error, "error", error)
+        return str(inner) or type(inner).__name__
 
     def _on_gateway_error(self, error: Any) -> None:
-        self._last_error = str(getattr(error, "error", error)) or type(error).__name__
+        self._last_error = self._reason(error)
+
+    def _on_whisper_error(self, error: Any) -> None:
+        self._whisper_error = self._reason(error)
 
     def _on_availability(self, ev: Any) -> None:
-        name = GATEWAY_NAME if ev.stt is self.gateway else WHISPER_NAME
-        if ev.available:
-            logger.info(f"Speech recognition: {name} is available again")
-        elif ev.stt is self.gateway:
-            reason = self._last_error or "no reason given"
-            logger.warning(f"Speech recognition moved from {GATEWAY_NAME} to local Whisper for this call: {reason}")
-        else:
-            logger.warning(f"Speech recognition: {name} failed ({self._last_error or 'no reason given'})")
+        if ev.stt is self.gateway:
+            if ev.available:  # LiveKit does not switch a running stream back: this is for the next call
+                logger.info(f"Speech recognition: {GATEWAY_NAME} answers again; this call stays on Whisper")
+            else:
+                self._moved = True
+                self._recognition_over("")  # words that were coming from the gateway never will
+                reason = self._last_error or "no reason given"
+                logger.warning(f"Speech recognition moved from {GATEWAY_NAME} to local Whisper for this call: {reason}")
+        elif not ev.available:
+            logger.warning(f"Speech recognition: {WHISPER_NAME} failed ({self._whisper_error or 'no reason given'})")
 
     def usage_line(self) -> str:
         return f"Deepgram used {self.gateway_secs:.1f} s of audio (gateway)"
@@ -79,11 +97,12 @@ class RecogniserChain(stt.FallbackAdapter):
 
     @property
     def recogniser(self) -> str:
-        return GATEWAY_NAME if self._active_instance is self.gateway else WHISPER_NAME
+        # _active_instance is private to LiveKit 1.9.1 (pinned): it is set before a stream's first event is sent
+        return GATEWAY_NAME if self._active_instance is self.gateway and not self._moved else WHISPER_NAME
 
     def heard(self, event: stt.SpeechEvent) -> stt.SpeechEvent:
         """Feeds CallerSpeech from a gateway event, reads its final text for rupees, and notes every final transcript."""
-        gateway = self._active_instance is self.gateway
+        gateway = self.recogniser == GATEWAY_NAME
         if not gateway:
             self._recognition_over("")  # the gateway went away in the middle of one
         words = event.alternatives[0].text if event.alternatives else ""

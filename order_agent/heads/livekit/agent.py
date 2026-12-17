@@ -39,12 +39,13 @@ from typing import Any
 from livekit import rtc
 from livekit.agents import Agent, ModelSettings, RunContext, StopResponse, llm, stt
 from livekit.agents.types import FlushSentinel
+from loguru import logger
 
 from order_agent.config import Settings
-from order_agent.heads.livekit.call_recording import CallRecording
 from order_agent.controller.session import CallSession
 from order_agent.controller.speech import SpokenTextGuard
 from order_agent.controller.tools import END_CALL, HAND_OVER
+from order_agent.heads.livekit.call_recording import CallRecording
 from order_agent.heads.livekit.hold import CallerSpeech, ReplyHold
 from order_agent.heads.livekit.sentences import SentenceCutter
 from order_agent.heads.livekit.stt_chain import RecogniserChain
@@ -160,33 +161,47 @@ class JobAgent(Agent):
     def stt_node(self, audio: AsyncIterable[rtc.AudioFrame], model_settings: ModelSettings):
         """LiveKit's own node, plus two things that only apply when asked for. With a streaming recogniser (Deepgram,
         spec 013) its events pass through the chain that feeds CallerSpeech from them and reads their final text for
-        rupees; with Whisper alone (``local``) they pass untouched, Whisper feeds CallerSpeech itself. With
-        ``recording`` the audio and the final transcripts are saved on the way."""
-        recording = self._recording
+        rupees, and the audio is counted; with Whisper alone (``local``) they pass untouched, Whisper feeds
+        CallerSpeech itself. With a recording the audio and the final transcripts are saved on the way. Neither may
+        stop the agent hearing: an error in either is logged and the audio and events go on."""
         chain = getattr(self.session, "stt", None)
         chain = chain if isinstance(chain, RecogniserChain) else None
-        if recording is not None:
-            audio = self._saved(audio, recording)
-        events = Agent.default.stt_node(self, audio, model_settings)
-        if chain is None and recording is None:
-            return events
-        return self._heard(events, chain, recording)
+        if chain is None and self._recording is None:
+            return Agent.default.stt_node(self, audio, model_settings)
+        return self._heard(Agent.default.stt_node(self, self._tapped(audio, chain), model_settings), chain)
 
-    @staticmethod
-    async def _saved(audio: AsyncIterable[rtc.AudioFrame], recording: CallRecording) -> AsyncIterator[rtc.AudioFrame]:
+    async def _tapped(self, audio: AsyncIterable[rtc.AudioFrame], chain: RecogniserChain | None) -> AsyncIterator[rtc.AudioFrame]:
         async for frame in audio:
-            recording.push(frame)
+            if chain is not None:
+                chain.audio_sent(frame)
+            self._save(lambda recording: recording.push(frame))
             yield frame
 
-    async def _heard(self, events: AsyncIterable[stt.SpeechEvent | str], chain: RecogniserChain | None,
-                     recording: CallRecording | None) -> AsyncIterator[Any]:
+    def _save(self, action: Callable[[CallRecording], None]) -> None:
+        """Saving is off for the rest of the call after its first failure (a full disk must not make the agent deaf)."""
+        recording = self._recording
+        if recording is None:
+            return
+        try:
+            action(recording)
+        except Exception as exc:
+            logger.warning(f"Saving the call's audio failed ({type(exc).__name__}: {exc}); it is off for the rest of the call")
+            self._recording = None
+            with contextlib.suppress(Exception):
+                recording.close()
+
+    async def _heard(self, events: AsyncIterable[stt.SpeechEvent | str], chain: RecogniserChain | None) -> AsyncIterator[Any]:
         try:
             async for event in events:
                 if isinstance(event, stt.SpeechEvent):
                     if chain is not None:
-                        event = chain.heard(event)
-                    if recording is not None and event.type == stt.SpeechEventType.FINAL_TRANSCRIPT and event.alternatives:
-                        recording.note(chain.recogniser if chain is not None else "whisper", event.alternatives[0].text)
+                        try:
+                            event = chain.heard(event)
+                        except Exception:
+                            logger.exception("Reading a speech event failed; it is passed on as it is")
+                    if event.type == stt.SpeechEventType.FINAL_TRANSCRIPT and event.alternatives:
+                        who = chain.recogniser if chain is not None else "whisper"
+                        self._save(lambda recording: recording.note(who, event.alternatives[0].text))
                 yield event
         finally:
             if chain is not None:

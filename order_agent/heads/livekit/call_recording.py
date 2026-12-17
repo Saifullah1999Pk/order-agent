@@ -26,6 +26,7 @@ class CallRecording:
         self._resampler: rtc.AudioResampler | None = None
         self._resampler_rate = 0
         self._samples = 0
+        self._noted = False
         self._closed = False
 
     @property
@@ -66,12 +67,17 @@ class CallRecording:
         if self._closed or not text:
             return
         self._folder.mkdir(parents=True, exist_ok=True)
-        with (self._folder / f"{self.stem}.txt").open("a", encoding="utf-8") as f:
+        mode = "a" if self._noted else "w"  # a reused name starts a new file, like the WAV does
+        self._noted = True
+        with (self._folder / f"{self.stem}.txt").open(mode, encoding="utf-8") as f:
             f.write(f"{self.secs:6.1f} s\t{recogniser}\t{text}\n")
 
     def close(self) -> None:
         """Finishes the WAV (its header is written now); later frames are ignored."""
         self._closed = True
+        if self._wav is not None and self._resampler is not None:
+            for out in self._resampler.flush():  # the last few milliseconds
+                self._write(out.data)
         if self._wav is not None:
             self._wav.close()
             self._wav = None
