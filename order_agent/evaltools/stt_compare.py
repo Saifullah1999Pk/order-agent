@@ -185,6 +185,52 @@ def numbers_right(reference: Sequence[str], hypothesis: Sequence[str] | str) -> 
     return found, count
 
 
+_RUN_TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?|[a-z]+")
+_SCALE_WORDS = {"k", "hundred", "thousand", "lakh", "lakhs", "lac", "lacs", "million", "crore", "crores"}
+
+
+def number_runs(text: str) -> list[str]:
+    """The spoken numbers of a text, one string each: every digit group (with a following "k" or "lakh"), and every run
+    of number words ("six fifty", "one hundred and fifty"); "and" joins words only after a hundred or a thousand."""
+    tokens = _RUN_TOKEN.findall(text.lower().replace("-", " "))
+    runs: list[list[str]] = []
+    current: list[str] | None = None
+    for token in tokens:
+        in_digits = current is not None and current[0][0].isdigit()
+        if token[0].isdigit():
+            current = [token]
+            runs.append(current)
+        elif token in _SCALE_WORDS and in_digits:  # "2.5 k", "3 lakh"
+            current.append(token)
+        elif token in _NUMBER_WORDS or token in _SCALE_WORDS:
+            if current is None or in_digits:
+                current = []
+                runs.append(current)
+            current.append(token)
+        elif token == "and" and current and not in_digits and current[-1] in _SCALES:
+            current.append(token)
+        else:
+            current = None
+    return [" ".join(run[:-1] if run[-1] == "and" else run) for run in runs]
+
+
+def numbers_right_strict(reference: Sequence[str], hypothesis: str) -> tuple[int, int]:
+    """Like numbers_right, but each spoken number run of the hypothesis has one reading and is used up by the
+    reference number it matches: "one fifty" is 150 or 1, not both, and "six fifty and six fifty" is two prices."""
+    readings = [{format(a.normalize(), "f") for a in amounts_in(run)} for run in number_runs(hypothesis)]
+    found = count = 0
+    for token in reference:
+        if not _is_number(token):
+            continue
+        count += 1
+        for i, options in enumerate(readings):
+            if token in options:
+                del readings[i]
+                found += 1
+                break
+    return found, count
+
+
 def menu_phrases(names: Iterable[str]) -> list[list[str]]:
     """Menu names as token lists, sizes in brackets dropped, each once."""
     seen: dict[tuple[str, ...], None] = {}
@@ -241,19 +287,21 @@ class ClipScore:
     errors: int
     ref_words: int
     secs: float
+    numbers_strict: tuple[int, int] = (0, 0)
 
 
 def score_clip(clip: str, reference: str, hypothesis: str, phrases: Iterable[Sequence[str]], *, secs: float) -> ClipScore:
     ref, hyp = normalise(reference), normalise(hypothesis)
     errors, words = word_errors(ref, hyp)
     return ClipScore(clip, reference, hypothesis, numbers_right(ref, hypothesis), dish_names_right(ref, hyp, list(phrases)),
-                     errors, words, secs)
+                     errors, words, secs, numbers_right_strict(ref, hypothesis))
 
 
 @dataclass
 class Total:
     clips: int = 0
     numbers: tuple[int, int] = (0, 0)
+    numbers_strict: tuple[int, int] = (0, 0)
     dishes: tuple[int, int] = (0, 0)
     errors: int = 0
     ref_words: int = 0
@@ -273,6 +321,7 @@ def total(scores: Iterable[ClipScore]) -> Total:
     for s in scores:
         t.clips += 1
         t.numbers = (t.numbers[0] + s.numbers[0], t.numbers[1] + s.numbers[1])
+        t.numbers_strict = (t.numbers_strict[0] + s.numbers_strict[0], t.numbers_strict[1] + s.numbers_strict[1])
         t.dishes = (t.dishes[0] + s.dishes[0], t.dishes[1] + s.dishes[1])
         t.errors += s.errors
         t.ref_words += s.ref_words

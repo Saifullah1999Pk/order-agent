@@ -239,13 +239,42 @@ def _to_check(set_name: str, by_name: dict[str, list[sc.ClipScore]], unsure: lis
     return flagged
 
 
-async def _hear_all(open_gateway: GatewayOpener, sets: dict[str, list[Clip]]) -> dict[str, list[str]]:
-    """Every clip of every set through the gateway, in one event loop and one http context."""
-    heard: dict[str, list[str]] = {}
-    async with open_gateway() as hear:
+MAX_FAILURES_IN_A_ROW = 3  # then the gateway is left alone (credit refused, or it is down)
+
+
+def _why(error: BaseException) -> str:
+    return f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
+
+
+async def _hear_all(open_gateway: GatewayOpener, sets: dict[str, list[Clip]],
+                    out: Callable[[str], None]) -> tuple[dict[str, list[str | None]], dict[tuple[str, int], str]]:
+    """Every clip of every set through the gateway, in one event loop and one http context. A clip that fails is
+    reported and skipped; after MAX_FAILURES_IN_A_ROW the rest are not tried. Returns the texts (None: failed) and
+    the reasons by (set, clip number)."""
+    heard: dict[str, list[str | None]] = {name: [None] * len(clips) for name, clips in sets.items()}
+    errors: dict[tuple[str, int], str] = {}
+    try:
+        async with open_gateway() as hear:
+            streak = 0
+            for set_name, clips in sets.items():
+                for i, clip in enumerate(clips):
+                    if streak >= MAX_FAILURES_IN_A_ROW:
+                        errors[(set_name, i)] = f"not tried: {MAX_FAILURES_IN_A_ROW} failures in a row before it"
+                        continue
+                    try:
+                        heard[set_name][i] = heard_as_the_agent_reads(await hear(clip.samples))
+                        streak = 0
+                    except Exception as error:
+                        streak += 1
+                        errors[(set_name, i)] = _why(error)
+                        out(f"Deepgram failed on {set_name} {clip.name}: {errors[(set_name, i)]}")
+    except Exception as error:  # the gateway could not be opened at all
+        out(f"The gateway could not be used: {_why(error)}")
         for set_name, clips in sets.items():
-            heard[set_name] = [heard_as_the_agent_reads(await hear(c.samples)) for c in clips]
-    return heard
+            for i in range(len(clips)):
+                if heard[set_name][i] is None:
+                    errors.setdefault((set_name, i), _why(error))
+    return heard, errors
 
 
 def main(argv: list[str] | None = None, *, whisper: Callable[[np.ndarray], str] | None = None,
@@ -288,46 +317,70 @@ def main(argv: list[str] | None = None, *, whisper: Callable[[np.ndarray], str] 
     from order_agent.config import Settings
 
     whisper_model = Settings().whisper_model
-    heard: dict[str, dict[str, list[str]]] = {name: {} for name in sets}
+    heard: dict[str, dict[str, list[str | None]]] = {name: {} for name in sets}
+    failed: dict[tuple[str, int, str], str] = {}  # (set, clip number, recogniser) -> reason
     if sets and "whisper" in names:
         run_whisper = whisper or real_whisper(whisper_model, args.restaurant)
         for set_name, clips in sets.items():
-            heard[set_name]["whisper"] = [heard_as_the_agent_reads(run_whisper(c.samples)) for c in clips]
+            texts: list[str | None] = []
+            for i, clip in enumerate(clips):
+                try:
+                    texts.append(heard_as_the_agent_reads(run_whisper(clip.samples)))
+                except Exception as error:
+                    texts.append(None)
+                    failed[(set_name, i, "whisper")] = _why(error)
+                    out(f"Whisper failed on {set_name} {clip.name}: {_why(error)}")
+            heard[set_name]["whisper"] = texts
     if sets and "deepgram" in names:
         if gateway is None:
             from order_agent.config import load_settings
 
             gateway = real_gateway(settings or load_settings(), hint)
-        for set_name, texts in asyncio.run(_hear_all(gateway, sets)).items():
+        texts_by_set, errors = asyncio.run(_hear_all(gateway, sets, out))
+        for set_name, texts in texts_by_set.items():
             heard[set_name]["deepgram"] = texts
+        failed.update({(set_name, i, "deepgram"): reason for (set_name, i), reason in errors.items()})
 
-    results = {set_name: {name: [sc.score_clip(c.name, c.reference, text, phrases, secs=c.secs)
-                                 for c, text in zip(sets[set_name], texts, strict=True)]
-                          for name, texts in by_name.items()}
-               for set_name, by_name in heard.items()}
+    # a clip a recogniser failed on is left out for both, so the two are scored on the same clips
+    results: dict[str, dict[str, list[sc.ClipScore]]] = {}
+    for set_name, by_name in heard.items():
+        kept = [i for i in range(len(sets[set_name])) if all(texts[i] is not None for texts in by_name.values())]
+        results[set_name] = {name: [sc.score_clip(sets[set_name][i].name, sets[set_name][i].reference, texts[i],
+                                                  phrases, secs=sets[set_name][i].secs) for i in kept]
+                             for name, texts in by_name.items()}
 
     when = today or date.today().isoformat()
     report = [f"# Speech recognition comparison {when}", "", f"Whisper model: {whisper_model}.", "", SEEDED_NOTE, ""]
     summary = []
     for set_name, by_name in results.items():
-        report += [f"## {set_name}", "", "| recogniser | clips | numbers right | dish names right | WER | gateway minutes |",
-                   "|---|---|---|---|---|---|"]
+        report += [f"## {set_name}", "", "| recogniser | clips | numbers right | numbers right (strict) | dish names right | WER "
+                   "| gateway minutes |", "|---|---|---|---|---|---|---|"]
         for name, scores in by_name.items():
             t = sc.total(scores)
             used = f"{minutes[set_name]:.2f}" if name == "deepgram" else "0"
-            row = f"| {name} | {t.clips} | {_rate(t.numbers)} | {_rate(t.dishes)} | {t.wer_text()} | {used} |"
+            row = f"| {name} | {t.clips} | {_rate(t.numbers)} | {_rate(t.numbers_strict)} | {_rate(t.dishes)} | {t.wer_text()} | {used} |"
             report.append(row)
             summary.append(f"{set_name:12} {row}")
         report.append("")
     unsure = _unsure_ids(root)
-    flagged = sorted(line for set_name, by_name in results.items() for line in _to_check(set_name, by_name, unsure))
+    flagged = sorted(item for set_name, by_name in results.items() if by_name and any(by_name.values())
+                     for item in _to_check(set_name, by_name, unsure))
     if results:
         report += ["## Clips to check by ear", "",
                    "References Saif is unsure of, and clips where the recognisers differ (numbers and dish names first). "
                    "Listen and say what was said.", ""]
         report += [line for _, line in flagged] or ["None."]
         report.append("")
-        summary.append(f"{len(flagged)} clips to check by ear")
+        by_rank = [sum(1 for r, _ in flagged if r == rank) for rank in (0, 1, 2)]
+        summary.append(f"{len(flagged)} clips to check by ear ({by_rank[0]} numbers or dish names, "
+                       f"{by_rank[1]} unsure references, {by_rank[2]} wording)")
+    if failed:
+        names_of = {name: [c.name for c in clips] for name, clips in sets.items()}
+        report += ["## Failed clips", "", "Left out of the scores of both recognisers.", ""]
+        report += [f"- {set_name} {names_of[set_name][i]} ({who}): {reason}"
+                   for (set_name, i, who), reason in sorted(failed.items())]
+        report.append("")
+        summary.append(f"{len(failed)} clip failures, listed in the report")
     if args.logs is not None:
         turns = [t for f in _log_files(args.logs) for t in sc.parse_log(f.read_text(encoding="utf-8", errors="replace").splitlines())]
         report += ["## Delays", "", "| recogniser | turns | median STT | median reply |", "|---|---|---|---|"]
