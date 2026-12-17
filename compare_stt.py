@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import re
 import wave
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -38,6 +40,11 @@ TAIL_SECS = 0.5  # silence after a clip, so the gateway ends the sentence
 SETS = ("browser", "phone", "robot", "robot-phone", "calls")
 GATEWAY_TIMEOUT_SECS = 60.0
 NAMES = ("whisper", "deepgram")
+BILLING_PAD_SECS = 1.0  # per clip, in the printed estimate only: a connection may be billed in whole seconds
+SEEDED_NOTE = ("The browser and phone references were drafted from Whisper's own transcripts (recordings/reference/, "
+               "see UNSURE.md) and are final only after the clips listed below have been checked by ear. "
+               "The robot sets' references are the script text. Whisper's prompt and Deepgram's key terms come from "
+               "one restaurant; dish names are scored from every restaurant's menu.")
 
 
 @dataclass
@@ -161,22 +168,34 @@ def _hint(restaurant: str) -> tuple[str, list[str]]:
     return stt_hint(brief, names.get(restaurant, every)), every
 
 
-def real_whisper(root: Path, restaurant: str) -> Callable[[np.ndarray], str]:
-    from order_agent.config import Settings
+def real_whisper(model_name: str, restaurant: str) -> Callable[[np.ndarray], str]:
     from order_agent.heads.livekit.local_stt import WhisperSTT, load_whisper_model
 
     hint, _ = _hint(restaurant)
-    heard = WhisperSTT(model=load_whisper_model(Settings().whisper_model), hint=hint)
+    heard = WhisperSTT(model=load_whisper_model(model_name), hint=hint)
     return lambda samples: asyncio.run(heard._heard(samples))
 
 
-def real_gateway(root: Path, restaurant: str) -> Callable[[np.ndarray], Awaitable[str]]:
-    from order_agent.config import load_settings
+GatewayOpener = Callable[[], contextlib.AbstractAsyncContextManager[Callable[[np.ndarray], Awaitable[str]]]]
+
+
+def real_gateway(settings, hint: str) -> GatewayOpener:
+    """Opens the gateway for a whole run: inside LiveKit's http context (the gateway STT takes its http session from it,
+    and one context serves every clip, so they all run in one event loop), as ``async with opener() as hear``."""
+    from livekit.agents import utils
+
     from order_agent.heads.livekit.session_factory import gateway_stt
 
-    hint, _ = _hint(restaurant)
-    gateway = gateway_stt(load_settings(), hint)
-    return lambda samples: stream_through(gateway, samples)
+    @contextlib.asynccontextmanager
+    async def open_gateway() -> AsyncIterator[Callable[[np.ndarray], Awaitable[str]]]:
+        async with utils.http_context.open():
+            gateway = gateway_stt(settings, hint)
+            try:
+                yield lambda samples: stream_through(gateway, samples)
+            finally:
+                await gateway.aclose()
+
+    return open_gateway
 
 
 # --- the report
@@ -193,8 +212,44 @@ def _log_files(paths: list[str]) -> list[Path]:
     return files
 
 
+def _unsure_ids(root: Path) -> list[str]:
+    """Clip numbers named in recordings/reference/UNSURE.md: references drafted by guesswork."""
+    path = root / "recordings" / "reference" / "UNSURE.md"
+    return re.findall(r"(?:\d{8}-)?\d{6}-\d{3}", path.read_text(encoding="utf-8")) if path.is_file() else []
+
+
+def _to_check(set_name: str, by_name: dict[str, list[sc.ClipScore]], unsure: list[str]) -> list[tuple[int, str]]:
+    """The clips Saif is asked to listen to, as (rank, line): numbers or dish names the two heard differently, then
+    references that are guesses, then any other difference in words."""
+    flagged = []
+    names = list(by_name)
+    for i, first in enumerate(by_name[names[0]]):
+        scores = {n: by_name[n][i] for n in names}
+        why = []
+        if len(names) == 2 and sc.disagree(scores[names[0]], scores[names[1]]):
+            why.append((0, "number or dish name differs"))
+        if any(u in first.clip for u in unsure):
+            why.append((1, "reference not confirmed"))
+        if len(names) == 2 and not why and sc.normalise(scores[names[0]].hypothesis) != sc.normalise(scores[names[1]].hypothesis):
+            why.append((2, "wording differs"))
+        if why:
+            texts = "; ".join(f"{n} {scores[n].hypothesis!r}" for n in names)
+            flagged.append((min(r for r, _ in why),
+                            f"- {set_name} {first.clip} ({', '.join(w for _, w in why)}): reference {first.reference!r}; {texts}"))
+    return flagged
+
+
+async def _hear_all(open_gateway: GatewayOpener, sets: dict[str, list[Clip]]) -> dict[str, list[str]]:
+    """Every clip of every set through the gateway, in one event loop and one http context."""
+    heard: dict[str, list[str]] = {}
+    async with open_gateway() as hear:
+        for set_name, clips in sets.items():
+            heard[set_name] = [heard_as_the_agent_reads(await hear(c.samples)) for c in clips]
+    return heard
+
+
 def main(argv: list[str] | None = None, *, whisper: Callable[[np.ndarray], str] | None = None,
-         gateway: Callable[[np.ndarray], Awaitable[str]] | None = None, out: Callable[[str], None] = print,
+         gateway: GatewayOpener | None = None, settings=None, out: Callable[[str], None] = print,
          today: str | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compare Whisper and Deepgram on the same audio.")
     parser.add_argument("--set", default=None, help=f"comma list of {', '.join(SETS)} (default: all but calls)")
@@ -219,33 +274,40 @@ def main(argv: list[str] | None = None, *, whisper: Callable[[np.ndarray], str] 
             out(f"The {name} set has no clips (a clip needs its reference text).")
     sets = {name: clips for name, clips in sets.items() if clips}
 
-    minutes = {name: sum(c.secs + TAIL_SECS for c in clips) / 60 for name, clips in sets.items()}
+    # what the gateway may bill: the clip, the silence after it, and a margin per connection
+    minutes = {name: sum(c.secs + TAIL_SECS + BILLING_PAD_SECS for c in clips) / 60 for name, clips in sets.items()}
     if "deepgram" in names and sets:
-        out(f"This will send {sum(minutes.values()):.1f} minutes of audio to the LiveKit gateway (Deepgram): "
+        out(f"This will send up to {sum(minutes.values()):.1f} minutes of audio to the LiveKit gateway (Deepgram): "
             + ", ".join(f"{n} {m:.2f}" for n, m in minutes.items()) + ".")
         if not args.yes:
             out("Nothing was sent. Run again with --yes to go ahead (it counts toward the free credit).")
             return 2
 
-    hint_names = _hint(args.restaurant)[1] if sets else []
+    hint, hint_names = _hint(args.restaurant) if sets else ("", [])
     phrases = sc.menu_phrases(hint_names)
-    recognisers: dict[str, Callable[[np.ndarray], str]] = {}
-    if sets and "whisper" in names:
-        run_whisper = whisper or real_whisper(root, args.restaurant)
-        recognisers["whisper"] = lambda samples: heard_as_the_agent_reads(run_whisper(samples))
-    if sets and "deepgram" in names:
-        run_gateway = gateway or real_gateway(root, args.restaurant)
-        recognisers["deepgram"] = lambda samples: heard_as_the_agent_reads(asyncio.run(run_gateway(samples)))
+    from order_agent.config import Settings
 
-    results: dict[str, dict[str, list[sc.ClipScore]]] = {}
-    for set_name, clips in sets.items():
-        results[set_name] = {}
-        for name, hear in recognisers.items():
-            results[set_name][name] = [sc.score_clip(c.name, c.reference, hear(c.samples), phrases, secs=c.secs)
-                                       for c in clips]
+    whisper_model = Settings().whisper_model
+    heard: dict[str, dict[str, list[str]]] = {name: {} for name in sets}
+    if sets and "whisper" in names:
+        run_whisper = whisper or real_whisper(whisper_model, args.restaurant)
+        for set_name, clips in sets.items():
+            heard[set_name]["whisper"] = [heard_as_the_agent_reads(run_whisper(c.samples)) for c in clips]
+    if sets and "deepgram" in names:
+        if gateway is None:
+            from order_agent.config import load_settings
+
+            gateway = real_gateway(settings or load_settings(), hint)
+        for set_name, texts in asyncio.run(_hear_all(gateway, sets)).items():
+            heard[set_name]["deepgram"] = texts
+
+    results = {set_name: {name: [sc.score_clip(c.name, c.reference, text, phrases, secs=c.secs)
+                                 for c, text in zip(sets[set_name], texts, strict=True)]
+                          for name, texts in by_name.items()}
+               for set_name, by_name in heard.items()}
 
     when = today or date.today().isoformat()
-    report = [f"# Speech recognition comparison {when}", ""]
+    report = [f"# Speech recognition comparison {when}", "", f"Whisper model: {whisper_model}.", "", SEEDED_NOTE, ""]
     summary = []
     for set_name, by_name in results.items():
         report += [f"## {set_name}", "", "| recogniser | clips | numbers right | dish names right | WER | gateway minutes |",
@@ -253,22 +315,19 @@ def main(argv: list[str] | None = None, *, whisper: Callable[[np.ndarray], str] 
         for name, scores in by_name.items():
             t = sc.total(scores)
             used = f"{minutes[set_name]:.2f}" if name == "deepgram" else "0"
-            row = f"| {name} | {t.clips} | {_rate(t.numbers)} | {_rate(t.dishes)} | {t.wer:.1%} | {used} |"
+            row = f"| {name} | {t.clips} | {_rate(t.numbers)} | {_rate(t.dishes)} | {t.wer_text()} | {used} |"
             report.append(row)
             summary.append(f"{set_name:12} {row}")
         report.append("")
-    flagged = []
-    for set_name, by_name in results.items():
-        if len(by_name) == 2:
-            for a, b in zip(by_name["whisper"], by_name["deepgram"], strict=True):
-                if sc.disagree(a, b):
-                    flagged.append(f"- {set_name} {a.clip}: reference {a.reference!r}; whisper {a.hypothesis!r}; "
-                                   f"deepgram {b.hypothesis!r}")
-    if len(recognisers) == 2:
-        report += ["## Clips where the recognisers disagree", "",
-                   "On a number or a dish name. Listen to these and say which is right.", ""]
-        report += flagged or ["None."]
+    unsure = _unsure_ids(root)
+    flagged = sorted(line for set_name, by_name in results.items() for line in _to_check(set_name, by_name, unsure))
+    if results:
+        report += ["## Clips to check by ear", "",
+                   "References Saif is unsure of, and clips where the recognisers differ (numbers and dish names first). "
+                   "Listen and say what was said.", ""]
+        report += [line for _, line in flagged] or ["None."]
         report.append("")
+        summary.append(f"{len(flagged)} clips to check by ear")
     if args.logs is not None:
         turns = [t for f in _log_files(args.logs) for t in sc.parse_log(f.read_text(encoding="utf-8", errors="replace").splitlines())]
         report += ["## Delays", "", "| recogniser | turns | median STT | median reply |", "|---|---|---|---|"]

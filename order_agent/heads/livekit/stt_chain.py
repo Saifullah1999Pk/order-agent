@@ -66,7 +66,7 @@ class RecogniserChain(stt.FallbackAdapter):
     def audio_sent(self, frame: Any) -> None:
         """A frame of the caller's audio went on to the recognisers (the agent's stt_node calls this for each). It counts
         while the gateway hears it: the call is on Deepgram, or a recovery stream to it is open (never after a refusal)."""
-        if not self._moved or self._recovering():
+        if self._status[0].available or self._recovering():  # the gateway's own status: a new stream after a move is right
             self.gateway_secs += frame.duration
 
     def _recovering(self) -> bool:

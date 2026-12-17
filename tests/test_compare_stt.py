@@ -1,6 +1,7 @@
 """spec 013 T009: compare_stt.py with a fake gateway and a fake Whisper (no network, no model)."""
 
 import asyncio
+import contextlib
 import wave
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,9 +38,16 @@ class Fakes:
     def whisper(self, samples) -> str:
         return self.whisper_says[_level(samples)]
 
-    async def gateway(self, samples) -> str:
+    async def _hear(self, samples) -> str:
         self.gateway_uses += 1
         return self.gateway_says[_level(samples)]
+
+    def open_gateway(self):
+        @contextlib.asynccontextmanager
+        async def opened():
+            yield self._hear
+
+        return opened()
 
 
 @pytest.fixture
@@ -62,7 +70,7 @@ FAKES = dict(whisper={1: "chicken tikka for 650", 2: "the fee is 250"},
 def _run(root, *argv, fakes=None):
     fakes = fakes or Fakes(**FAKES)
     lines: list[str] = []
-    code = compare_stt.main(["--root", str(root), *argv], whisper=fakes.whisper, gateway=fakes.gateway,
+    code = compare_stt.main(["--root", str(root), *argv], whisper=fakes.whisper, gateway=fakes.open_gateway,
                             out=lines.append, today="2026-12-18")
     return code, "\n".join(lines), fakes
 
@@ -70,7 +78,7 @@ def _run(root, *argv, fakes=None):
 def test_without_yes_it_says_the_minutes_and_stops_before_the_gateway(root):
     code, out, fakes = _run(root, "--set", "browser")
     assert code == 2 and fakes.gateway_uses == 0
-    assert "0.1 minutes" in out and "--yes" in out  # 4.0 s: 3 s of clips plus 0.5 s of silence after each
+    assert "0.1 minutes" in out and "--yes" in out  # 6.0 s: 3 s of clips plus 1.5 s per clip of silence and margin
     assert not (root / "evals" / "results").exists()
 
 
@@ -78,7 +86,7 @@ def test_only_whisper_needs_no_yes_and_uses_no_gateway(root):
     code, out, fakes = _run(root, "--set", "browser", "--only", "whisper")
     assert code == 0 and fakes.gateway_uses == 0
     report = (root / "evals" / "results" / "stt-2026-12-18.md").read_text(encoding="utf-8")
-    assert "browser" in report and "whisper" in report and "deepgram" not in report.lower()
+    assert "browser" in report and "whisper" in report and "| deepgram |" not in report
     # hand check: numbers 650 and 150 in the reference, Whisper heard 650 and 250: 1/2; dish: chicken tikka 1/1
     assert "| whisper | 2 | 1/2 | 1/1 |" in report
 
@@ -89,12 +97,13 @@ def test_both_recognisers_with_yes_score_list_disagreements_and_count_minutes(ro
     report = (root / "evals" / "results" / "stt-2026-12-18.md").read_text(encoding="utf-8")
     assert "| whisper | 2 | 1/2 | 1/1 |" in report
     assert "| deepgram | 2 | 2/2 | 1/1 |" in report
-    assert "| 0.07 |" in report  # gateway minutes: 3.0 s of clips and 0.5 s of silence after each is 4.0 s
+    assert "| 0.10 |" in report  # gateway minutes: 3.0 s of clips, 0.5 s of silence and 1 s of billing margin each is 6.0 s
     # the clip where they differ on a number, with both texts and the reference
-    assert "## Clips where the recognisers disagree" in report
-    assert "b: reference 'the fee is 150'" in report and "whisper 'the fee is 250'" in report
+    assert "## Clips to check by ear" in report
+    assert "browser b (number or dish name differs): reference 'the fee is 150'" in report
+    assert "whisper 'the fee is 250'" in report
     assert "deepgram 'the fee is 150'" in report
-    assert "a: reference" not in report  # they agree on the other clip
+    assert "- browser a " not in report  # they agree on the other clip
     assert "browser" in out and "deepgram" in out  # a short summary is printed
 
 
@@ -185,3 +194,81 @@ async def test_amounts_in_dollars_are_read_as_rupees():
     gateway = SimpleNamespace(stream=lambda: _FakeStream(["The fee is $1.50."]))
     assert compare_stt.heard_as_the_agent_reads(await compare_stt.stream_through(gateway, np.zeros(1600, np.float32))) \
         == "The fee is 150."
+
+
+# --- review I2: what Saif is asked to check, and what the report says about the references
+
+
+def _lines_to_check(report: str) -> list[str]:
+    part = report.split("## Clips to check by ear")[1].split("\n## ")[0]
+    return [line for line in part.splitlines() if line.startswith("- ")]
+
+
+def test_the_check_list_has_unsure_clips_and_any_word_difference_numbers_and_dishes_first(root):
+    _wav(root / "recordings" / "20261206-191849-002.wav", 0.3)
+    _wav(root / "recordings" / "20261206-191957-010.wav", 0.4)
+    _wav(root / "recordings" / "20261206-192015-013.wav", 0.5)
+    ref = root / "recordings" / "reference"
+    for name, text in (("20261206-191849-002", "no minimum order"), ("20261206-191957-010", "see you soon"),
+                       ("20261206-192015-013", "it is 40 minutes")):
+        (ref / f"{name}.txt").write_text(text, encoding="utf-8")
+    (ref / "UNSURE.md").write_text("Drafts to confirm: 191849-002 (wording), 192015-013 (40-40)", encoding="utf-8")
+    fakes = Fakes(whisper={1: "chicken tikka for 650", 2: "the fee is 250", 3: "no minimum order",
+                           4: "see you soon", 5: "it is 40 minutes"},
+                  gateway={1: "chicken tikka for 650", 2: "the fee is 150", 3: "no minimum order",
+                           4: "see you shortly", 5: "it is 40 minutes"})
+    code, out, _ = _run(root, "--set", "browser", "--yes", fakes=fakes)
+    report = (root / "evals" / "results" / "stt-2026-12-18.md").read_text(encoding="utf-8")
+    lines = _lines_to_check(report)
+    assert [line.split(":")[0] for line in lines] == [
+        "- browser b (number or dish name differs)",  # first: a number the two heard differently
+        "- browser 20261206-191849-002 (reference not confirmed)",  # then the references Saif is unsure of
+        "- browser 20261206-192015-013 (reference not confirmed)",
+        "- browser 20261206-191957-010 (wording differs)"]  # then any other word
+    assert "chicken tikka" not in " ".join(lines)  # agreement on a confirmed reference: not listed
+
+
+def test_the_report_says_the_references_are_drafts_from_whispers_text_and_names_the_model(root):
+    _run(root, "--set", "browser", "--only", "whisper")
+    report = (root / "evals" / "results" / "stt-2026-12-18.md").read_text(encoding="utf-8")
+    assert "drafted from Whisper's own transcripts" in report and "final only after" in report
+    assert "Whisper model: small" in report
+
+
+def test_a_set_of_silent_clips_shows_no_error_rate(tmp_path):
+    _wav(tmp_path / "recordings" / "quiet.wav", 0.1)
+    (tmp_path / "recordings" / "reference").mkdir()
+    (tmp_path / "recordings" / "reference" / "quiet.txt").write_text("", encoding="utf-8")
+    fakes = Fakes(whisper={1: "hello there"}, gateway={})
+    code, out, _ = _run(tmp_path, "--set", "browser", "--only", "whisper", fakes=fakes)
+    report = (tmp_path / "evals" / "results" / "stt-2026-12-18.md").read_text(encoding="utf-8")
+    assert "n/a (2 words heard)" in report
+
+
+# --- review C1: the real gateway path runs inside LiveKit's http context, in one event loop
+
+
+async def test_the_real_gateway_stt_finds_its_http_session_and_serves_every_clip_in_one_loop(monkeypatch):
+    """Without an open http context LiveKit's gateway STT raises "Attempted to use an http session outside of a job
+    context" before any connection. Here the connection itself is the marker: nothing reaches the network."""
+    import aiohttp
+
+    from order_agent.config import Settings
+
+    class Reached(Exception):
+        pass
+
+    sessions = []
+
+    def ws_connect(self, *args, **kwargs):
+        sessions.append(self)
+        raise Reached()
+
+    monkeypatch.setattr(aiohttp.ClientSession, "ws_connect", ws_connect)
+    settings = Settings(livekit_url="wss://x.livekit.cloud", livekit_api_key="key", livekit_api_secret="s" * 32)
+    async with compare_stt.real_gateway(settings, "Restaurant order: naan.")() as hear:
+        for _ in range(2):  # two clips: the same session, the same loop
+            with pytest.raises(Exception) as caught:
+                await hear(np.zeros(3200, np.float32))
+            assert "outside of a job context" not in str(caught.value)
+    assert len(sessions) >= 2 and sessions[0] is sessions[1]

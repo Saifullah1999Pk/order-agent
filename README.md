@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 2838 passing |
+| Unit tests | 2852 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -195,7 +195,7 @@ The LiveKit agent hears the caller with local Whisper by default (`ORDER_AGENT_S
 
 **Minutes used.** At the end of each `deepgram` call the log has one line, such as `Deepgram used 74.2 s of audio (gateway)`: the seconds of caller audio the agent passed on during the call, silence included. It can only be too high, never too low. Add these up to see how much of the free credit is gone.
 
-**Comparing Whisper and Deepgram.** `compare_stt.py` scores both on the same audio: `--set browser` (the recordings with their reference text), `phone` (the same at phone quality), `robot` and `robot-phone` (the robot phone's voices) and `calls` (`--calls <folder>` of saved call audio with `<call>.reference.txt`). It prints the minutes of audio it would send to the gateway and stops unless you add `--yes`; `--only whisper` uses no gateway. It writes `evals/results/stt-<date>.md` (git-ignored) with, per set and recogniser, numbers right, dish names right, word error rate and gateway minutes, then the clips where they disagree, to check by ear. `--logs <files or folders>` adds the median recognition and reply delays per recogniser from call logs.
+**Comparing Whisper and Deepgram.** `compare_stt.py` scores both on the same audio: `--set browser` (the recordings with their reference text), `phone` (the same at phone quality), `robot` and `robot-phone` (the robot phone's voices) and `calls` (`--calls <folder>` of saved call audio with `<call>.reference.txt`). It prints the minutes of audio it would send to the gateway and stops unless you add `--yes`; `--only whisper` uses no gateway. It writes `evals/results/stt-<date>.md` (git-ignored) with, per set and recogniser, numbers right, dish names right, word error rate and gateway minutes, then the clips to check by ear: references marked unsure in `recordings/reference/UNSURE.md` and every clip where the two heard different words (numbers and dish names first). The browser and phone references were drafted from Whisper's own text, so they are final only after that check. Numbers are scored the way the agent reads them ("one fifty" is 150), and the printed gateway minutes include a margin. `--logs <files or folders>` adds the median recognition and reply delays per recogniser from call logs.
 
 ### Restaurants
 

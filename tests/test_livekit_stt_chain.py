@@ -523,3 +523,16 @@ def test_the_wav_is_closed_even_when_the_last_write_fails(tmp_path):
 def _frame_at(rate, secs=0.1):
     data = np.full(int(rate * secs), 1000, np.int16)
     return rtc.AudioFrame(data=data.tobytes(), sample_rate=rate, num_channels=1, samples_per_channel=len(data))
+
+
+async def test_seconds_are_not_counted_for_a_new_stream_while_the_gateway_is_unavailable():
+    """Review S1: after a stream ends the move is forgotten, but a new stream starts on Whisper if the gateway is down."""
+    from livekit.agents import APIConnectionError
+
+    chain = _chain(FakeGateway(fail=APIConnectionError("credit used up", retryable=False)), ("Hi.", 0.0))
+    reader = _Reader(chain)
+    await asyncio.sleep(0.4)
+    chain.stream_ended()
+    await reader.close()
+    chain.audio_sent(_frame(secs=1.0))
+    assert chain.gateway_secs == 0.0
