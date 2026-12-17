@@ -184,3 +184,44 @@ def test_median_delays_per_recogniser():
 
 def test_a_log_without_turns_gives_nothing():
     assert sc.parse_log(["nothing here"]) == [] and sc.median_delays([]) == {}
+
+
+# --- review I1: numbers are read as the agent reads them, so a recogniser that writes words is not marked down
+
+
+@pytest.mark.parametrize("heard", ["The fee is one fifty.", "one hundred and fifty", "150.00 rupees", "1,50 or 150"])
+def test_a_number_said_in_words_or_with_decimals_is_the_same_amount(heard):
+    assert sc.numbers_right(sc.normalise("the fee is 150"), heard) == (1, 1)
+
+
+def test_one_fifty_fourteen_fifty_and_a_hundred():
+    assert sc.numbers_right(["150"], "one fifty") == (1, 1)
+    assert sc.numbers_right(["1450"], "fourteen fifty") == (1, 1)
+    assert sc.numbers_right(["100"], "a hundred rupees") == (1, 1)
+    assert sc.numbers_right(["1000"], "thousand") == (1, 1)
+    assert sc.numbers_right(["2500"], "2.5k") == (1, 1)
+    assert sc.numbers_right(["650"], "six fifty") == (1, 1)  # the agent reads it as 650 too
+
+
+def test_a_wrong_number_is_still_wrong_and_an_amount_counts_once():
+    assert sc.numbers_right(["150"], "one forty") == (0, 1)
+    assert sc.numbers_right(["150", "150"], "one fifty") == (1, 2)
+    assert sc.numbers_right(["150", "150"], "150 and 150") == (2, 2)
+
+
+def test_score_clip_reads_numbers_as_amounts():
+    clip = sc.score_clip("c", "the fee is 650 rupees", "the fee is six fifty rupees", [], secs=1)
+    assert clip.numbers == (1, 1)
+
+
+def test_a_dish_that_contains_another_counts_once():
+    phrases = sc.menu_phrases(["chicken tikka", "chicken tikka masala"])
+    ref = sc.normalise("one chicken tikka masala")
+    assert sc.dish_names_right(ref, sc.normalise("one chicken tikka masala"), phrases) == (1, 1)
+    assert sc.dish_names_right(ref, sc.normalise("one chicken tikka"), phrases) == (0, 1)
+
+
+def test_a_set_with_no_reference_words_has_no_error_rate_but_counts_inserted_words():
+    t = sc.total([sc.score_clip("a", "", "hello there", [], secs=1)])
+    assert t.ref_words == 0 and t.errors == 2 and t.wer_text() == "n/a (2 words heard)"
+    assert sc.total([sc.score_clip("a", "one two", "one", [], secs=1)]).wer_text() == "50.0%"

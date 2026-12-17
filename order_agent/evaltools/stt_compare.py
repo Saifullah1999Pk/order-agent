@@ -21,6 +21,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from order_agent.model.spoken_numbers import amounts_in
+
 # --- phone quality
 
 _BIAS = 0x84
@@ -114,6 +116,8 @@ def _read_number(words: list[str], start: int) -> tuple[int, int]:
             continue
         if word not in _NUMBER_WORDS or (i > start and not _joins(total, cur, word)):
             break
+        if i == start and word in _SCALES:  # "a hundred", "thousand": one of them
+            cur = 1
         if word == "hundred":
             cur *= 100
         elif word == "thousand":
@@ -126,11 +130,15 @@ def _read_number(words: list[str], start: int) -> tuple[int, int]:
 
 def normalise(text: str) -> list[str]:
     """Comparable tokens: lower case, no punctuation, digits for numbers, "Rs"/"rupees" dropped."""
-    words = [w.replace(",", "") if w[0].isdigit() else w for w in _TOKEN.findall(text.lower().replace("-", " "))]
+    words = [re.sub(r"\.0+$", "", w.replace(",", "")) if w[0].isdigit() else w
+             for w in _TOKEN.findall(text.lower().replace("-", " "))]
     out: list[str] = []
     i = 0
     while i < len(words):
         word = words[i]
+        if word == "a" and i + 1 < len(words) and words[i + 1] in _SCALES:  # "a hundred" is 100
+            i += 1
+            continue
         if word in _DROPPED:
             i += 1
         elif word in _NUMBER_WORDS:
@@ -149,19 +157,31 @@ def _is_number(token: str) -> bool:
     return token[0].isdigit()
 
 
-def numbers_right(reference: Sequence[str], hypothesis: Sequence[str]) -> tuple[int, int]:
-    """(numbers of the reference the hypothesis has, numbers in the reference), each counted as often as said."""
+def numbers_right(reference: Sequence[str], hypothesis: Sequence[str] | str) -> tuple[int, int]:
+    """(numbers of the reference the hypothesis has, numbers in the reference), each counted as often as said.
+
+    A number counts as heard when the hypothesis has it as a digit token, or when the agent's own reader
+    (model/spoken_numbers.amounts_in) finds that amount in it: "one fifty", "a hundred", "1450.00" and "2.5k" read the
+    same whichever recogniser wrote them. Given text, the hypothesis is read as it is; given tokens, joined."""
+    text = hypothesis if isinstance(hypothesis, str) else " ".join(hypothesis)
     heard: dict[str, int] = {}
-    for token in hypothesis:
+    for token in normalise(text):
         if _is_number(token):
             heard[token] = heard.get(token, 0) + 1
+    meant = {format(a.normalize(), "f") for a in amounts_in(text)}  # plain digits: 150, not 1.5E+2
+    used: set[str] = set()
     found = count = 0
     for token in reference:
-        if _is_number(token):
-            count += 1
-            if heard.get(token, 0) > 0:
-                heard[token] -= 1
-                found += 1
+        if not _is_number(token):
+            continue
+        count += 1
+        if heard.get(token, 0) > 0:
+            heard[token] -= 1
+            used.add(token)
+            found += 1
+        elif token in meant and token not in used:
+            used.add(token)
+            found += 1
     return found, count
 
 
@@ -175,18 +195,28 @@ def menu_phrases(names: Iterable[str]) -> list[list[str]]:
     return [list(t) for t in seen]
 
 
-def _count(tokens: Sequence[str], phrase: Sequence[str]) -> int:
-    n = len(phrase)
-    return sum(1 for i in range(len(tokens) - n + 1) if list(tokens[i:i + n]) == list(phrase))
+def _consume(tokens: Sequence[str], phrase: Sequence[str], taken: list[bool]) -> int:
+    """How many times the phrase occurs in tokens on tokens not yet taken; those are taken."""
+    n, hits, i = len(phrase), 0, 0
+    while i <= len(tokens) - n:
+        if list(tokens[i:i + n]) == list(phrase) and not any(taken[i:i + n]):
+            taken[i:i + n] = [True] * n
+            hits += 1
+            i += n
+        else:
+            i += 1
+    return hits
 
 
 def dish_names_right(reference: Sequence[str], hypothesis: Sequence[str], phrases: Iterable[Sequence[str]]) -> tuple[int, int]:
-    """(dish names of the reference the hypothesis has, dish names in the reference), as often as said."""
+    """(dish names of the reference the hypothesis has, dish names in the reference), as often as said. The longest
+    names go first and use up their words, so "chicken tikka masala" is one dish, not also "chicken tikka"."""
+    ref_taken, hyp_taken = [False] * len(reference), [False] * len(hypothesis)
     found = count = 0
-    for phrase in phrases:
-        said = _count(reference, phrase)
+    for phrase in sorted(phrases, key=len, reverse=True):
+        said = _consume(reference, phrase, ref_taken)
         count += said
-        found += min(said, _count(hypothesis, phrase))
+        found += min(said, _consume(hypothesis, phrase, hyp_taken))
     return found, count
 
 
@@ -216,7 +246,7 @@ class ClipScore:
 def score_clip(clip: str, reference: str, hypothesis: str, phrases: Iterable[Sequence[str]], *, secs: float) -> ClipScore:
     ref, hyp = normalise(reference), normalise(hypothesis)
     errors, words = word_errors(ref, hyp)
-    return ClipScore(clip, reference, hypothesis, numbers_right(ref, hyp), dish_names_right(ref, hyp, list(phrases)),
+    return ClipScore(clip, reference, hypothesis, numbers_right(ref, hypothesis), dish_names_right(ref, hyp, list(phrases)),
                      errors, words, secs)
 
 
@@ -232,6 +262,10 @@ class Total:
     @property
     def wer(self) -> float:
         return self.errors / self.ref_words if self.ref_words else 0.0
+
+    def wer_text(self) -> str:
+        """The error rate as shown; with no reference words (silent clips) none, and the words heard instead."""
+        return f"{self.wer:.1%}" if self.ref_words else f"n/a ({self.errors} words heard)"
 
 
 def total(scores: Iterable[ClipScore]) -> Total:
