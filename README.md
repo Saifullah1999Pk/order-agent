@@ -123,6 +123,7 @@ Copy `phones.example.yaml` to `phones.yaml` and edit it; only phones in that fil
 | `ORDER_AGENT_PHONE_ATTEMPTS`, `ORDER_AGENT_PHONE_RETRY_SECS`, `ORDER_AGENT_PHONE_RING_SECS` | Attempts (default 3, never more), seconds between them (30) and seconds of ringing (30) |
 | `ORDER_AGENT_SIP_HOST`, `ORDER_AGENT_SIP_USER`, `ORDER_AGENT_SIP_PASSWORD` | A phone company's SIP trunk, only for `tel:` numbers. **This costs money**; it is untested |
 | `ORDER_AGENT_SIP_FROM` | The caller name or number the phone shows |
+| `ORDER_AGENT_SIP_ENCRYPTION` | Encrypted call audio: `allow` (default; offered, for phone apps that insist on it), `off` or `require` |
 | `ORDER_AGENT_LIVEKIT_NAME` | The agent's name on LiveKit, default `order-agent`. A test agent and its web app use another one, so test calls never reach the live agent |
 
 **Customers can phone the help line.** They dial the line's name at the LiveKit project's SIP address with its user name and password; a SIP phone app does. The agent greets them, answers menu questions as on the page, and says goodbye when they do. One call runs at a time, whichever way it started: while one does, a caller hears the busy signal. Each call has its record in `reports/phone/`, and no record, log line or room name holds the caller's number.

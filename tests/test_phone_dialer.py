@@ -206,3 +206,14 @@ def test_a_number_goes_through_the_phone_company_in_the_settings():
     assert (req.sip_call_to, req.sip_number) == ("+15550100123", "+15550100")
     with pytest.raises(ValueError):
         dial_request(_settings(), phone, "call-1")  # no phone company set up
+
+
+@pytest.mark.parametrize(("setting", "expected"), [
+    (None, api.SIP_MEDIA_ENCRYPT_ALLOW),  # default: a phone app that insists on SRTP answers (Linphone's 488)
+    ("off", api.SIP_MEDIA_ENCRYPT_DISABLE),
+    ("require", api.SIP_MEDIA_ENCRYPT_REQUIRE),
+])
+def test_the_call_offers_encrypted_audio_as_the_settings_say(setting, expected):
+    phone = SavedPhone("app", "Phone app", "restaurant", "sip", "me", "sip.example.com")
+    settings = _settings() if setting is None else _settings(sip_encryption=setting)
+    assert dial_request(settings, phone, "call-1").media_encryption == expected

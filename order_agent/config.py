@@ -49,6 +49,8 @@ class Settings(BaseModel):
     sip_user: str | None = None
     sip_password: str | None = Field(default=None, repr=False)
     sip_from: str | None = None  # the caller's number or name the phone shows
+    # Encrypted call audio (SRTP): "allow" offers it, so phone apps that insist on it (Linphone answered 488) take the call.
+    sip_encryption: Literal["off", "allow", "require"] = "allow"
     phone_attempts: int = Field(default=3, ge=1, le=3)  # in total; never more than 3 (FR-005)
     phone_retry_secs: int = Field(default=30, ge=0, le=600)  # the wait between two attempts
     phone_ring_secs: int = Field(default=30, ge=1, le=80)  # how long one attempt rings
@@ -103,6 +105,7 @@ def load_settings() -> Settings:
         "sip_user": os.getenv("ORDER_AGENT_SIP_USER"),
         "sip_password": os.getenv("ORDER_AGENT_SIP_PASSWORD"),
         "sip_from": os.getenv("ORDER_AGENT_SIP_FROM"),
+        "sip_encryption": os.getenv("ORDER_AGENT_SIP_ENCRYPTION"),
         "phone_attempts": os.getenv("ORDER_AGENT_PHONE_ATTEMPTS"),
         "phone_retry_secs": os.getenv("ORDER_AGENT_PHONE_RETRY_SECS"),
         "phone_ring_secs": os.getenv("ORDER_AGENT_PHONE_RING_SECS"),

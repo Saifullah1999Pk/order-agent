@@ -174,3 +174,15 @@ def test_phone_attempts_are_never_more_than_three():
     for wrong in ({"phone_attempts": 4}, {"phone_attempts": 0}, {"phone_ring_secs": 0}, {"phone_retry_secs": -1}):
         with pytest.raises(ValidationError):
             Settings(**wrong)
+
+
+def test_sip_encryption_defaults_to_allow_and_is_read_from_env(monkeypatch):
+    import pytest
+    from pydantic import ValidationError
+
+    monkeypatch.delenv("ORDER_AGENT_SIP_ENCRYPTION", raising=False)
+    assert load_settings().sip_encryption == "allow"
+    monkeypatch.setenv("ORDER_AGENT_SIP_ENCRYPTION", "require")
+    assert load_settings().sip_encryption == "require"
+    with pytest.raises(ValidationError):
+        Settings(sip_encryption="maybe")

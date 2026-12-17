@@ -25,6 +25,8 @@ MAX_CALL_SECS = 30 * 60  # LiveKit hangs up after this, even if every process of
 REQUEST_MARGIN_SECS = 15.0  # LiveKit answers a rung-out call a moment after the ringing time
 DIALLING_TRIES = 3  # how often "may I dial?" is asked when the web app does not answer
 ASK_AGAIN_SECS = 1.0
+_ENCRYPTION = {"off": api.SIP_MEDIA_ENCRYPT_DISABLE, "allow": api.SIP_MEDIA_ENCRYPT_ALLOW,
+               "require": api.SIP_MEDIA_ENCRYPT_REQUIRE}
 
 
 def dial_request(settings: Settings, phone: SavedPhone, room: str, *, identity: str = PHONE_IDENTITY,
@@ -41,6 +43,7 @@ def dial_request(settings: Settings, phone: SavedPhone, room: str, *, identity: 
         trunk=trunk, sip_call_to=phone.user, sip_number=settings.sip_from or CALLER_NAME, room_name=room,
         participant_identity=identity, participant_name=phone.name, hide_phone_number=True,
         wait_until_answered=True,
+        media_encryption=_ENCRYPTION[settings.sip_encryption],
     )
     request.ringing_timeout.seconds = ring_secs or settings.phone_ring_secs
     request.max_call_duration.seconds = MAX_CALL_SECS
