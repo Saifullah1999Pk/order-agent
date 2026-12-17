@@ -186,3 +186,24 @@ def test_sip_encryption_defaults_to_allow_and_is_read_from_env(monkeypatch):
     assert load_settings().sip_encryption == "require"
     with pytest.raises(ValidationError):
         Settings(sip_encryption="maybe")
+
+
+def test_stt_setting_takes_local_deepgram_and_groq(monkeypatch):
+    _clean(monkeypatch)
+    monkeypatch.delenv("ORDER_AGENT_STT", raising=False)
+    monkeypatch.delenv("ORDER_AGENT_DEEPGRAM_MODEL", raising=False)
+    s = load_settings()
+    assert s.stt == "local" and s.deepgram_model == "deepgram/nova-3"  # spec 013 T001: local stays the default
+    monkeypatch.setenv("ORDER_AGENT_STT", "deepgram")
+    monkeypatch.setenv("ORDER_AGENT_DEEPGRAM_MODEL", "deepgram/nova-2")
+    s = load_settings()
+    assert s.stt == "deepgram" and s.deepgram_model == "deepgram/nova-2"
+    assert Settings(stt="groq").stt == "groq"  # still valid for the Pipecat head
+
+
+def test_stt_setting_refuses_other_values():
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Settings(stt="whisperx")
