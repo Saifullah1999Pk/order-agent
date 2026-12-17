@@ -44,6 +44,13 @@ def test_phone_quality_of_silence_is_silence():
     assert float(np.abs(sc.phone_quality(np.zeros(1600, np.float32))).max()) == 0.0
 
 
+def test_resample_changes_the_rate_and_drops_what_would_fold_back():
+    down = sc.resample(_tone(1000, rate=24000), 24000, 16000)
+    assert abs(len(down) - 8000) <= 1 and 0.9 < _rms(down) / _rms(_tone(1000)) < 1.1
+    assert _rms(sc.resample(_tone(11000, rate=24000), 24000, 16000)) < 0.1 * _rms(_tone(1000))  # above the new 8 kHz limit
+    assert sc.resample(_tone(1000), 16000, 16000).shape == (8000,)
+
+
 # --- text normalising
 
 

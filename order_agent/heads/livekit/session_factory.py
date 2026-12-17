@@ -109,6 +109,17 @@ def check_stt(settings: Settings) -> None:
         raise ValueError("ORDER_AGENT_STT=groq is for the Pipecat voice agent only; on LiveKit use 'local' or 'deepgram'")
 
 
+def gateway_stt(settings: Settings, hint: str | None) -> inference.STT:
+    """Deepgram through LiveKit Cloud's gateway as the call uses it: the model from settings, English, smart formatting,
+    numbers as digits, and the dish names of the job's hint as key terms (compare_stt.py builds the same one)."""
+    options: dict[str, Any] = {"smart_format": True, "numerals": True}
+    if terms := hint_terms(hint):
+        options["keyterm"] = terms
+    return inference.STT(
+        settings.deepgram_model, language="en", extra_kwargs=options,
+        api_key=settings.livekit_api_key or NOT_GIVEN, api_secret=settings.livekit_api_secret or NOT_GIVEN)
+
+
 def build_stt(settings: Settings, job: Job, models: SpeechModels) -> Any:
     """The call's recogniser (spec 013). ``local``: Whisper alone, as before. ``deepgram``: Deepgram Nova-3 through
     LiveKit Cloud's gateway, English, with the job's dish names as key terms, smart formatting and numbers as digits;
@@ -117,12 +128,7 @@ def build_stt(settings: Settings, job: Job, models: SpeechModels) -> Any:
     whisper = whisper_for_job(job, models.whisper)
     if settings.stt != "deepgram":
         return whisper
-    options: dict[str, Any] = {"smart_format": True, "numerals": True}
-    if terms := hint_terms(job.stt_hint()):
-        options["keyterm"] = terms
-    gateway = inference.STT(
-        settings.deepgram_model, language="en", extra_kwargs=options,
-        api_key=settings.livekit_api_key or NOT_GIVEN, api_secret=settings.livekit_api_secret or NOT_GIVEN)
+    gateway = gateway_stt(settings, job.stt_hint())
     return RecogniserChain(gateway, whisper, vad=models.vad)
 
 

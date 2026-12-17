@@ -67,6 +67,17 @@ def phone_quality(samples: np.ndarray) -> np.ndarray:
     return wide.astype(np.float32)
 
 
+def resample(samples: np.ndarray, from_rate: int, to_rate: int = 16000) -> np.ndarray:
+    """Samples at another rate (a low-pass first when going down, so nothing folds back)."""
+    x = np.asarray(samples, dtype=np.float64)
+    if from_rate == to_rate or x.size == 0:
+        return x.astype(np.float32)
+    if to_rate < from_rate:
+        x = _lowpass(x, 0.45 * to_rate, from_rate)
+    positions = np.arange(int(round(x.size * to_rate / from_rate))) * from_rate / to_rate
+    return np.interp(positions, np.arange(x.size), x).astype(np.float32)
+
+
 # --- text
 
 _UNITS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine".split())}
