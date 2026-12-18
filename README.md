@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 2866 passing |
+| Unit tests | 2869 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -183,7 +183,7 @@ uv run python phone_tests.py incoming --robot-log caller.jsonl --sound heard --s
 
 ### Speech recognition on LiveKit
 
-The LiveKit agent hears the caller with Deepgram Nova-3 through LiveKit Cloud's gateway by default (`ORDER_AGENT_STT=deepgram`, spec 013), with local Whisper taking over if the gateway fails; `ORDER_AGENT_STT=local` uses Whisper alone. On the server's robot calls Deepgram turned speech into text in about 0.4 s against Whisper's 2.9 s. It needs no new key: the same `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` as the agent, and LiveKit's free gateway credit. It reaches LiveKit Cloud's gateway (LiveKit's default address, or `LIVEKIT_INFERENCE_URL`), not `LIVEKIT_URL`, so keys of a local dev server are refused and every call then falls back to Whisper. The job's dish names go to Deepgram as key terms, followed by common Pakistani dish words (karahi, tikka, pulao and others, `COMMON_DISHES`) that a restaurant may name though the brief does not; these are not added to Whisper's prompt; the language is English, and amounts are read as rupees as on Whisper. `ORDER_AGENT_STT=groq` is for the Pipecat voice agent only; the LiveKit agent refuses it when it starts.
+The LiveKit agent hears the caller with Deepgram Nova-3 through LiveKit Cloud's gateway by default (`ORDER_AGENT_STT=deepgram`, spec 013), with local Whisper taking over if the gateway fails; `ORDER_AGENT_STT=local` uses Whisper alone. On the server's robot calls Deepgram turned speech into text in about 0.4 s against Whisper's 2.9 s. It needs no new key: the same `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` as the agent, and LiveKit's free gateway credit. It reaches LiveKit Cloud's gateway (LiveKit's default address, or `LIVEKIT_INFERENCE_URL`), not `LIVEKIT_URL`, so keys of a local dev server are refused and every call then falls back to Whisper: with a local LiveKit server set `ORDER_AGENT_STT=local`. The agent's start-up log says which recogniser calls use. Robot and phone test runs (`phone_tests.py`) also use the gateway's credit unless the test copy sets `ORDER_AGENT_STT=local`. The job's dish names go to Deepgram as key terms, followed by common Pakistani dish words (karahi, tikka, pulao and others, `COMMON_DISHES`) that a restaurant may name though the brief does not; these are not added to Whisper's prompt; the language is English, and amounts are read as rupees as on Whisper. `ORDER_AGENT_STT=groq` is for the Pipecat voice agent only; the LiveKit agent refuses it when it starts.
 
 | Setting | Effect |
 |---|---|
@@ -334,6 +334,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/model/brief.py` | Model | The order brief: what to order and the hard rules |
 | `order_agent/model/restaurant.py` | Model | Restaurants: menu, fees and a ready-made goal, loaded from `restaurants/*.yaml` |
 | `order_agent/model/matching.py` | Model | Item-name matching (case, word order, plurals) and "sold out" phrasing |
+| `order_agent/model/dishes.py` | Model | `COMMON_DISHES`: dish words common on Pakistani restaurant calls, given to Deepgram as key terms besides the call's own names (spec 013) |
 | `order_agent/model/planning.py` | Model | Menu mode: which dishes are on the menu as heard (named by the restaurant, or asked about and affirmed), and the checks on the plan_order plan |
 | `order_agent/model/menu_lookup.py` | Model | The help line's menu lookup: a dish, a section or a fee by name, answered only from the restaurant file; every amount the file holds |
 | `order_agent/model/spoken_numbers.py` | Model | Every amount a line of speech could mean (digits, number words, lakh/crore); domain-free |

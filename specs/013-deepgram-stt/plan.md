@@ -4,7 +4,7 @@
 
 ## Summary
 
-A setting, `ORDER_AGENT_STT=local|deepgram`, picks the LiveKit agent's recogniser. `deepgram` means Deepgram Nova-3 through LiveKit Cloud's gateway (`livekit.agents.inference.STT`, already in the pinned `livekit-agents` 1.9.1), with the job's dish names as key terms, inside LiveKit's `stt.FallbackAdapter` with local Whisper second. The "caller is still speaking" signal that holds replies (`hold.py`) is fed by either recogniser. The usual text fixes apply to both. The agent can save the caller's audio, and `compare_stt.py` scores both recognisers on the same audio. The default changes to `deepgram` only if SC-001 and SC-002 are met.
+A setting, `ORDER_AGENT_STT=local|deepgram`, picks the LiveKit agent's recogniser. `deepgram` means Deepgram Nova-3 through LiveKit Cloud's gateway (`livekit.agents.inference.STT`, already in the pinned `livekit-agents` 1.9.1), with the job's dish names as key terms, inside LiveKit's `stt.FallbackAdapter` with local Whisper second. The "caller is still speaking" signal that holds replies (`hold.py`) is fed by either recogniser. The usual text fixes apply to both. The agent can save the caller's audio, and `compare_stt.py` scores both recognisers on the same audio. The default changes to `deepgram` only if SC-001 and SC-002 are met. (2026-12-18: Saif made it the default with SC-001 and SC-002 met in part; see the spec's Results.)
 
 ## Technical Context
 

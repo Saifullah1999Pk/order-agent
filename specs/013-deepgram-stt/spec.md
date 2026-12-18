@@ -68,6 +68,8 @@ A comparison report shows, for the same audio, what Whisper and Deepgram each he
 
 If Deepgram wins (SC-001 and SC-002), it becomes the server's default.
 
+**Decision 2026-12-18 (Saif):** Deepgram became the default although SC-001 and SC-002 were met only in part (see the Results section). Saif agreed ("yes let's do that") after the results below.
+
 **Why this priority**: The switch only matters if it really helps. Awais's job description asks for STT evaluation.
 
 **Independent Test**: The report script runs on the saved audio and writes a table. Its counts can be checked by hand on a few lines.
@@ -103,7 +105,7 @@ With the winning recogniser on the server, Saif repeats the phone order on Linph
 
 ### Functional Requirements
 
-- **FR-001**: A setting MUST choose the LiveKit agent's recogniser: `local` (Whisper, the default until the comparison is done) or `deepgram`. Changing it MUST need only the setting and a restart.
+- **FR-001**: A setting MUST choose the LiveKit agent's recogniser: `local` (Whisper, the default until the comparison is done) or `deepgram` (the default since 2026-12-18, see Results). Changing it MUST need only the setting and a restart.
 - **FR-002**: With `deepgram`, the agent MUST use Deepgram Nova-3, in English, through LiveKit Cloud's gateway, with the job's expected words sent as hints.
 - **FR-003**: With `deepgram`, local Whisper MUST stay loaded as the fallback. A Deepgram failure or refusal MUST move recognition to Whisper without ending the call, and MUST be logged.
 - **FR-004**: The text checks that run on Whisper's output today (phantom lines, dollar prices, number reading, held replies while the caller is still speaking) MUST apply to Deepgram's text too, or be shown not to be needed for it.
@@ -138,3 +140,14 @@ With the winning recogniser on the server, Saif repeats the phone order on Linph
 - If Deepgram doesn't meet SC-001 and SC-002, the setting stays, Whisper stays the default, and the report says plainly why.
 - Turn detection (LiveKit's v1-mini model) stays as it is. Flux (approach C) is not part of this feature.
 - The Pipecat head keeps Whisper. Switching it is not part of this feature.
+
+
+## Results (2026-12-17 and 2026-12-18)
+
+- **SC-001, in part.** After Saif checked 6 references by ear: browser numbers Whisper 20/21, Deepgram 21/21; phone-quality numbers 18/21 each (86%, under 90%); words wrong on phone-quality audio Whisper 17.6%, Deepgram 11.4% (a third fewer). Robot lines tie. Dish names: too few in the clips to tell.
+- **SC-002, in part.** Server robot calls: recognition median 0.37 s (Deepgram) against 2.9 s (Whisper), met; whole reply 5.6 s against 7.0 s, 1.4 s shorter against the 1.5 s target (Gemini was slower in that run). Saif's Linphone call: about 3.3 s a reply, against about 10 s on his Whisper call the day before.
+- **SC-003, met.** Robot order calls 2/2 and busy 3/3 on Deepgram.
+- **SC-004, met.** A broken model: 3/3 calls moved to Whisper within a fraction of a second and placed the order.
+- **SC-005, met.** Saif's Linphone order (2026-12-18): the right order and total (1,750), every price heard right; dish names still misheard ("pickup" for tikka). Common dish words were then added as key terms (`order_agent/model/dishes.py`).
+- **SC-006.** About 15 gateway minutes by the decision.
+- **Why the default changed anyway:** recognition is about 2.5 s faster on every turn, word mistakes are a third fewer on phone audio, numbers are no worse, and Whisper stays as the fallback.

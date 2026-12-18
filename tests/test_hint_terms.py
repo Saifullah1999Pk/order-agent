@@ -72,24 +72,25 @@ def test_extra_terms_stay_within_the_limits():
 
 
 def test_common_dish_words_are_plain_and_cover_the_misheard_ones():
-    from order_agent.jobs.restaurant_order.hint import COMMON_DISHES
+    from order_agent.model.dishes import COMMON_DISHES
 
     assert {"karahi", "tikka", "pulao", "raita", "biryani", "seekh kabab"} <= set(COMMON_DISHES)
     assert len(set(COMMON_DISHES)) == len(COMMON_DISHES)
     assert all(t == t.strip().lower() and "," not in t for t in COMMON_DISHES)
 
 
-def test_both_restaurant_jobs_add_the_common_dish_words(brief):
+@pytest.mark.parametrize("restaurant_id", sorted(p.stem for p in RESTAURANTS.glob("*.yaml")))
+def test_both_restaurant_jobs_add_the_common_dish_words(restaurant_id, brief):
     from order_agent.jobs.help_line.job import HelpLineJob
-    from order_agent.jobs.restaurant_order.hint import COMMON_DISHES
     from order_agent.jobs.restaurant_order.job import RestaurantOrderJob
+    from order_agent.model.dishes import COMMON_DISHES
 
-    restaurant = load_restaurant(sorted(RESTAURANTS.glob("*.yaml"))[0])
-    for job in (RestaurantOrderJob(brief), HelpLineJob(restaurant)):
+    restaurant = load_restaurant(RESTAURANTS / f"{restaurant_id}.yaml")
+    for job in (RestaurantOrderJob(brief, menu_names=restaurant.item_names()), HelpLineJob(restaurant)):
         assert job.key_terms() == COMMON_DISHES
         terms = hint_terms(job.stt_hint(), extra=job.key_terms())
         assert len(terms) <= MAX_TERMS and len(", ".join(terms)) <= MAX_TERM_CHARS
-        assert "karahi" in [t.lower() for t in terms]
+        assert set(COMMON_DISHES) <= {t.lower() for t in terms}  # the menu's names never crowd the common words out
 
 
 def test_a_job_has_no_extra_terms_by_default():

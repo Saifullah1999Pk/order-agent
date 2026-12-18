@@ -109,6 +109,13 @@ def check_stt(settings: Settings) -> None:
         raise ValueError("ORDER_AGENT_STT=groq is for the Pipecat voice agent only; on LiveKit use 'local' or 'deepgram'")
 
 
+def recogniser_line(settings: Settings) -> str:
+    """The start-up line saying which recogniser calls use, and so whether they spend the gateway's free credit."""
+    if settings.stt == "deepgram":
+        return "Speech recognition: Deepgram through LiveKit's gateway (uses its free credit), local Whisper as fallback"
+    return "Speech recognition: local Whisper"
+
+
 def gateway_stt(settings: Settings, hint: str | None, extra: Iterable[str] = ()) -> inference.STT:
     """Deepgram through LiveKit Cloud's gateway as the call uses it: the model from settings, English, smart formatting,
     numbers as digits, and as key terms the dish names of the job's hint, then the job's ``extra`` terms (compare_stt.py

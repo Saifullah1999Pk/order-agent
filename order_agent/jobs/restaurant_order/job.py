@@ -16,12 +16,13 @@ from order_agent.controller.toolspecs import ToolSpec
 from order_agent.controller.tools import ToolOutcome
 from order_agent.jobs.restaurant_order.acknowledge import Acknowledger
 from order_agent.jobs.restaurant_order.dispatcher import ToolDispatcher
-from order_agent.jobs.restaurant_order.hint import COMMON_DISHES, stt_hint
+from order_agent.jobs.restaurant_order.hint import stt_hint
 from order_agent.jobs.restaurant_order.lines import MISMATCH_END, NO_PRICES_END, ORDER_END, OVER_BUDGET_END, goodbye_lines
 from order_agent.jobs.restaurant_order.prompt import build_system_prompt
 from order_agent.jobs.restaurant_order.result import result_message
 from order_agent.jobs.restaurant_order.toolspecs import PLAN_ORDER_SPEC, TOOL_SPECS
 from order_agent.model.brief import OrderBrief
+from order_agent.model.dishes import COMMON_DISHES
 from order_agent.model.matching import normalise
 from order_agent.model.report import CallReport, TranscriptLine, build_report
 from order_agent.model.rules import OrderSession

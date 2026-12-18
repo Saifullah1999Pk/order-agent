@@ -44,7 +44,8 @@ BILLING_PAD_SECS = 1.0  # per clip, in the printed estimate only: a connection m
 SEEDED_NOTE = ("The browser and phone references were drafted from Whisper's own transcripts (recordings/reference/, "
                "see UNSURE.md) and are final only after the clips listed below have been checked by ear. "
                "The robot sets' references are the script text. Whisper's prompt and Deepgram's key terms come from "
-               "one restaurant; dish names are scored from every restaurant's menu.")
+               "one restaurant; Deepgram also gets the common dish words (COMMON_DISHES), as on a call, and Whisper "
+               "does not. Dish names are scored from every restaurant's menu.")
 
 
 @dataclass
@@ -185,7 +186,7 @@ def real_gateway(settings, hint: str) -> GatewayOpener:
     from livekit.agents import utils
 
     from order_agent.heads.livekit.session_factory import gateway_stt
-    from order_agent.jobs.restaurant_order.hint import COMMON_DISHES
+    from order_agent.model.dishes import COMMON_DISHES
 
     @contextlib.asynccontextmanager
     async def open_gateway() -> AsyncIterator[Callable[[np.ndarray], Awaitable[str]]]:

@@ -23,6 +23,6 @@ Format: `- [ ] T### [Story] [LIVE?] Description`. [LIVE] uses the gateway credit
 - [ ] T011 [LIVE] Check the gateway credit on the LiveKit dashboard (Saif); one robot order on the server's test copy with `deepgram`.
 - [ ] T012 [LIVE] `compare_stt.py --yes` on all sets; Saif confirms the clips where the recognisers disagree; the report.
 - [ ] T013 [LIVE] Robot order and failed-call cases with `deepgram`; 3 calls with a broken model name (SC-004); delays from the logs (SC-002).
-- [ ] T014 Decide the default from SC-001 and SC-002; independent review of the branch; push.
+- [x] T014 Decide the default from SC-001 and SC-002; independent review of the branch; push.
 - [ ] T015 [LIVE] With Saif's OK: update the server, audio saving on; Saif's Linphone order (SC-005, and 012's SC-007).
 - [ ] T016 With Saif's OK: the PR, stacked on #15.

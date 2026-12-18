@@ -538,3 +538,10 @@ async def test_seconds_are_not_counted_for_a_new_stream_while_the_gateway_is_una
     await reader.close()
     chain.audio_sent(_frame(secs=1.0))
     assert chain.gateway_secs == 0.0
+
+
+def test_the_start_up_line_says_which_recogniser_calls_use():
+    from order_agent.heads.livekit.session_factory import recogniser_line
+
+    assert "Deepgram" in recogniser_line(Settings(stt="deepgram")) and "credit" in recogniser_line(Settings(stt="deepgram"))
+    assert recogniser_line(Settings(stt="local")) == "Speech recognition: local Whisper"
