@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 2860 passing |
+| Unit tests | 2866 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -183,11 +183,11 @@ uv run python phone_tests.py incoming --robot-log caller.jsonl --sound heard --s
 
 ### Speech recognition on LiveKit
 
-The LiveKit agent hears the caller with local Whisper by default (`ORDER_AGENT_STT=local`). With `ORDER_AGENT_STT=deepgram` it uses Deepgram Nova-3 through LiveKit Cloud's gateway (spec 013), which needs no new key: the same `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` as the agent, and LiveKit's free gateway credit. It reaches LiveKit Cloud's gateway (LiveKit's default address, or `LIVEKIT_INFERENCE_URL`), not `LIVEKIT_URL`, so keys of a local dev server are refused and every call then falls back to Whisper. The job's dish names go to Deepgram as key terms, the language is English, and amounts are read as rupees as on Whisper. `ORDER_AGENT_STT=groq` is for the Pipecat voice agent only; the LiveKit agent refuses it when it starts.
+The LiveKit agent hears the caller with Deepgram Nova-3 through LiveKit Cloud's gateway by default (`ORDER_AGENT_STT=deepgram`, spec 013), with local Whisper taking over if the gateway fails; `ORDER_AGENT_STT=local` uses Whisper alone. On the server's robot calls Deepgram turned speech into text in about 0.4 s against Whisper's 2.9 s. It needs no new key: the same `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` as the agent, and LiveKit's free gateway credit. It reaches LiveKit Cloud's gateway (LiveKit's default address, or `LIVEKIT_INFERENCE_URL`), not `LIVEKIT_URL`, so keys of a local dev server are refused and every call then falls back to Whisper. The job's dish names go to Deepgram as key terms, followed by common Pakistani dish words (karahi, tikka, pulao and others, `COMMON_DISHES`) that a restaurant may name though the brief does not; these are not added to Whisper's prompt; the language is English, and amounts are read as rupees as on Whisper. `ORDER_AGENT_STT=groq` is for the Pipecat voice agent only; the LiveKit agent refuses it when it starts.
 
 | Setting | Effect |
 |---|---|
-| `ORDER_AGENT_STT` | `local` (default) or `deepgram` |
+| `ORDER_AGENT_STT` | `deepgram` (default) or `local`; the Pipecat voice agent uses local Whisper for both, and also takes `groq` |
 | `ORDER_AGENT_DEEPGRAM_MODEL` | The gateway's model, default `deepgram/nova-3` |
 | `ORDER_AGENT_SAVE_AUDIO` | A folder: each call's audio is saved as `<call start>.wav` (16 kHz, mono) with `<call start>.txt` listing each final transcript with its time, recogniser and text. Off by default; use `recordings/`, which git ignores |
 

@@ -185,11 +185,12 @@ def real_gateway(settings, hint: str) -> GatewayOpener:
     from livekit.agents import utils
 
     from order_agent.heads.livekit.session_factory import gateway_stt
+    from order_agent.jobs.restaurant_order.hint import COMMON_DISHES
 
     @contextlib.asynccontextmanager
     async def open_gateway() -> AsyncIterator[Callable[[np.ndarray], Awaitable[str]]]:
         async with utils.http_context.open():
-            gateway = gateway_stt(settings, hint)
+            gateway = gateway_stt(settings, hint, COMMON_DISHES)  # the same key terms as a restaurant call
             try:
                 yield lambda samples: stream_through(gateway, samples)
             finally:

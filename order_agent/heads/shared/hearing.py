@@ -155,16 +155,18 @@ MAX_TERMS = 100
 MAX_TERM_CHARS = 1200  # the terms joined with ", "
 
 
-def hint_terms(hint: str | None) -> list[str]:
-    """The dish names in a job's hint ("Restaurant order: chicken tikka, naan." -> ["chicken tikka", "naan"]), without
-    repeats, at most MAX_TERMS terms and MAX_TERM_CHARS characters (whole terms only; later ones are left out)."""
-    if not hint:
-        return []
-    body = re.sub(r"^\s*restaurant\s+order\b\s*:?", "", hint, flags=re.I).strip().rstrip(".")
+def hint_terms(hint: str | None, extra: Iterable[str] = ()) -> list[str]:
+    """The dish names in a job's hint ("Restaurant order: chicken tikka, naan." -> ["chicken tikka", "naan"]), then the
+    job's ``extra`` terms, without repeats, at most MAX_TERMS terms and MAX_TERM_CHARS characters (whole terms only;
+    later ones are left out, so the hint's names come first)."""
+    names: list[str] = []
+    if hint:
+        body = re.sub(r"^\s*restaurant\s+order\b\s*:?", "", hint, flags=re.I).strip().rstrip(".")
+        names = body.split(",")
     terms: list[str] = []
     size = 0
     seen: set[str] = set()
-    for name in (" ".join(part.split()) for part in body.split(",")):
+    for name in (" ".join(part.split()) for part in (*names, *extra)):
         if not name or name.lower() in seen:
             continue
         seen.add(name.lower())

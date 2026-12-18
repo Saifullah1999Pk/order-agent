@@ -193,7 +193,7 @@ def test_stt_setting_takes_local_deepgram_and_groq(monkeypatch):
     monkeypatch.delenv("ORDER_AGENT_STT", raising=False)
     monkeypatch.delenv("ORDER_AGENT_DEEPGRAM_MODEL", raising=False)
     s = load_settings()
-    assert s.stt == "local" and s.deepgram_model == "deepgram/nova-3"  # spec 013 T001: local stays the default
+    assert s.stt == "deepgram" and s.deepgram_model == "deepgram/nova-3"  # spec 013 T014: Deepgram is the default
     monkeypatch.setenv("ORDER_AGENT_STT", "deepgram")
     monkeypatch.setenv("ORDER_AGENT_DEEPGRAM_MODEL", "deepgram/nova-2")
     s = load_settings()

@@ -22,8 +22,9 @@ class Settings(BaseModel):
     # Groq is for testing (the judge), not part of the agent (Saif, 2026-12-06): both Groq uses are off unless asked.
     backup_llm: Literal["groq", "none"] = "none"  # "groq": Groq answers when Gemini fails mid-call (needs GROQ_API_KEY)
     # "local": Whisper on this machine. "deepgram": Deepgram through LiveKit's gateway, local Whisper second (LiveKit
-    # head only, spec 013). "groq": Groq's hosted Whisper first, local as a hedge (Pipecat head only; needs GROQ_API_KEY).
-    stt: Literal["groq", "local", "deepgram"] = "local"
+    # head only, spec 013; the default since 2026-12-18: on the Pipecat head it means local). "groq": Groq's hosted
+    # Whisper first, local as a hedge (Pipecat head only; needs GROQ_API_KEY).
+    stt: Literal["groq", "local", "deepgram"] = "deepgram"
     deepgram_model: str = "deepgram/nova-3"  # the gateway's model name
     acknowledge: Literal["on", "off"] = "on"  # a short "Okay." while a turn's tools run (off in scored text runs)
     ollama_model: str = "qwen3:8b"

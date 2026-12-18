@@ -16,7 +16,7 @@ from order_agent.controller.toolspecs import ToolSpec
 from order_agent.controller.tools import ToolOutcome
 from order_agent.jobs.restaurant_order.acknowledge import Acknowledger
 from order_agent.jobs.restaurant_order.dispatcher import ToolDispatcher
-from order_agent.jobs.restaurant_order.hint import stt_hint
+from order_agent.jobs.restaurant_order.hint import COMMON_DISHES, stt_hint
 from order_agent.jobs.restaurant_order.lines import MISMATCH_END, NO_PRICES_END, ORDER_END, OVER_BUDGET_END, goodbye_lines
 from order_agent.jobs.restaurant_order.prompt import build_system_prompt
 from order_agent.jobs.restaurant_order.result import result_message
@@ -72,6 +72,9 @@ class RestaurantOrderJob(Job):
 
     def stt_hint(self) -> str:
         return self._hint
+
+    def key_terms(self) -> tuple[str, ...]:
+        return COMMON_DISHES
 
     def spoken_text(self, sentence: str) -> str:
         """Menu mode: the over-budget goodbye is replaced by a question for other options until that was answered."""

@@ -51,7 +51,7 @@ def _models():
 
 
 def test_local_is_whisper_alone_as_before():
-    s = build_stt(Settings(), FakeJob(), _models())
+    s = build_stt(Settings(stt="local"), FakeJob(), _models())
     assert isinstance(s, WhisperSTT) and s._hint == FakeJob().stt_hint()
 
 
@@ -66,7 +66,9 @@ def test_deepgram_is_the_gateway_then_whisper_sharing_one_caller_speech(brief):
     gateway, second = chain._stt_instances
     assert isinstance(gateway, inference.STT) and chain.gateway is gateway
     assert gateway.model == "deepgram/nova-3" and gateway._opts.language == "en"
-    assert gateway._opts.extra_kwargs["keyterm"] == ["Chicken Tikka", "Naan"]  # sizes dropped, as in Whisper's hint
+    terms = gateway._opts.extra_kwargs["keyterm"]
+    assert terms[:2] == ["Chicken Tikka", "Naan"]  # sizes dropped, as in Whisper's hint; then the common dish words
+    assert "karahi" in terms and [t.lower() for t in terms].count("chicken tikka") == 1  # no repeat of a hint name
     assert isinstance(second, StreamAdapter) and second.wrapped_stt is chain.whisper  # streaming by the session VAD
     assert chain.whisper._hint == job.stt_hint()
     assert chain.caller_speech is chain.whisper.caller_speech
@@ -240,7 +242,7 @@ async def test_the_call_ends_with_the_gateway_seconds_in_the_log(tmp_path, monke
 
 
 async def test_local_calls_log_no_gateway_line(tmp_path, monkeypatch, logged):
-    live = _wired(tmp_path, monkeypatch, Settings(google_api_key="g"))
+    live = _wired(tmp_path, monkeypatch, Settings(google_api_key="g", stt="local"))
     live.session.emit("close", type("Closed", (), {"reason": "test"})())
     await asyncio.sleep(0)
     assert not any("Deepgram used" in m for _, m in logged)
@@ -249,7 +251,7 @@ async def test_local_calls_log_no_gateway_line(tmp_path, monkeypatch, logged):
 async def test_the_saved_audio_is_finished_when_the_call_closes(tmp_path, monkeypatch):
     import wave
 
-    settings = Settings(google_api_key="g", save_audio=tmp_path / "audio")
+    settings = Settings(google_api_key="g", stt="local", save_audio=tmp_path / "audio")
     live = _wired(tmp_path, monkeypatch, settings)
     live.agent._recording.push(_frame())
     live.session.emit("close", type("Closed", (), {"reason": "test"})())

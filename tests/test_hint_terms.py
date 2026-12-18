@@ -50,3 +50,49 @@ def test_at_most_1200_characters_keeping_whole_terms():
     assert 0 < len(terms) < 90
     assert len(", ".join(terms)) <= MAX_TERM_CHARS == 1200
     assert terms == [f"dish number {i:03d}" for i in range(len(terms))]  # a prefix, no cut-off term
+
+
+# --- extra key terms (Saif's Linphone call 2026-12-18: "chicken pickup" for tikka, "chicken thigh" for karahi, and
+# "Could I For 14, 15?" for "karahi for 1450": the restaurant named dishes that were not in the brief)
+
+
+def test_extra_terms_follow_the_hint_names_without_repeats():
+    assert hint_terms("Restaurant order: chicken karahi.", extra=["karahi", "Chicken Karahi", "tikka", "karahi"]) == [
+        "chicken karahi", "karahi", "tikka"]
+
+
+def test_extra_terms_alone_when_there_is_no_hint():
+    assert hint_terms(None, extra=["karahi", "tikka"]) == ["karahi", "tikka"]
+
+
+def test_extra_terms_stay_within_the_limits():
+    hint = "Restaurant order: " + ", ".join(f"dish {i}" for i in range(98)) + "."
+    terms = hint_terms(hint, extra=["karahi", "tikka", "pulao"])
+    assert len(terms) == MAX_TERMS and terms[-2:] == ["karahi", "tikka"]
+
+
+def test_common_dish_words_are_plain_and_cover_the_misheard_ones():
+    from order_agent.jobs.restaurant_order.hint import COMMON_DISHES
+
+    assert {"karahi", "tikka", "pulao", "raita", "biryani", "seekh kabab"} <= set(COMMON_DISHES)
+    assert len(set(COMMON_DISHES)) == len(COMMON_DISHES)
+    assert all(t == t.strip().lower() and "," not in t for t in COMMON_DISHES)
+
+
+def test_both_restaurant_jobs_add_the_common_dish_words(brief):
+    from order_agent.jobs.help_line.job import HelpLineJob
+    from order_agent.jobs.restaurant_order.hint import COMMON_DISHES
+    from order_agent.jobs.restaurant_order.job import RestaurantOrderJob
+
+    restaurant = load_restaurant(sorted(RESTAURANTS.glob("*.yaml"))[0])
+    for job in (RestaurantOrderJob(brief), HelpLineJob(restaurant)):
+        assert job.key_terms() == COMMON_DISHES
+        terms = hint_terms(job.stt_hint(), extra=job.key_terms())
+        assert len(terms) <= MAX_TERMS and len(", ".join(terms)) <= MAX_TERM_CHARS
+        assert "karahi" in [t.lower() for t in terms]
+
+
+def test_a_job_has_no_extra_terms_by_default():
+    from livekit_fakes import FakeJob
+
+    assert FakeJob().key_terms() == ()

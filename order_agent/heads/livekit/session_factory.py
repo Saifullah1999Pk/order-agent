@@ -15,7 +15,7 @@ models failing ends the call with the bridge's unavailable line.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -109,11 +109,12 @@ def check_stt(settings: Settings) -> None:
         raise ValueError("ORDER_AGENT_STT=groq is for the Pipecat voice agent only; on LiveKit use 'local' or 'deepgram'")
 
 
-def gateway_stt(settings: Settings, hint: str | None) -> inference.STT:
+def gateway_stt(settings: Settings, hint: str | None, extra: Iterable[str] = ()) -> inference.STT:
     """Deepgram through LiveKit Cloud's gateway as the call uses it: the model from settings, English, smart formatting,
-    numbers as digits, and the dish names of the job's hint as key terms (compare_stt.py builds the same one)."""
+    numbers as digits, and as key terms the dish names of the job's hint, then the job's ``extra`` terms (compare_stt.py
+    builds the same one)."""
     options: dict[str, Any] = {"smart_format": True, "numerals": True}
-    if terms := hint_terms(hint):
+    if terms := hint_terms(hint, extra):
         options["keyterm"] = terms
     return inference.STT(
         settings.deepgram_model, language="en", extra_kwargs=options,
@@ -128,7 +129,7 @@ def build_stt(settings: Settings, job: Job, models: SpeechModels) -> Any:
     whisper = whisper_for_job(job, models.whisper)
     if settings.stt != "deepgram":
         return whisper
-    gateway = gateway_stt(settings, job.stt_hint())
+    gateway = gateway_stt(settings, job.stt_hint(), job.key_terms())
     return RecogniserChain(gateway, whisper, vad=models.vad)
 
 
