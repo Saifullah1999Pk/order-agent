@@ -20,6 +20,7 @@ from order_agent.jobs.help_line.guard import PriceGuard
 from order_agent.jobs.help_line.report import (ANSWERED, DROPPED, HANDED_OVER, HelpLineReport, caller_transcript, result_message,
                                                summarise)
 from order_agent.jobs.help_line.tools import CLOSING_LINE, HAND_OVER_SPEC, TOOL_SPECS, HelpLineTools, is_agents_goodbye
+from order_agent.model.dishes import COMMON_DISHES
 from order_agent.model.report import TranscriptLine
 from order_agent.model.restaurant import Restaurant
 
@@ -107,6 +108,9 @@ class HelpLineJob(Job):
 
     def stt_hint(self) -> str:
         return stt_hint(self.restaurant)
+
+    def key_terms(self) -> tuple[str, ...]:
+        return COMMON_DISHES
 
     def spoken_text(self, sentence: str) -> str:
         return self.guard(sentence)

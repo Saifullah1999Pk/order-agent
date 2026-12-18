@@ -121,6 +121,11 @@ class Job(Protocol):
     def stt_hint(self) -> str | None:
         return None
 
+    def key_terms(self) -> tuple[str, ...]:
+        """Words a streaming recogniser is told to listen for besides the names in ``stt_hint`` (Deepgram's key
+        terms, spec 013); they are not added to local Whisper's prompt."""
+        return ()
+
     def caller_turn_started(self) -> None:
         """The caller's turn started (before their line is final)."""
 

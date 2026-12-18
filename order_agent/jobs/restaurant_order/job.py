@@ -22,6 +22,7 @@ from order_agent.jobs.restaurant_order.prompt import build_system_prompt
 from order_agent.jobs.restaurant_order.result import result_message
 from order_agent.jobs.restaurant_order.toolspecs import PLAN_ORDER_SPEC, TOOL_SPECS
 from order_agent.model.brief import OrderBrief
+from order_agent.model.dishes import COMMON_DISHES
 from order_agent.model.matching import normalise
 from order_agent.model.report import CallReport, TranscriptLine, build_report
 from order_agent.model.rules import OrderSession
@@ -72,6 +73,9 @@ class RestaurantOrderJob(Job):
 
     def stt_hint(self) -> str:
         return self._hint
+
+    def key_terms(self) -> tuple[str, ...]:
+        return COMMON_DISHES
 
     def spoken_text(self, sentence: str) -> str:
         """Menu mode: the over-budget goodbye is replaced by a question for other options until that was answered."""
