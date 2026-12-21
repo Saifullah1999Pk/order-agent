@@ -1,0 +1,36 @@
+"""replay_target: the restaurant agent as voiceregress replays it (prompt, tools and model, no rules engine behind it)."""
+
+from datetime import datetime, timezone
+
+import pytest
+from livekit.agents import llm
+
+from order_agent.heads.livekit import replay_target
+from order_agent.config import Settings
+
+INPUTS = {"job_id": "restaurant_order", "choice_id": "bundu_khan",
+          "fields": {"what": "Dinner for 2", "budget_pkr": "3000", "avoid": ["beef"], "deliver_by": "22:00"}}
+
+
+@pytest.fixture(autouse=True)
+def settings(monkeypatch):
+    monkeypatch.setattr(replay_target, "load_settings", lambda: Settings(google_api_key="k", model="m-1"))
+
+
+def test_the_agent_has_the_jobs_prompt_tools_and_model(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # it runs from any folder
+    agent = replay_target.build(INPUTS, datetime(2026, 12, 18, 10, 44, tzinfo=timezone.utc))
+    assert "Dinner for 2" in agent.instructions and "3000" in agent.instructions
+    assert {"confirm_order", "plan_order"} <= set(llm.ToolContext(agent.tools).function_tools)
+    assert agent.llm.model == "m-1"
+
+
+async def test_its_tools_do_nothing():
+    agent = replay_target.build(INPUTS, datetime(2026, 12, 18, 10, 44, tzinfo=timezone.utc))
+    with pytest.raises(RuntimeError):
+        await llm.ToolContext(agent.tools).function_tools["confirm_order"](raw_arguments={})
+
+
+def test_bad_inputs_are_explained():
+    with pytest.raises(ValueError, match="nope"):
+        replay_target.build({**INPUTS, "choice_id": "nope"}, datetime(2026, 12, 18, tzinfo=timezone.utc))
