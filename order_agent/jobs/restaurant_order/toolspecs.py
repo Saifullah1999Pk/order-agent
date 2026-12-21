@@ -52,7 +52,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         name="confirm_order",
-        description="Confirm the order with the total and delivery time the restaurant quoted. If they have not said how long delivery takes, ask them for the delivery time first and do not call this yet.",
+        description="Confirm the order with the total and delivery time the restaurant quoted. Only after you have told the restaurant your delivery address and callback number on this call: if you have not said both yet, say them now and do not call this yet. If they have not said how long delivery takes, ask them for the delivery time first and do not call this yet.",
         properties={
             "quoted_total_pkr": {"type": "number", "description": "The all-in total the restaurant quoted, in PKR."},
             "delivery_minutes": {"type": "integer", "description": "Delivery time in minutes (longest end of a range), only as the restaurant said it on this call. Never guess it: leave it out if they have not said it."},

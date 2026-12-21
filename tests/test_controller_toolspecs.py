@@ -31,7 +31,7 @@ def test_specs_match_voice_function_schemas(brief, tmp_path):
 
 # sha256 of the LLM-visible tool text (was identical to main's tools.py 9c38b8f until feature 002 added confirm_order.restaurant_items).
 # A deliberate change to a tool description or schema must update this hash on purpose.
-TOOL_TEXT_SHA256 = "e5eee98e027c10e4e2530649573dc856db039f03699ca267dbbf956e2cb0abea"  # 2026-12-21: confirm_order may leave the delivery time out
+TOOL_TEXT_SHA256 = "22d9bb2aca9eca51adeec8249614410af6ede8f1523afa531ca1bab6593e7876"  # 2026-12-22: confirm_order waits for the address and number
 
 
 def test_tool_text_is_pinned():
@@ -81,3 +81,10 @@ def test_confirm_order_says_what_to_do_without_a_delivery_time():
     assert "Never guess" in minutes and "leave it out" in minutes
     assert "delivery_minutes" not in spec.required
     assert "ask" in spec.description and "delivery time" in spec.description
+
+
+def test_confirm_order_waits_for_the_address_and_number():
+    """voiceregress: in 20261217-123240 and 20261218-154424 the agent confirmed before giving them; refused every time."""
+    spec = next(s for s in TOOL_SPECS if s.name == "confirm_order")
+    assert "Only after you have told the restaurant your delivery address and callback number" in spec.description
+    assert "do not call this yet" in spec.description.split("callback number")[1]
