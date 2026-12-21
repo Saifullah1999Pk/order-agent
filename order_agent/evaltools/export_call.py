@@ -17,8 +17,10 @@ from zoneinfo import ZoneInfo
 GAPS = (
     "tool calls the caller cut off are not in order-agent's report",
     "end_call is not recorded as a tool call",
+    "whether the model sent corrected=false or left it out is not known; it is left out here",
     "agent_inputs were supplied when exporting; the report does not hold them",
 )
+FLAGS = {"corrected", "price_corrected"}  # optional; the report writes False when the model left them out
 ENDED = "end"  # the report's note that the call ended, by the model's end_call or by code: not a tool the model has
 
 
@@ -38,7 +40,7 @@ def _arguments(value: Any, key: str = "") -> Any:
     if key.endswith("_pkr"):
         return _number(value)
     if isinstance(value, dict):
-        return {k: _arguments(v, k) for k, v in value.items() if v is not None}
+        return {k: _arguments(v, k) for k, v in value.items() if v is not None and not (k in FLAGS and v is False)}
     if isinstance(value, list):
         return [_arguments(v) for v in value]
     return value

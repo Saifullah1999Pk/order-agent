@@ -45,9 +45,15 @@ def test_both_clocks_become_one_and_events_are_in_order():
 
 def test_arguments_are_what_the_model_sent():
     tools = {e["name"]: e["arguments"] for e in run()["events"] if e["type"] == "tool_call"}
-    assert tools["set_fees"] == {"delivery_fee_pkr": 150, "corrected": False}
+    assert tools["set_fees"] == {"delivery_fee_pkr": 150}  # the report adds corrected=False when the model left it out
     assert tools["plan_order"]["items"][0]["unit_price_pkr"] == 1450.5
     assert tools["confirm_order"] == {"quoted_total_pkr": 1750, "delivery_minutes": 45, "restaurant_items": [{"name": "karahi", "quantity": 1}]}
+
+
+def test_a_correction_the_model_did_claim_is_kept():
+    event = {**REPORT["tool_events"][0], "args": {"tax_pkr": "150", "corrected": True}}
+    tools = [e for e in run({**REPORT, "tool_events": [event]})["events"] if e["type"] == "tool_call"]
+    assert tools[0]["arguments"] == {"tax_pkr": 150, "corrected": True}
 
 
 def test_results_are_what_the_model_read():
@@ -59,6 +65,7 @@ def test_what_is_missing_is_said():
     call = run()
     assert any("cut off" in gap for gap in call["gaps"])
     assert any("supplied" in gap for gap in call["gaps"])
+    assert any("corrected" in gap for gap in call["gaps"])
     assert call["source"]["agent_version"] == "abc"
 
 

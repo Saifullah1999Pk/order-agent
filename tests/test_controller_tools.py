@@ -312,3 +312,13 @@ async def test_dispatch_plan_bad_items(menu_session, args, message):
     assert outcome.ok is False
     assert outcome.message == message
     assert menu_session.brief is brief and menu_session.events == events and not menu_session.planned
+
+
+@pytest.mark.parametrize("args", [{}, {"delivery_minutes": None}])
+async def test_a_missing_delivery_time_is_refused_with_what_to_ask(dispatcher, session, args):
+    await _cart_two_biryani(dispatcher)
+    out = await dispatcher.dispatch("confirm_order", {"quoted_total_pkr": 1800, **args})
+    assert not out.ok
+    assert "Ask them how long delivery will take" in out.message
+    assert session.state == "open"
+    assert session.events[-1].tool == "confirm_order"  # it is in the report like any other refusal

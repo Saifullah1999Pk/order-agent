@@ -1275,7 +1275,7 @@ class OrderSession:
                 out.append(f"{line.item}: need {line.quantity}, have {have}")
         return out
 
-    def confirm_order(self, quoted_total_pkr: Decimal, delivery_minutes: int, restaurant_items: list[tuple[str, int]] | None = None) -> ToolResult:
+    def confirm_order(self, quoted_total_pkr: Decimal, delivery_minutes: int | None, restaurant_items: list[tuple[str, int]] | None = None) -> ToolResult:
         args = {"quoted_total_pkr": quoted_total_pkr, "delivery_minutes": delivery_minutes}
         if restaurant_items is not None:
             args["restaurant_items"] = restaurant_items
@@ -1303,7 +1303,7 @@ class OrderSession:
                 out.append(f"{name}: restaurant {heard}, order {ordered}")
         return out
 
-    def _confirm_order(self, quoted: Decimal, minutes: int, restaurant_items: list[tuple[str, int]] | None = None) -> ToolResult:
+    def _confirm_order(self, quoted: Decimal, minutes: int | None, restaurant_items: list[tuple[str, int]] | None = None) -> ToolResult:
         if self.state != "open":
             return _closed(self.state, "the order")
         if refusal := self._plan_first():
@@ -1312,6 +1312,8 @@ class OrderSession:
             return ToolResult(False, "Refused: the quoted total must be a number greater than zero. Ask the restaurant to repeat the total.")
         if not self._agreed_to_total_line(quoted) and (refusal := self._ungrounded(quoted, "total")):
             return refusal
+        if minutes is None:  # the agent may leave it out: a required one was invented (20261206-191808, 20261218-154424)
+            return ToolResult(False, "Refused: the restaurant has not said how long delivery takes. Ask them how long delivery will take, then confirm with what they say (the longest end of a range).")
         if not isinstance(minutes, int) or isinstance(minutes, bool) or minutes < 1:
             return ToolResult(False, "Refused: delivery time must be a whole number of minutes, at least 1 (use the latest end of a range). Ask the restaurant how long it will take.")
 

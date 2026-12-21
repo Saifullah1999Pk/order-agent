@@ -68,6 +68,11 @@ def _whole(arguments: dict, key: str) -> int:
     return int(value)
 
 
+def _optional_whole(arguments: dict, key: str) -> int | None:
+    """A whole number that may be left out (None or absent = not given)."""
+    return None if arguments.get(key) is None else _whole(arguments, key)
+
+
 _BAD_READBACK = "restaurant_items must be a list of {name, quantity} with whole-number quantities of at least 1."
 
 
@@ -146,7 +151,7 @@ class ToolDispatcher:
             ),
             "set_minimum_order": (lambda a: (_money(a, "minimum_pkr"),), session.set_minimum_order),
             "confirm_order": (
-                lambda a: (_money(a, "quoted_total_pkr"), _whole(a, "delivery_minutes"), _readback(a, "restaurant_items")),
+                lambda a: (_money(a, "quoted_total_pkr"), _optional_whole(a, "delivery_minutes"), _readback(a, "restaurant_items")),
                 session.confirm_order,
             ),
         }
