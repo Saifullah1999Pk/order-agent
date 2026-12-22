@@ -12,8 +12,8 @@ from types import SimpleNamespace
 from pipecat.frames.frames import TTSSpeakFrame
 
 from order_agent.config import Settings, load_settings
-from order_agent.controller.session import CallController
-from order_agent.controller.speech import SpokenTextGuard
+from order_agent.jobs.restaurant_order.call import CallController
+from order_agent.jobs.restaurant_order.lines import SpokenTextGuard
 from order_agent.heads.voice.acknowledge import attach_acknowledgement
 
 NOW = datetime(2026, 11, 23, 19, 30)
@@ -109,7 +109,7 @@ def test_the_acknowledgement_setting_is_read_from_the_environment(monkeypatch):
 
 # -- 2026-12-06, Saif's second browser call: "Okay." only where a person would say one ---------------------------
 
-from order_agent.controller.acknowledge import worth_acknowledging  # noqa: E402
+from order_agent.jobs.restaurant_order.acknowledge import worth_acknowledging  # noqa: E402
 
 
 def test_no_acknowledgement_after_a_plain_question(brief, tmp_path):

@@ -1,4 +1,4 @@
-import order_agent.controller.prompt as controller_prompt
+import order_agent.jobs.restaurant_order.prompt as controller_prompt
 
 
 def test_build_system_prompt_lives_in_controller():

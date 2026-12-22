@@ -4,7 +4,7 @@ import sys
 
 _THIRD_PARTY_BANNED = (
     "pipecat", "google", "openai", "groq", "ollama", "anthropic", "fastapi", "starlette",
-    "uvicorn", "aiohttp", "httpx", "requests", "websockets", "loguru", "dotenv",
+    "uvicorn", "aiohttp", "httpx", "requests", "websockets", "loguru", "dotenv", "livekit",
 )
 
 # SC-005: no head reaches the rules engine or matching except through the Controller.
@@ -15,19 +15,46 @@ LAYERS = {
         "third_party": {"pydantic", "yaml"},
         "internal": ("order_agent.model",),
         "forbidden": _THIRD_PARTY_BANNED
-        + ("order_agent.controller", "order_agent.heads", "order_agent.evaltools", "order_agent.config"),
+        + ("order_agent.controller", "order_agent.jobs", "order_agent.heads", "order_agent.evaltools",
+                      "order_agent.config"),
     },
     "controller": {
         "third_party": {"loguru"},
         "internal": ("order_agent.model", "order_agent.controller"),
         "forbidden": tuple(m for m in _THIRD_PARTY_BANNED if m != "loguru")
+        + ("order_agent.jobs", "order_agent.heads", "order_agent.evaltools", "order_agent.config"),
+    },
+    "jobs": {
+        # A job is pure: text, tool rules and a report over the Model and Controller; no speech stack, no config.
+        "third_party": {"loguru", "pydantic"},
+        "internal": ("order_agent.model", "order_agent.controller", "order_agent.jobs"),
+        "forbidden": tuple(m for m in _THIRD_PARTY_BANNED if m not in ("loguru",))
         + ("order_agent.heads", "order_agent.evaltools", "order_agent.config"),
+    },
+    "heads/shared": {
+        # Helpers both speech heads use (spec 011): no framework, no web stack.
+        "third_party": {"google", "loguru", "numpy"},
+        "internal": ("order_agent.model", "order_agent.controller", "order_agent.jobs", "order_agent.config",
+                     "order_agent.heads.shared"),
+        "forbidden": ("pipecat", "livekit", "fastapi", "starlette", "uvicorn", "order_agent.heads.voice",
+                      "order_agent.heads.livekit", "order_agent.heads.http_api", "order_agent.evaltools")
+        + _HEAD_NARROWING,
+    },
+    "heads/livekit": {
+        "third_party": {"livekit", "google", "loguru", "numpy", "faster_whisper", "kokoro_onnx", "aiohttp", "dotenv"},
+        "internal": ("order_agent.model", "order_agent.controller", "order_agent.jobs", "order_agent.config",
+                     "order_agent.heads.shared", "order_agent.heads.livekit"),
+        "forbidden": ("pipecat", "fastapi", "starlette", "uvicorn", "order_agent.heads.voice",
+                      "order_agent.heads.http_api", "order_agent.evaltools")
+        + _HEAD_NARROWING,
     },
     "heads/voice": {
         # openai: Groq's OpenAI-compatible client for hosted Whisper; numpy: audio samples for local Whisper (2026-12-06)
         "third_party": {"pipecat", "google", "loguru", "dotenv", "openai", "numpy"},
-        "internal": ("order_agent.model", "order_agent.controller", "order_agent.config", "order_agent.heads.voice"),
-        "forbidden": ("fastapi", "starlette", "uvicorn", "order_agent.heads.http_api", "order_agent.evaltools")
+        "internal": ("order_agent.model", "order_agent.controller", "order_agent.jobs", "order_agent.config",
+                     "order_agent.heads.shared", "order_agent.heads.voice"),
+        "forbidden": ("livekit", "fastapi", "starlette", "uvicorn", "order_agent.heads.http_api",
+                      "order_agent.heads.livekit", "order_agent.evaltools")
         + _HEAD_NARROWING,
     },
     "evaltools": {
@@ -38,9 +65,10 @@ LAYERS = {
     },
     "heads/http_api": {
         "third_party": {"fastapi", "starlette", "uvicorn", "pydantic", "loguru"},
-        "internal": ("order_agent.model", "order_agent.controller", "order_agent.config", "order_agent.heads.http_api"),
-        "forbidden": ("pipecat", "torch", "faster_whisper", "kokoro", "google", "openai", "groq", "ollama",
-                      "order_agent.heads.voice", "order_agent.evaltools")
+        "internal": ("order_agent.model", "order_agent.controller", "order_agent.jobs", "order_agent.config",
+                     "order_agent.heads.shared", "order_agent.heads.http_api"),
+        "forbidden": ("pipecat", "livekit", "torch", "faster_whisper", "kokoro", "google", "openai", "groq", "ollama",
+                      "order_agent.heads.voice", "order_agent.heads.livekit", "order_agent.evaltools")
         + _HEAD_NARROWING,
     },
 }

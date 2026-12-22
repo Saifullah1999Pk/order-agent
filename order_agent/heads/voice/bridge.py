@@ -2,7 +2,7 @@
 
 from loguru import logger
 
-from order_agent.controller import CallController
+from order_agent.jobs.restaurant_order.call import CallController
 from order_agent.heads.voice.failover import member_llms
 
 

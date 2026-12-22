@@ -7,6 +7,9 @@ the result object carries the judge verdict, harness errors and per-metric judge
 spot quota errors hidden in a PASS/FAIL run) and the conversation, with no output parsing.
 All decisions live in order_agent/evaltools/suite.py; this file is orchestration only.
 
+--stack livekit runs each attempt on the LiveKit stack in text mode instead (spec 011, research R10): a fresh
+livekit_textsim.py process per attempt plays the same persona, writes the same files, and is scored by the same code.
+
 --audio runs the scenarios in audio mode (the simulated restaurant is spoken and the bot's speech is
 transcribed) and also records the conversation audio (EvalSessionParams.record_path).
 """
@@ -22,6 +25,7 @@ import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 from dotenv import load_dotenv
 from loguru import logger
@@ -64,6 +68,8 @@ ROOT = Path(__file__).parent.resolve()
 SCENARIO_DIR = ROOT / "evals" / "scenarios"
 SCRIPTED = False
 READY_TIMEOUT_S = 150
+TEXTSIM = ROOT / "livekit_textsim.py"
+TEXTSIM_GRACE_S = 300  # on top of the scenario's own time limit: the judge's throttled questions take minutes
 REPORT_WAIT_S = 15
 
 
@@ -95,7 +101,8 @@ def wait_ready(port: int, proc: subprocess.Popen) -> bool:
     return False
 
 
-def start_bot(name: str, expected: Expected, attempt_dir: Path, port: int):
+def bot_env(expected: Expected, attempt_dir: Path) -> dict:
+    """The environment the bot (or the LiveKit text-mode harness) runs with for one attempt."""
     env = dict(os.environ)
     env.update(
         ORDER_BRIEF=expected.brief,
@@ -106,6 +113,11 @@ def start_bot(name: str, expected: Expected, attempt_dir: Path, port: int):
         # The spoken "Okay." is presentation, not a decision: off unless asked, so scored runs stay comparable.
         ORDER_AGENT_ACK=os.environ.get("ORDER_AGENT_ACK", "off"),
     )
+    return env
+
+
+def start_bot(name: str, expected: Expected, attempt_dir: Path, port: int):
+    env = bot_env(expected, attempt_dir)
     log = open(attempt_dir / "bot.log", "wb")
     proc = subprocess.Popen(
         [sys.executable, str(ROOT / "bot.py"), "--port", str(port)],
@@ -168,9 +180,12 @@ def judge_text(result) -> str:
     return "\n".join(lines)
 
 
-def run_attempt(name: str, attempt: int, expected: Expected, run_dir: Path, audio: bool, simulator: str | None = None, judge: str | None = None) -> ScenarioResult:
+def run_attempt(name: str, attempt: int, expected: Expected, run_dir: Path, audio: bool, simulator: str | None = None, judge: str | None = None, stack: str = "pipecat") -> ScenarioResult:
     stop_errors: list[str] = []
-    result = _run_attempt(name, attempt, expected, run_dir, audio, stop_errors, simulator, judge)
+    if stack == "livekit":
+        result = _run_livekit_attempt(name, attempt, expected, run_dir, stop_errors, simulator, judge)
+    else:
+        result = _run_attempt(name, attempt, expected, run_dir, audio, stop_errors, simulator, judge)
     if stop_errors:
         result.notes.append(stop_errors[0])
         result.violations = result.violations + stop_errors
@@ -204,6 +219,12 @@ def _run_attempt(
             if err:
                 stop_errors.append(err)
 
+    return _score(name, attempt, expected, attempt_dir, result, report_file, audio)
+
+
+def _score(name: str, attempt: int, expected: Expected, attempt_dir: Path, result, report_file: Path | None, audio: bool) -> ScenarioResult:
+    """One finished attempt scored from the harness result, the call report and bot.log (both stacks)."""
+    notes: list[str] = []
     bot_log = (attempt_dir / "bot.log").read_text(encoding="utf-8", errors="replace")
     if audio:  # per-turn wait for the bot (caller stops -> bot speaks), logged by the voice head's latency observer
         notes.append(f"latency: {latency_summary(turn_latencies(bot_log))}")
@@ -251,6 +272,75 @@ def _run_attempt(
     return ScenarioResult(name, status, result.passed, checked.violations, report_file, requests, attempt, notes)
 
 
+def start_textsim(name: str, expected: Expected, attempt_dir: Path, simulator: str | None, judge: str | None):
+    """livekit_textsim.py for one attempt, with the bot's environment; its log is the attempt's bot.log."""
+    cmd = [sys.executable, str(TEXTSIM), "--scenario", str(SCENARIO_DIR / f"{name}.yaml"), "--out", str(attempt_dir)]
+    if simulator:
+        cmd += ["--simulator", simulator]
+    if judge:
+        cmd += ["--judge", judge]
+    log = open(attempt_dir / "bot.log", "wb")
+    proc = subprocess.Popen(cmd, cwd=ROOT, env=bot_env(expected, attempt_dir), stdout=log, stderr=subprocess.STDOUT)
+    return proc, log
+
+
+def textsim_result(data: dict) -> SimpleNamespace:
+    """result.json as the object the Pipecat path scores (EvalSimulationResult's fields that run_suite reads)."""
+    metrics = [
+        SimpleNamespace(name=m.get("name"), score=m.get("score"), passed=bool(m.get("passed")), reason=m.get("reason"),
+                        verdicts=[SimpleNamespace(reason=v.get("reason")) for v in m.get("verdicts") or []])
+        for m in data.get("metrics") or []
+    ]
+    succeeded, error = bool(data.get("succeeded")), data.get("error")
+    return SimpleNamespace(
+        succeeded=succeeded, reason=data.get("reason") or "", error=error, failure_kind=data.get("failure_kind"),
+        metrics=metrics, passed=error is None and succeeded and all(m.passed for m in metrics),
+        conversation=data.get("conversation") or [], debug_log=data.get("debug_log") or [],
+        ended_by=data.get("ended_by"),
+    )
+
+
+def _run_livekit_attempt(
+    name: str, attempt: int, expected: Expected, run_dir: Path, stop_errors: list[str],
+    simulator: str | None = None, judge: str | None = None,
+) -> ScenarioResult:
+    attempt_dir = run_dir / name / f"attempt-{attempt}"
+    attempt_dir.mkdir(parents=True, exist_ok=True)
+    proc, log = start_textsim(name, expected, attempt_dir, simulator, judge)
+    try:
+        try:
+            proc.wait(timeout=_scenario_seconds(name) + TEXTSIM_GRACE_S)
+        except subprocess.TimeoutExpired:
+            stop_process(proc, 0, lambda _port: True)
+            return ScenarioResult(name, "error", None, ["the text-mode harness did not finish in time"], None, None, attempt, [])
+    finally:
+        log.close()
+    result_file = attempt_dir / "result.json"
+    if not result_file.exists():
+        return ScenarioResult(name, "error", None, ["the text-mode harness wrote no result (see bot.log)"], None, None, attempt, [])
+    result = textsim_result(json.loads(result_file.read_text(encoding="utf-8")))
+    (attempt_dir / "conversation.json").write_text(json.dumps(result.conversation, indent=2) + "\n", encoding="utf-8")
+    if result.debug_log:
+        (attempt_dir / "eval.log").write_text("\n".join(result.debug_log) + "\n", encoding="utf-8")
+    reports = sorted(attempt_dir.glob("[0-9]*-[0-9]*.json"))
+    return _score(name, attempt, expected, attempt_dir, result, reports[-1] if reports else None, False)
+
+
+def _scenario_seconds(name: str) -> float:
+    """The scenario's max_duration_s (Pipecat's default 300 s when the file does not say)."""
+    import yaml
+
+    class _Loader(yaml.SafeLoader):
+        pass
+
+    _Loader.add_constructor("!include", lambda loader, node: None)
+    try:
+        data = yaml.load((SCENARIO_DIR / f"{name}.yaml").read_text(encoding="utf-8"), Loader=_Loader) or {}
+        return float(data.get("max_duration_s") or 300)
+    except (OSError, ValueError, yaml.YAMLError):
+        return 300.0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", help="scenario name (comma-separated for several)")
@@ -264,6 +354,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--sleep", type=float, default=20.0, help="seconds between attempts and scenarios")
     parser.add_argument("--simulator", metavar="YAML", help="persona LLM config to use instead of evals/simulator.yaml (e.g. evals/simulator-gemini.yaml or evals/simulator-groq.yaml if you have no Ollama)")
     parser.add_argument("--judge", metavar="YAML", help="judge config to use instead of evals/judge.yaml (e.g. evals/judge-ollama.yaml)")
+    parser.add_argument("--stack", choices=("pipecat", "livekit"), default="pipecat",
+                        help="pipecat (default): bot.py per attempt; livekit: the LiveKit head in text mode (livekit_textsim.py)")
     parser.add_argument("--rescore", metavar="RESULTS_DIR", help="re-classify the saved attempts of a results directory (no new runs) and rewrite its summary.md")
     return parser
 
@@ -284,6 +376,8 @@ def main() -> int:
     load_dotenv()
     logger.remove()
     logger.add(sys.stderr, level="WARNING")  # keep the harness's DEBUG chatter out of the console
+    if args.stack == "livekit" and (args.audio or args.scripted):
+        parser.error("--stack livekit runs simulated scenarios in text mode only (no --audio or --scripted)")
     global SCENARIO_DIR, SCRIPTED
     if args.scripted:
         SCENARIO_DIR, SCRIPTED = ROOT / "evals" / "scripted", True
@@ -323,7 +417,7 @@ def main() -> int:
         while scored < args.attempts:
             runs += 1  # each run gets its own attempt-N folder, so a quota-hit run's evidence is kept
             print(f"[{name}] attempt {runs} ({scored + 1} of {args.attempts} scored)", flush=True)
-            r = run_attempt(name, runs, expectations[name], run_dir, args.audio, args.simulator, args.judge)
+            r = run_attempt(name, runs, expectations[name], run_dir, args.audio, args.simulator, args.judge, stack=args.stack)
             results[name].append(r)
             print(f"  -> {r.status} judge={r.judge_passed} violations={r.violations} notes={r.notes}", flush=True)
             (run_dir / "summary.md").write_text(render_summary(run_id, results, args.attempts), encoding="utf-8")

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from order_agent.controller import CallController
+from order_agent.jobs.restaurant_order.call import CallController
 from order_agent.heads.http_api.schemas import ActionRequest, StartSession, TranscriptRequest
 from order_agent.heads.http_api.store import NotFound, SessionStore, TooManySessions
 from order_agent.model.brief import load_brief

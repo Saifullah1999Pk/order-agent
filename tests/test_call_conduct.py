@@ -12,7 +12,7 @@ from decimal import Decimal
 
 import pytest
 
-from order_agent.controller.prompt import build_system_prompt
+from order_agent.jobs.restaurant_order.prompt import build_system_prompt
 from order_agent.controller.speech import looks_like_code, spoken_text_transform
 from order_agent.model.rules import OVER_BUDGET_GOODBYE, OrderSession
 
@@ -105,7 +105,7 @@ def test_voice_pipeline_filters_llm_text_before_tts():
     from order_agent.heads.voice import pipeline
 
     src = inspect.getsource(pipeline.run_call)
-    assert "LLMTextProcessor(text_transforms=[(\"*\", SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said, on_spoken=controller.agent_spoke, on_mismatch_goodbye=controller.mismatch_goodbye_said, on_order_goodbye=controller.order_goodbye_said, rewrite=controller.after_acknowledgement, on_no_prices_goodbye=controller.no_prices_goodbye_said))])" in src  # H2 + spec 006 wiring; no doubled "Okay,"
+    assert "LLMTextProcessor(text_transforms=[(\"*\", SpokenTextGuard(on_goodbye=controller.over_budget_goodbye_said, on_spoken=controller.agent_spoke, on_mismatch_goodbye=controller.mismatch_goodbye_said, on_order_goodbye=controller.order_goodbye_said, rewrite=controller.after_acknowledgement, on_no_prices_goodbye=controller.no_prices_goodbye_said, spoken_text=controller.job.spoken_text))])" in src  # H2 + spec 006 wiring; no doubled "Okay,"
     order = [src.index(x) for x in ("            llm,", "            llm_text,", "            tts,")]
     assert order == sorted(order)
 
@@ -148,7 +148,7 @@ def _say(guard, text):
 
 
 def test_goodbye_line_is_spoken_once_per_call():
-    from order_agent.controller.speech import SpokenTextGuard
+    from order_agent.jobs.restaurant_order.lines import SpokenTextGuard
 
     guard = SpokenTextGuard()
     first, second = "I'm sorry, that is over my budget, so I won't order today.", "Thank you, goodbye."
@@ -158,7 +158,7 @@ def test_goodbye_line_is_spoken_once_per_call():
 
 
 def test_guard_keeps_other_repeats_and_is_per_call():
-    from order_agent.controller.speech import SpokenTextGuard
+    from order_agent.jobs.restaurant_order.lines import SpokenTextGuard
 
     guard = SpokenTextGuard()
     line = "Could you repeat the total, please?"
@@ -168,7 +168,7 @@ def test_guard_keeps_other_repeats_and_is_per_call():
 
 
 def test_guard_still_drops_code_like_text():
-    from order_agent.controller.speech import SpokenTextGuard
+    from order_agent.jobs.restaurant_order.lines import SpokenTextGuard
 
     assert _say(SpokenTextGuard(), CODE_LIKE[0]).strip() == ""
 

@@ -1,7 +1,7 @@
 import pytest
 
-from order_agent.controller import CallController
-from order_agent.controller.toolspecs import TOOL_SPECS
+from order_agent.jobs.restaurant_order.call import CallController
+from order_agent.jobs.restaurant_order.toolspecs import TOOL_SPECS
 from order_agent.heads.voice.tools import build_tools
 
 

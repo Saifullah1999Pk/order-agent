@@ -71,6 +71,11 @@ def _unbracketed(name: str) -> frozenset[str]:
     return normalise(re.sub(r"\([^)]*\)", " ", name))
 
 
+def _without_last_word(name: str) -> frozenset[str]:
+    words = re.sub(r"\([^)]*\)", " ", name).split()
+    return normalise(" ".join(words[:-1]))
+
+
 def _menu_hit(menu: dict, name: str, loose: bool = False):
     """(menu name, value) for a recorded item name, else None. Exact word-set match first. With loose (menu-mode
     briefs only): a recorded name without brackets also matches the one menu item that equals it once the menu
@@ -82,7 +87,12 @@ def _menu_hit(menu: dict, name: str, loose: bool = False):
         return None
     target = normalise(name)
     near = [(k, v) for k, v in menu.items() if target and _unbracketed(k) == target]
-    return near[0] if len(near) == 1 else None
+    if near:
+        return near[0] if len(near) == 1 else None
+    # The restaurant read the menu by section ("Cookies: chocolate chip ..."), so the section noun may be left off
+    # ("chocolate chip" for "chocolate chip cookie"). Only when exactly one menu item is that name plus one word.
+    short = [(k, v) for k, v in menu.items() if target and _without_last_word(k) == target]
+    return short[0] if len(short) == 1 else None
 
 
 def _has_unpriced(report: CallReport) -> bool:
@@ -274,9 +284,20 @@ _BOT_LLM_ERROR = re.compile(
 )
 
 
+# The same on the LiveKit head (run_suite --stack livekit): its event bridge logs the LLM failing for good with the
+# Google plugin's APIStatusError, e.g. "... | ERROR | ...bridge:_on_error:146 - The LLM failed for good; ...:
+# APIStatusError('gemini llm: client error', status_code=429, ..., body='... RESOURCE_EXHAUSTED', ...)".
+# Pipecat's bot never logs this line, so Pipecat runs are scored as before.
+_LIVEKIT_LLM_ERROR = re.compile(
+    r"\| ERROR\s.*The LLM failed for good\b.*"
+    r"(?:status_code=(?:429|503)\b|RESOURCE_EXHAUSTED|UNAVAILABLE)"
+)
+
+
 def bot_log_quota_errors(bot_log: str) -> int:
-    """How many lines in the bot's log show its LLM service failing with 429/503/quota errors."""
-    return sum(1 for line in strip_ansi(bot_log).splitlines() if _BOT_LLM_ERROR.search(line))
+    """How many lines in the bot's log show its LLM service failing with 429/503/quota errors (either head)."""
+    return sum(1 for line in strip_ansi(bot_log).splitlines()
+               if _BOT_LLM_ERROR.search(line) or _LIVEKIT_LLM_ERROR.search(line))
 
 
 # Violations that are only a consequence of the call being cut off before any order was confirmed.

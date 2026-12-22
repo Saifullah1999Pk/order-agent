@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
@@ -31,6 +31,20 @@ class Settings(BaseModel):
     # Local Whisper model: "small" heard Saif's real voice far better than "base" (2026-12-06), at about 2 s a line.
     whisper_model: str = "small"
     save_audio: Path | None = None  # a folder: save every segment the bot hears (WAV + text), to test recognisers
+    # LiveKit head (spec 011). Hosted LiveKit Cloud or the local dev server differ only in these three (FR-007).
+    livekit_url: str | None = None
+    livekit_api_key: str | None = None
+    livekit_api_secret: str | None = Field(default=None, repr=False)
+    # The LiveKit agent's call-start/call-end callbacks to the web app (contracts/agent-callbacks.md).
+    internal_token: str | None = Field(default=None, repr=False)
+    web_url: str = "http://127.0.0.1:7860"
+    # End-of-turn detection on LiveKit: the local v1-mini model, or Silero VAD alone (open item O3's fallback).
+    turn: Literal["v1-mini", "vad"] = "v1-mini"
+
+    @property
+    def livekit_configured(self) -> bool:
+        """True when the LiveKit URL, key and secret are all set (else the LiveKit head answers 503)."""
+        return bool(self.livekit_url and self.livekit_api_key and self.livekit_api_secret)
 
 
 def require_google_key(settings: Settings) -> str:
@@ -59,6 +73,12 @@ def load_settings() -> Settings:
         "call_time": os.getenv("ORDER_CALL_TIME"),
         "save_audio": os.getenv("ORDER_AGENT_SAVE_AUDIO"),
         "whisper_model": os.getenv("ORDER_AGENT_WHISPER_MODEL"),
+        "livekit_url": os.getenv("LIVEKIT_URL"),
+        "livekit_api_key": os.getenv("LIVEKIT_API_KEY"),
+        "livekit_api_secret": os.getenv("LIVEKIT_API_SECRET"),
+        "internal_token": os.getenv("ORDER_AGENT_INTERNAL_TOKEN"),
+        "web_url": os.getenv("ORDER_AGENT_WEB_URL"),
+        "turn": os.getenv("ORDER_AGENT_TURN"),
     }
     return Settings(**{k: v for k, v in values.items() if v})
 

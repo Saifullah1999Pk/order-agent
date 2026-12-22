@@ -1,13 +1,13 @@
 """Speak the controller's short "Okay." as soon as a turn starts with a tool call (2026-12-06).
 
-The words and when to say them are the controller's (controller/acknowledge.py); this only queues the frame to the
+The words and when to say them are the restaurant job's (jobs/restaurant_order/acknowledge.py); this only queues the frame to the
 TTS, the pattern Pipecat's function-calling examples use, so it is spoken while the tools run and the model is asked
 again.
 """
 
 from pipecat.frames.frames import TTSSpeakFrame
 
-from order_agent.controller import CallController
+from order_agent.jobs.restaurant_order.call import CallController
 from order_agent.heads.voice.failover import member_llms
 
 

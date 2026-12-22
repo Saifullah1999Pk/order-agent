@@ -23,8 +23,11 @@ NO_CHICKEN = {"chicken": ["chicken"]}  # call 4 (20261210-121424): edited goal: 
 PRICES_FIRST = ("Refused: ask the restaurant the price of {names} first, then call plan_order with the prices they "
                 "said. Do not say your order yet.")
 CHARGES_FIRST = "Refused: ask about the {what} first (one question), record {them}, then plan. Do not say your order yet."
-# a live plan's way out, with the exact goodbye code ends the call on (fix round 1)
-LIVE_EXIT = f' only if nothing they offered fits your budget, say exactly "{OVER_BUDGET_GOODBYE}" and call end_call with outcome not_ordered.'
+# a live plan's way out: first one question for other options (changed after live call 20261214-073952, where the agent
+# gave up without asking), then the exact goodbye code ends the call on (fix round 1)
+ASK_OPTIONS = "Do you have anything without chicken, or anything cheaper?"
+LIVE_EXIT = f' only if nothing they offered fits your budget, ask the restaurant once, exactly: "{ASK_OPTIONS}" and wait for their answer.'
+GOODBYE_EXIT = f' only if nothing they offered fits your budget, say exactly "{OVER_BUDGET_GOODBYE}" and call end_call with outcome not_ordered.'
 REPLAN_BEFORE_GIVING_UP = ("Refused: call plan_order again with cheaper items the restaurant offered before giving up; "
                            "if nothing fits, end the call.")
 
@@ -144,7 +147,7 @@ def test_plan_refuses_optional_that_breaks_budget(make_brief):
     # the required lines alone over budget: the all-in refusal, as before
     result = s.plan_order([PlanLine(MUTTON, 2, Decimal("850"))])
     assert result.message == ("Refused: Plan costs Rs 1850 with the delivery fee and tax (Rs 150); your budget is "
-                              "Rs 1500. Choose fewer or cheaper items;" + LIVE_EXIT)
+                              "Rs 1500. A plan can still change: lower a quantity first, then swap or drop an item;" + LIVE_EXIT)
     # an optional line that fits is accepted
     assert s.plan_order([PlanLine(MUTTON, 1, Decimal("850")), PlanLine(NAAN, 2, Decimal("60"), optional=True)]).ok
 
@@ -158,7 +161,7 @@ def test_plan_with_no_fees_still_says_all_in(make_brief):
     assert s.set_minimum_order(Decimal("0")).ok
     result = s.plan_order([PlanLine(MUTTON, 2, Decimal("850"))])
     assert result.message == ("Refused: Plan costs Rs 1700 with the delivery fee and tax (Rs 0); your budget is Rs 1500. "
-                              "Choose fewer or cheaper items;" + LIVE_EXIT)
+                              "A plan can still change: lower a quantity first, then swap or drop an item;" + LIVE_EXIT)
 
 
 # --- rule 5: over budget after a plan, giving up is refused once without a re-plan
@@ -187,7 +190,9 @@ def test_menu_end_call_over_budget_refused_once_without_replan(make_brief):
     assert not result.ok
     assert result.message == REPLAN_BEFORE_GIVING_UP
     assert s.state == "open"
-    # once per call: a second try ends the call
+    # once per call; then it must have asked for other options (live call 20261214-073952)
+    s.agent_said(ASK_OPTIONS)
+    s.hear("No, sorry.")
     assert s.end("not_ordered", "over budget").ok
     assert s.state == "ended"
 
@@ -196,6 +201,8 @@ def test_menu_end_call_after_a_replan_is_not_refused(make_brief):
     s = _planned_then_corrected_over_budget(make_brief)
     replan = s.plan_order([PlanLine(MUTTON, 2, Decimal("850"))])  # tried, still too dear
     assert not replan.ok
+    s.agent_said(ASK_OPTIONS)  # live call 20261214-073952: asked before giving up
+    s.hear("No, sorry.")
     assert s.end("not_ordered", "nothing they offered fits").ok
 
 
@@ -219,7 +226,7 @@ def test_corrected_call_four_plans_with_prices_and_fees_then_orders(make_brief):
     two_and_two = s.plan_order([PlanLine(MUTTON, 2, Decimal("850")), PlanLine(BEEF, 2, Decimal("780"))])
     assert not two_and_two.ok
     assert two_and_two.message == ("Refused: Plan costs Rs 3410 with the delivery fee and tax (Rs 150); your budget is "
-                                   "Rs 1500. Choose fewer or cheaper items;" + LIVE_EXIT)
+                                   "Rs 1500. A plan can still change: lower a quantity first, then swap or drop an item;" + LIVE_EXIT)
     below_minimum = s.plan_order([PlanLine(MUTTON, 1, Decimal("850")), PlanLine(NAAN, 2, Decimal("60"))])
     assert not below_minimum.ok
     assert below_minimum.message == ("Refused: Plan food is Rs 970, below the Rs 1000 minimum. Add items the restaurant "
@@ -251,12 +258,15 @@ def test_live_plan_refusals_name_the_way_out_when_nothing_fits(make_brief):
     assert s.set_fees(Decimal("150"), Decimal("250")).ok and s.set_minimum_order(Decimal("1000")).ok
     over = s.plan_order([PlanLine(MUTTON, 1, Decimal("850")), PlanLine(NAAN, 3, Decimal("60"))])  # 1030 + 400 = 1430
     assert over.message == ("Refused: Plan costs Rs 1430 with the delivery fee and tax (Rs 400); your budget is Rs 1200. "
-                            "Choose fewer or cheaper items;" + LIVE_EXIT)
+                            "A plan can still change: lower a quantity first, then swap or drop an item;" + LIVE_EXIT)
     below = s.plan_order([PlanLine(MUTTON, 1, Decimal("850"))])  # 850 + 400 = 1250 is over budget too
-    assert below.message.endswith("Choose fewer or cheaper items;" + LIVE_EXIT)
+    assert below.message.endswith("A plan can still change: lower a quantity first, then swap or drop an item;" + LIVE_EXIT)
     below = s.plan_order([PlanLine(NAAN, 3, Decimal("60"))])  # 180 + 400 fits, below the minimum
     assert below.message == ("Refused: Plan food is Rs 180, below the Rs 1000 minimum. Add items the restaurant offered "
                              "to reach it within your budget;" + LIVE_EXIT)
+    s.agent_said(ASK_OPTIONS)
+    s.hear("No, that is all.")
+    assert s.plan_order([PlanLine(NAAN, 3, Decimal("60"))]).message.endswith(GOODBYE_EXIT)
     assert s.end("not_ordered", "nothing they offered fits the budget").ok  # no over-budget cart refusal: not held up
 
 
@@ -322,8 +332,8 @@ def test_no_prices_goodbye_ends_the_call_in_code(make_brief, tmp_path):
     import asyncio
     import json
 
-    from order_agent.controller import CallController
-    from order_agent.controller.speech import SpokenTextGuard
+    from order_agent.jobs.restaurant_order.call import CallController
+    from order_agent.jobs.restaurant_order.lines import SpokenTextGuard
     from order_agent.model.rules import NO_PRICES_GOODBYE
 
     assert NO_PRICES_GOODBYE == NO_PRICES

@@ -70,7 +70,7 @@ def test_checker_accepts_clean_http_head_snippet():
 
 import yaml  # noqa: E402
 
-from order_agent.controller.prompt import build_system_prompt  # noqa: E402
+from order_agent.jobs.restaurant_order.prompt import build_system_prompt  # noqa: E402
 from order_agent.model.brief import OrderBrief, load_brief  # noqa: E402
 
 
@@ -198,7 +198,7 @@ def test_get_session_unknown_is_404(client):
 import asyncio  # noqa: E402
 from datetime import datetime  # noqa: E402
 
-from order_agent.controller import CallController  # noqa: E402
+from order_agent.jobs.restaurant_order.call import CallController  # noqa: E402
 
 
 def _act(client, sid, tool, **arguments):

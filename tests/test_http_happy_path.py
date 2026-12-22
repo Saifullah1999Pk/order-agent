@@ -6,7 +6,7 @@ from pathlib import Path
 import yaml
 from fastapi.testclient import TestClient
 
-from order_agent.controller import CallController
+from order_agent.jobs.restaurant_order.call import CallController
 from order_agent.heads.http_api.app import create_app
 from order_agent.model.brief import load_brief
 from order_agent.model.report import CallReport, build_report

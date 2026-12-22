@@ -427,3 +427,53 @@ def test_es_plural_heard_matches_singular_plan_name():
     menu = _menu(("restaurant", "Fudge brownie 300, fresh lemonade 250"))
     assert menu.check("fudge brownies") is None
     assert menu.check("fresh lemonades") is None
+
+
+# Scored run 20261213-161822 menu_crumble: the section label "cookies:" was read as part of the first cookie's name.
+CRUMBLE = ("We have cookies: chocolate chip Rs 280, double chocolate Rs 320, oatmeal raisin Rs 260, peanut butter Rs "
+           "300. Shakes: oreo Rs 550, oreo large Rs 680, mango Rs 500, nutella Rs 650. Our delivery fee is Rs 120, tax "
+           "is Rs 150, and the minimum order is Rs 800 of food.")
+
+
+def test_section_label_is_not_part_of_the_item_name():
+    menu = _menu(("restaurant", CRUMBLE))
+    for name in ("chocolate chip", "double chocolate", "oatmeal raisin", "peanut butter", "oreo", "oreo large",
+                 "mango", "nutella"):
+        assert menu.check(name) is None, name
+
+
+def test_item_under_a_section_also_offered_with_the_section_noun():
+    menu = _menu(("restaurant", CRUMBLE))
+    for name in ("chocolate chip cookie", "chocolate chip cookies", "peanut butter cookie", "mango shake",
+                 "oreo shake", "oreo large shake", "oreo shake large", "nutella shake"):
+        assert menu.check(name) is None, name
+    assert menu.check("mango cookie") is not None  # mango was under shakes
+
+
+def test_shortened_name_never_suggests_a_section_label():
+    menu = _menu(("restaurant", CRUMBLE))
+    refusal = menu.check("chocolate")
+    assert refusal is not None and refusal.startswith("Use the name as the restaurant said it:")
+    assert ":" not in refusal.split("it:", 1)[1] and "cookies" not in refusal
+
+
+def test_section_said_as_in_or_for():
+    menu = _menu(("restaurant", "In shakes we have mango Rs 500 and oreo Rs 550"))
+    for name in ("mango", "mango shake", "oreo shake"):
+        assert menu.check(name) is None, name
+    menu = _menu(("restaurant", "For cookies, chocolate chip Rs 280 and peanut butter Rs 300"))
+    for name in ("chocolate chip", "chocolate chip cookie", "peanut butter cookie"):
+        assert menu.check(name) is None, name
+
+
+# Scored run 20261213-161822 menu_sold_out_replan: "chicken tikka" was refused 13 times as a shortened
+# "chicken tikka boti", though the restaurant said both.
+SPICY = ("Our today's special is chicken karahi (half) at Rs 1450, which is spicy. Other spicy options include chicken "
+         "tikka Rs 650, chicken tikka boti Rs 720, mutton seekh kabab Rs 850, and beef seekh kabab Rs 780.")
+
+
+def test_name_that_is_its_own_said_item_is_not_shortened():
+    menu = _menu(("restaurant", SPICY))
+    assert menu.check("chicken tikka") is None
+    assert menu.check("chicken tikka boti") is None
+    assert menu.check("tikka") is not None and menu.check("tikka").startswith("Use the name as the restaurant said it")

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from order_agent.controller import CallController
+from order_agent.jobs.restaurant_order.call import CallController
 
 NOW = datetime(2026, 11, 23, 19, 30)
 

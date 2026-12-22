@@ -121,10 +121,13 @@ def summarise(report: CallReport) -> str:
     )
 
 
-def write_report(report: CallReport, out_dir: Path) -> Path:
+def write_report(report: BaseModel, out_dir: Path, summary: str | None = None) -> Path:
+    """The report as JSON and its one-paragraph summary as text: ``summary`` when given (a job's own, spec 011),
+    else the call report's (``summarise``)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{report.started_at:%Y%m%d-%H%M%S}"
     json_path = out_dir / f"{stem}.json"
     json_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
-    (out_dir / f"{stem}.txt").write_text(summarise(report) + "\n", encoding="utf-8")
+    text = summarise(report) if summary is None else summary
+    (out_dir / f"{stem}.txt").write_text(text + "\n", encoding="utf-8")
     return json_path
