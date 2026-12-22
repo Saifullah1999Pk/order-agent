@@ -21,7 +21,7 @@ from livekit.plugins import google
 from order_agent.config import load_settings, require_google_key
 from order_agent.controller.toolspecs import ToolSpec
 from order_agent.heads.livekit.local_stt import load_whisper_model, whisper_for_job
-from order_agent.heads.livekit.session_factory import check_stt, gateway_stt, genai_http_options
+from order_agent.heads.livekit.session_factory import call_gateway, check_stt, genai_http_options
 from order_agent.heads.livekit.tools import raw_schema
 from order_agent.jobs.registry import JobRegistry
 
@@ -57,5 +57,5 @@ def build_stt(agent_inputs: dict[str, Any], started_at: datetime) -> Any:
     settings = load_settings()
     check_stt(settings)
     if settings.stt == "deepgram":
-        return gateway_stt(settings, job.stt_hint(), job.key_terms())
+        return call_gateway(settings, job)
     return whisper_for_job(job, load_whisper_model(settings.whisper_model))

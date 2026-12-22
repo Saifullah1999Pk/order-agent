@@ -56,3 +56,14 @@ def test_with_local_speech_the_recogniser_is_whisper(monkeypatch):
     monkeypatch.setattr(replay_target, "load_whisper_model", lambda name: f"model {name}")
     recogniser = replay_target.build_stt(INPUTS, datetime(2026, 12, 18, 10, 44, tzinfo=timezone.utc))
     assert isinstance(recogniser, WhisperSTT)
+
+
+def test_the_replays_recogniser_is_built_by_the_same_code_as_the_calls(monkeypatch):
+    from order_agent.heads.livekit import session_factory
+
+    settings = Settings(stt="deepgram", livekit_api_key="k", livekit_api_secret="s")
+    monkeypatch.setattr(replay_target, "load_settings", lambda: settings)
+    started = datetime(2026, 12, 18, 10, 44, tzinfo=timezone.utc)
+    replayed = replay_target.build_stt(INPUTS, started)
+    called = session_factory.call_gateway(settings, replay_target._job(INPUTS, started))
+    assert replayed._opts.extra_kwargs == called._opts.extra_kwargs and replayed.model == called.model
