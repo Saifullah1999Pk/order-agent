@@ -452,6 +452,9 @@ class PhoneLine:
         live.session.on("user_state_changed", watch.caller_state)
         live.session.on("close", lambda _ev: watch.stop())
         await live.session.start(live.agent, room=self._ctx.room, room_options=phone_room_options(identity))
+        from order_agent.heads.livekit.call_recorder import start_recording
+
+        await start_recording(self._ctx, live, call, self._settings)
         return live, watch
 
     async def hang_up_phone(self) -> None:

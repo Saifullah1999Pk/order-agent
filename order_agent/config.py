@@ -35,6 +35,7 @@ class Settings(BaseModel):
     # Local Whisper model: "small" heard Saif's real voice far better than "base" (2026-12-06), at about 2 s a line.
     whisper_model: str = "small"
     save_audio: Path | None = None  # a folder: save every segment the bot hears (WAV + text), to test recognisers
+    record_calls: Path | None = None  # a folder: record each LiveKit call for voiceregress (heads/livekit/call_recorder.py)
     # LiveKit head (spec 011). Hosted LiveKit Cloud or the local dev server differ only in these three (FR-007).
     livekit_url: str | None = None
     livekit_api_key: str | None = None
@@ -97,6 +98,7 @@ def load_settings() -> Settings:
         "brief_path": os.getenv("ORDER_BRIEF"),
         "call_time": os.getenv("ORDER_CALL_TIME"),
         "save_audio": os.getenv("ORDER_AGENT_SAVE_AUDIO"),
+        "record_calls": os.getenv("ORDER_AGENT_RECORD_CALLS"),
         "whisper_model": os.getenv("ORDER_AGENT_WHISPER_MODEL"),
         "livekit_url": os.getenv("LIVEKIT_URL"),
         "livekit_api_key": os.getenv("LIVEKIT_API_KEY"),
