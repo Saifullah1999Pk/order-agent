@@ -21,7 +21,10 @@ def _layer_files():
         base = ROOT / layer
         if not base.is_dir():  # a new layer (spec 011) is checked once its directory exists
             continue
+        inner = [ROOT / other for other in LAYERS if other.startswith(layer + "/")]
         for path in sorted(base.rglob("*.py")):
+            if any(folder in path.parents for folder in inner):
+                continue  # a layer inside this one has its own, narrower rules (heads/livekit/phone)
             yield pytest.param(layer, path, id=str(path.relative_to(ROOT)).replace("\\", "/"))
 
 
@@ -288,6 +291,14 @@ def test_checker_catches_forbidden_shared_head_imports(src):
 )
 def test_checker_catches_forbidden_livekit_head_imports(src):
     assert violations(src, "heads/livekit", package="order_agent.heads.livekit") != []
+
+
+@pytest.mark.parametrize("src", ["from order_agent.jobs.registry import JobRegistry", "import pipecat",
+                                 "from order_agent.model.report import CallReport",
+                                 "from order_agent.evaltools import robot_phone"])
+def test_checker_catches_forbidden_phone_imports(src):
+    """Spec 012: the phone code serves any job, so it may not know one; nor may it know the test phone."""
+    assert violations(src, "heads/livekit/phone", package="order_agent.heads.livekit.phone") != []
 
 
 def test_controller_may_not_import_jobs():

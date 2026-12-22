@@ -109,7 +109,8 @@ def _gemini_client(sent, replies):
 
         async def chunks():
             yield types.GenerateContentResponse(candidates=[types.Candidate(
-                content=types.Content(role="model", parts=[types.Part(text=reply)]), finish_reason="STOP")])
+                content=types.Content(role="model", parts=[reply if isinstance(reply, types.Part)
+                                                           else types.Part(text=reply)]), finish_reason="STOP")])
 
         return chunks()
 
@@ -144,6 +145,42 @@ async def test_a_failed_model_is_replaced_by_the_other_for_that_request():
     assert all(config.http_options.timeout == LLM_TIMEOUT_SECS * 1000 for _, config in sent)
 
 
+async def test_one_model_can_go_on_after_the_others_tool_call():
+    """Phone call 20261216-174201: Gemini 3.5 looked the price up, 2.5 was asked for the answer and refused (400, "missing
+    a thought_signature"): each model kept the signatures of its own tool calls only. Tried on both models, both ways."""
+    from google.genai import types
+    from livekit.agents import llm as lk_llm
+
+    sent = []
+    gemini = build_llm(Settings(google_api_key="test-key"), "gemini-3.5-flash-lite")
+    first, other = gemini.models
+    first._client = _gemini_client(sent, {first.model: [types.Part(
+        function_call=types.FunctionCall(id="c1", name="look_up", args={}), thought_signature=b"signed")]})
+    contents = []
+
+    async def generate_content_stream(*, model, contents: list, config, _seen=contents):
+        _seen.extend(contents)
+        raise RuntimeError("stop after the request is built")
+
+    other._client = _gemini_client(sent, {})
+    other._client.aio.models.generate_content_stream = generate_content_stream
+    ctx = lk_llm.ChatContext()
+    ctx.add_message(role="user", content="How much is the malai boti?")
+    options = _session(Settings()).conn_options.llm_conn_options
+    async with first.chat(chat_ctx=ctx, conn_options=options) as stream:
+        async for _chunk in stream:
+            pass
+    ctx.items.append(lk_llm.FunctionCall(call_id="c1", name="look_up", arguments="{}"))
+    ctx.items.append(lk_llm.FunctionCallOutput(call_id="c1", name="look_up", output="790", is_error=False))
+    try:
+        async with other.chat(chat_ctx=ctx, conn_options=options) as stream:
+            async for _chunk in stream:
+                pass
+    except Exception:
+        pass
+    assert "signed" in repr(contents) or "c2lnbmVk" in repr(contents)
+
+
 async def test_whisper_and_kokoro_by_default(monkeypatch):
     loaded = []
     monkeypatch.setattr(session_factory, "load_whisper_model", lambda name: loaded.append(("whisper", name)) or FakeWhisper())
@@ -157,3 +194,17 @@ async def test_whisper_and_kokoro_by_default(monkeypatch):
     assert isinstance(s.tts, tts.StreamAdapter) and isinstance(s.tts._wrapped_tts, KokoroTTS)
     assert isinstance(s.tts._sentence_tokenizer, ClauseTokenizer)
     assert isinstance(s.vad, FakeVAD)
+
+
+def test_a_plugin_without_the_private_signature_store_still_makes_a_model(monkeypatch):
+    """Spec 012 review M2: then each model keeps its own again."""
+
+    class Bare:
+        def __init__(self, *, model, **_options) -> None:
+            self.model = model
+
+    given = []
+    monkeypatch.setattr(session_factory.google, "LLM", Bare)
+    monkeypatch.setattr(session_factory, "HedgedLLM", lambda models, **_options: given.append(models) or "hedged")
+    assert build_llm(Settings(google_api_key="test-key"), "gemini-3.5-flash-lite") == "hedged"
+    assert len(given[0]) == 2

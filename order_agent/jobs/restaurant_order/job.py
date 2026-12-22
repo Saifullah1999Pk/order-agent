@@ -30,12 +30,15 @@ OPENING_TEXT = "Nobody has spoken yet. Open the call: greet, say you'd like to p
 # Spoken without the LLM when it fails for good mid-call (LiveKit head only); then the call is dropped.
 UNAVAILABLE_LINE = "I'm sorry, I can't continue this call right now. I'll call back later. Goodbye."
 
+SILENCE_LINE = "I can't hear you, so I'll end the call. I'll call back later. Goodbye."
+
 
 class RestaurantOrderJob(Job):
     job_id = "restaurant_order"
     role: Literal["calling", "answering"] = "calling"
     opening = Opening(3.0, OPENING_TEXT)
     unavailable_line = UNAVAILABLE_LINE
+    silence_line = SILENCE_LINE
 
     def __init__(self, brief: OrderBrief, menu_names: list[str] | None = None, *, now: datetime | None = None) -> None:
         now = now if now is not None else datetime.now()

@@ -293,3 +293,19 @@ async def test_client_and_server_agree():
     assert await client.call_start(call["call_id"], call["room"], call["job_id"]) is False
     assert await client.call_end(call["call_id"], call["room"], "ordered", "r.json") is True
     assert not app.slot.busy
+
+
+async def test_phone_status_is_posted_once_with_every_value_as_text():
+    """Spec 012: the dialler asks again itself before it dials; the app's 409 stops it."""
+    posts = []
+
+    async def post(url, headers, body, timeout):
+        posts.append((url, body))
+        return 409
+
+    callbacks = WebAppCallbacks("http://127.0.0.1:7860", "t", post=post)
+    assert await callbacks.phone_status("c-1", "call-c-1", "waiting_retry", attempt=2, result="busy",
+                                        detail="sip 486") == 409
+    assert posts == [("http://127.0.0.1:7860/internal/livekit/phone-status",
+                      {"call_id": "c-1", "room": "call-c-1", "status": "waiting_retry", "attempt": "2",
+                       "result": "busy", "detail": "sip 486"})]

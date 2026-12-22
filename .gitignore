@@ -5,3 +5,10 @@ evals/results/
 __pycache__/
 .superpowers/
 recordings/
+phones.yaml
+/voices/
+/phones.robot.yaml
+/robot*.jsonl
+/caller*.jsonl
+/heard/
+/staff-heard/

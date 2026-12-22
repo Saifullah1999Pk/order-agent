@@ -21,6 +21,7 @@ class FakeLiveKitApi:
         self.log: list[tuple] = []
         self.fail: dict[str, BaseException] = {}
         self.participants: list | None = []
+        self.rooms: list[str] = []  # what list_rooms returns
         self.closed = 0
         self.room = _RoomService(self)
         self.agent_dispatch = _DispatchService(self)
@@ -54,6 +55,11 @@ class _RoomService:
         self._fake._check("delete_room")
         return api.DeleteRoomResponse()
 
+    async def list_rooms(self, req: api.ListRoomsRequest):
+        self._fake.log.append(("list_rooms", req))
+        self._fake._check("list_rooms")
+        return api.ListRoomsResponse(rooms=[api.Room(name=name) for name in self._fake.rooms])
+
     async def list_participants(self, req: api.ListParticipantsRequest):
         self._fake.log.append(("list_participants", req))
         self._fake._check("list_participants")
@@ -61,6 +67,7 @@ class _RoomService:
             raise api.ServerError(api.ServerErrorCode.NOT_FOUND, "room not found", status=404)
         return api.ListParticipantsResponse(participants=[
             api.ParticipantInfo(identity=i, kind=api.ParticipantInfo.Kind.AGENT if i.startswith("agent")
+                                else api.ParticipantInfo.Kind.SIP if i.startswith(("sip_", "staff", "phone"))
                                 else api.ParticipantInfo.Kind.STANDARD)
             for i in self._fake.participants])
 
@@ -95,7 +102,7 @@ class FakeClock:
     async def advance(self, secs: float) -> None:
         target = self.now + secs
         while True:
-            await settle()
+            await settle(100)  # a call has several layers between two sleeps
             due = [w for w in self._waiters if w[0] <= target and not w[1].done()]
             if not due:
                 break

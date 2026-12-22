@@ -178,3 +178,24 @@ def test_help_line_imports_no_framework():
     )
     result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+# --- greeting first (spec 012 T022): the head's choice, off by default
+
+
+def test_greeting_first_is_an_opening_at_once(bundu, job):
+    greets = HelpLineJob(bundu, speaks_first=True)
+    assert greets.opening.wait_secs == 0
+    assert '"Hello, you have reached Bundu Khan. How can I help you?"' in greets.opening.text
+    assert "The caller speaks first" in job.instructions() and "You speak first" not in job.instructions()
+    assert "You speak first" in greets.instructions() and "The caller speaks first" not in greets.instructions()
+    same = [line for line in job.instructions().splitlines() if "peaks first" not in line]
+    assert same == [line for line in greets.instructions().splitlines() if "ou speak first" not in line]
+
+
+def test_the_head_passes_the_choice_through_the_registry():
+    registry = JobRegistry(RESTAURANTS)
+    request = registry.parse_request({"job_id": "help_line", "choice_id": "bundu_khan"}, NOW)
+    assert registry.create(request, NOW).opening is None
+    assert registry.create(request, NOW, {"speaks_first": False}).opening is None
+    assert registry.create(request, NOW, {"speaks_first": True}).opening is not None

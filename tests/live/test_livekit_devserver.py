@@ -235,15 +235,10 @@ async def test_agent_down_frees_slot_after_20s():
     from order_agent.heads.shared.call_slot import CallSlot
     from order_agent.jobs.registry import JobRegistry
 
-    settings = load_settings()
+    settings = load_settings().model_copy(update={"livekit_name": "order-agent-down"})
     slot = CallSlot()
     calls = web.LiveKitCalls(lambda: settings, JobRegistry(ROOT / "restaurants"), slot=slot)
-    real = web.AGENT_NAME
-    web.AGENT_NAME = "order-agent-down"
-    try:
-        join_pass = await calls.join(json.dumps(CALL).encode("utf-8"))
-    finally:
-        web.AGENT_NAME = real
+    join_pass = await calls.join(json.dumps(CALL).encode("utf-8"))
     assert slot.busy
     await asyncio.sleep(web.RESERVE_SECS + 3)
     assert not slot.busy and calls.reservation is None

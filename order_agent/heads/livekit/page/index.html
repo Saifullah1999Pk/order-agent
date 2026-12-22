@@ -48,6 +48,11 @@
         <button id="call-button" class="btn btn-call" type="button" disabled>Call</button>
         <p id="call-status" class="status" role="status">Loading…</p>
       </div>
+      <div id="phone-panel" class="phone-panel" hidden>
+        <label for="phone-choice">Or let the agent phone</label>
+        <select id="phone-choice"></select>
+        <button id="phone-button" class="btn btn-phone" type="button">Call by phone</button>
+      </div>
       <p id="call-error" class="error" role="alert" hidden></p>
 
       <h3 id="conversation-title" class="conversation-title">Conversation</h3>
@@ -61,7 +66,7 @@
   </main>
 
   <footer class="foot">
-    <p>The page uses your microphone for the call. One call at a time. The menus are samples.</p>
+    <p>The page uses your microphone for the call (not when the agent phones somebody). One call at a time. The menus are samples.</p>
   </footer>
 </body>
 </html>

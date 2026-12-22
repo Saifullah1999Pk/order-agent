@@ -3,7 +3,7 @@
 import time
 
 import pytest
-from livekit.agents import APIConnectionError, APIConnectOptions, llm
+from livekit.agents import APIConnectionError, APIConnectOptions, APIStatusError, llm
 
 from livekit_fakes import ScriptedLLM
 from order_agent.heads.livekit.hedged_llm import HedgedLLM
@@ -95,3 +95,60 @@ async def test_it_fails_once_every_model_has_failed_and_time_is_up():
     with pytest.raises(APIConnectionError, match="every model failed"):
         await _ask([_Flaky(99), _Flaky(99)], hedge=0.1, limit=0.3)
     assert time.perf_counter() - started < 2
+
+
+class _BreaksOff(ScriptedLLM):
+    """Sends ``chunks``, then fails as Google's 503 "high demand" does in the middle of a reply (the plugin marks it
+    not retryable once anything has been sent). Asked again, it answers."""
+
+    def __init__(self, chunks, text: str = "Hello. I would like to order.", status: int = 503) -> None:
+        super().__init__()
+        self.first, self.text, self.status, self.asked = chunks, text, status, 0
+
+    def chat(self, **kwargs):
+        self.asked += 1
+        if self.asked > 1:
+            self.scripts.append((0, [_say(self.text)]))
+            return super().chat(**kwargs)
+        chunks, status = self.first, self.status
+
+        class Broken:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return None
+
+            async def __aiter__(self):
+                for chunk in chunks:
+                    yield chunk
+                raise APIStatusError("high demand", status_code=status, retryable=False)
+
+        return Broken()
+
+
+async def test_a_reply_that_breaks_off_before_a_whole_sentence_is_asked_again():
+    """Phone call 20261216-105406: Gemini broke off at the start of its reply and the call was ended."""
+    first, second = _BreaksOff([_say("Hello, I wou")]), ScriptedLLM([(5, [_say("late")])])
+    text, _ = await _ask([first, second], hedge=0.1, limit=2)
+    assert text == "Hello. I would like to order." and first.asked == 2
+
+
+async def test_the_other_model_takes_over_a_reply_that_breaks_off():
+    first, second = _BreaksOff([_say("Hello, I wou")], status=400), ScriptedLLM([(0, [_say("Go ahead.")])])
+    text, _ = await _ask([first, second], hedge=5, limit=2)
+    assert text == "Go ahead." and first.asked == 1
+
+
+async def test_a_reply_that_breaks_off_after_a_whole_sentence_keeps_what_was_said():
+    first, second = _BreaksOff([_say("Hello there. "), _say("What do")]), ScriptedLLM([(0, [_say("No")])])
+    text, _ = await _ask([first, second], hedge=5, limit=2)
+    assert text.startswith("Hello there. ") and "No" not in text and not second.requests
+
+
+async def test_a_tool_call_already_sent_is_not_repeated_when_the_reply_breaks_off():
+    call = llm.ChatChunk(id="x", delta=llm.ChoiceDelta(role="assistant", tool_calls=[
+        llm.FunctionToolCall(name="set_fees", arguments="{}", call_id="c1")]))
+    first, second = _BreaksOff([call]), ScriptedLLM([(0, [_say("No")])])
+    await _ask([first, second], hedge=5, limit=2)
+    assert first.asked == 1 and not second.requests

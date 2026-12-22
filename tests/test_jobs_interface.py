@@ -41,3 +41,14 @@ def test_tool_outcome_payload_unchanged_by_end():
     plain = ToolOutcome(ok=True, message="bye", run_llm=False, ended=True)
     ending = dataclasses.replace(plain, end=("ordered", "done"))
     assert ending.as_payload() == plain.as_payload() == {"ok": True, "message": "bye"}
+
+
+def test_a_silent_line_has_its_own_goodbye(tmp_path):
+    """Spec 012 review M7: "I can't answer questions right now" is no goodbye to somebody who cannot be heard."""
+    from livekit_fakes import FakeJob
+    from order_agent.jobs.help_line.job import HelpLineJob
+    from order_agent.jobs.restaurant_order.job import RestaurantOrderJob
+
+    assert HelpLineJob.silence_line == "I can't hear you, so I'll end the call. Please call again. Goodbye."
+    assert RestaurantOrderJob.silence_line == "I can't hear you, so I'll end the call. I'll call back later. Goodbye."
+    assert FakeJob().silence_line == FakeJob.unavailable_line  # a job without one of its own
