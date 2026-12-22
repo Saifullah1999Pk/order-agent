@@ -1,7 +1,6 @@
 """voiceregress records live calls when ORDER_AGENT_RECORD_CALLS names a folder (it is not a dependency)."""
 
 import asyncio
-import logging
 from pathlib import Path
 
 from order_agent.config import Settings
@@ -39,13 +38,38 @@ def test_a_call_is_recorded_with_what_it_was_started_with(monkeypatch, tmp_path)
     assert seen["agent_inputs"] == Call.inputs
 
 
-def test_without_voiceregress_the_call_goes_on(monkeypatch, tmp_path, caplog):
+def test_without_voiceregress_the_call_goes_on(monkeypatch, tmp_path):
+    from loguru import logger
+
     def missing():
         raise ImportError("No module named 'voiceregress'")
 
     monkeypatch.setattr(call_recorder, "_record", missing)
-    with caplog.at_level(logging.WARNING):
+    said = []
+    sink = logger.add(said.append, level="WARNING")
+    try:
         asyncio.run(call_recorder.start_recording(object(), Live(), Call(), Settings(record_calls=tmp_path)))
+    finally:
+        logger.remove(sink)
+    assert any("Not recording this call" in str(m) for m in said)
+
+
+def test_the_version_is_looked_up_off_the_calls_event_loop(monkeypatch, tmp_path):
+    import threading
+
+    threads = []
+
+    def version():
+        threads.append(threading.current_thread())
+        return "abc"
+
+    async def record(ctx, session, folder, **options):
+        return folder
+
+    monkeypatch.setattr(call_recorder, "_version", version)
+    monkeypatch.setattr(call_recorder, "_record", lambda: record)
+    asyncio.run(call_recorder.start_recording(object(), Live(), Call(), Settings(record_calls=tmp_path)))
+    assert threads and threads[0] is not threading.main_thread()  # git may take seconds; the call must not wait
 
 
 def test_the_setting_is_read_from_the_environment(monkeypatch, tmp_path):

@@ -7,6 +7,7 @@ it next to order-agent to record. A missing package or any recorder error is log
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import subprocess
 from pathlib import Path
@@ -40,8 +41,9 @@ async def start_recording(ctx: Any, live: Any, call: Any, settings: Settings) ->
     if settings.record_calls is None:
         return
     try:
+        version = await asyncio.to_thread(_version)  # git can take seconds: not on the call's event loop
         folder = await _record()(ctx, live.session, settings.record_calls, agent_name="order-agent",
-                                 agent_inputs=dict(getattr(call, "inputs", None) or {}), agent_version=_version())
+                                 agent_inputs=dict(getattr(call, "inputs", None) or {}), agent_version=version)
     except Exception as exc:  # an ImportError included: recording is never worth a failed call
         logger.warning(f"Not recording this call for voiceregress: {type(exc).__name__}: {exc}")
         return
