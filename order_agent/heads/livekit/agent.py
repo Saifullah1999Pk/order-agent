@@ -36,15 +36,19 @@ import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable
 from typing import Any
 
-from livekit.agents import Agent, ModelSettings, RunContext, StopResponse, llm
+from livekit import rtc
+from livekit.agents import Agent, ModelSettings, RunContext, StopResponse, llm, stt
 from livekit.agents.types import FlushSentinel
+from loguru import logger
 
 from order_agent.config import Settings
 from order_agent.controller.session import CallSession
 from order_agent.controller.speech import SpokenTextGuard
 from order_agent.controller.tools import END_CALL, HAND_OVER
+from order_agent.heads.livekit.call_recording import CallRecording
 from order_agent.heads.livekit.hold import CallerSpeech, ReplyHold
 from order_agent.heads.livekit.sentences import SentenceCutter
+from order_agent.heads.livekit.stt_chain import RecogniserChain
 from order_agent.heads.livekit.tools import JobTools
 
 
@@ -96,11 +100,13 @@ async def _nothing() -> AsyncIterator[Any]:
 class JobAgent(Agent):
     """``machine``: says whether the far end turned out to be a machine (a voicemail): its words get no reply.
     ``away``: says whether the agent is out of the conversation (it connects the caller with a person): what is said
-    meanwhile is not for it, so it is neither kept nor sent to the LLM."""
+    meanwhile is not for it, so it is neither kept nor sent to the LLM. ``recording``: saves the caller's audio and
+    transcripts (ORDER_AGENT_SAVE_AUDIO)."""
 
-    def __init__(self, call: CallSession, *, acknowledge: bool = True,
-                 machine: Callable[[], bool] | None = None, away: Callable[[], bool] | None = None) -> None:
+    def __init__(self, call: CallSession, *, acknowledge: bool = True, machine: Callable[[], bool] | None = None,
+                 away: Callable[[], bool] | None = None, recording: CallRecording | None = None) -> None:
         self._call = call
+        self._recording = recording
         self._far_end_is_a_machine = machine or (lambda: False)
         self._away = away or (lambda: False)
         self._acknowledge = acknowledge
@@ -149,6 +155,62 @@ class JobAgent(Agent):
         if self._call.goodbye_answered and not self._lines_forgotten:
             self._lines_forgotten = True
             self._guard.forget_lines()
+
+    # --- hearing the caller
+
+    def stt_node(self, audio: AsyncIterable[rtc.AudioFrame], model_settings: ModelSettings):
+        """LiveKit's own node, plus two things that only apply when asked for. With a streaming recogniser (Deepgram,
+        spec 013) its events pass through the chain that feeds CallerSpeech from them and reads their final text for
+        rupees, and the audio is counted; with Whisper alone (``local``) they pass untouched, Whisper feeds
+        CallerSpeech itself. With a recording the audio and the final transcripts are saved on the way. Neither may
+        stop the agent hearing: an error in either is logged and the audio and events go on."""
+        chain = getattr(self.session, "stt", None)
+        chain = chain if isinstance(chain, RecogniserChain) else None
+        if chain is None and self._recording is None:
+            return Agent.default.stt_node(self, audio, model_settings)
+        return self._heard(Agent.default.stt_node(self, self._tapped(audio, chain), model_settings), chain)
+
+    async def _tapped(self, audio: AsyncIterable[rtc.AudioFrame], chain: RecogniserChain | None) -> AsyncIterator[rtc.AudioFrame]:
+        async for frame in audio:
+            if chain is not None:
+                chain.audio_sent(frame)
+            self._save(lambda recording: recording.push(frame))
+            yield frame
+
+    def _save(self, action: Callable[[CallRecording], None]) -> None:
+        """Saving is off for the rest of the call after its first failure (a full disk must not make the agent deaf)."""
+        recording = self._recording
+        if recording is None:
+            return
+        try:
+            action(recording)
+        except Exception as exc:
+            logger.warning(f"Saving the call's audio failed ({type(exc).__name__}: {exc}); it is off for the rest of the call")
+            self._recording = None
+            with contextlib.suppress(Exception):
+                recording.close()
+
+    async def _heard(self, events: AsyncIterable[stt.SpeechEvent | str], chain: RecogniserChain | None) -> AsyncIterator[Any]:
+        try:
+            async for event in events:
+                if isinstance(event, stt.SpeechEvent):
+                    if chain is not None:
+                        try:
+                            event = chain.heard(event)
+                        except Exception:
+                            logger.exception("Reading a speech event failed; it is passed on as it is")
+                    if event.type == stt.SpeechEventType.FINAL_TRANSCRIPT and event.alternatives:
+                        who = chain.recogniser if chain is not None else "whisper"
+                        self._save(lambda recording: recording.note(who, event.alternatives[0].text))
+                yield event
+        finally:
+            if chain is not None:
+                chain.stream_ended()
+
+    def stop_recording(self) -> None:
+        """The call is over: the saved audio is finished."""
+        if self._recording is not None:
+            self._recording.close()
 
     # --- preemptive generation
 
@@ -317,5 +379,7 @@ class JobAgent(Agent):
 
 def build_agent(call: CallSession, settings: Settings, machine: Callable[[], bool] | None = None,
                 away: Callable[[], bool] | None = None) -> JobAgent:
-    """The call's agent; the "Okay." follows ORDER_AGENT_ACK as on the Pipecat head (on unless set to off)."""
-    return JobAgent(call, acknowledge=settings.acknowledge == "on", machine=machine, away=away)
+    """The call's agent; the "Okay." follows ORDER_AGENT_ACK as on the Pipecat head (on unless set to off), and the
+    caller's audio is saved with ORDER_AGENT_SAVE_AUDIO (named by the call's start, like its report)."""
+    recording = CallRecording(settings.save_audio, f"{call.started_at:%Y%m%d-%H%M%S}") if settings.save_audio else None
+    return JobAgent(call, acknowledge=settings.acknowledge == "on", machine=machine, away=away, recording=recording)

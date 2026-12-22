@@ -16,7 +16,7 @@ from order_agent.heads.voice.llm_factory import build_bot_llm
 def test_with_a_groq_key_the_bot_uses_no_groq_by_default(brief, monkeypatch):
     monkeypatch.setattr(WhisperSTTService, "_load", lambda self: None)
     settings = Settings(google_api_key="g", groq_api_key="k")
-    assert (settings.stt, settings.backup_llm) == ("local", "none")
+    assert settings.stt != "groq" and settings.backup_llm == "none"  # the default (deepgram) is local Whisper on Pipecat
     assert type(build_stt(settings, brief)) is LocalWhisperSTTService
     assert isinstance(build_bot_llm(settings, "x"), GoogleLLMService)
 

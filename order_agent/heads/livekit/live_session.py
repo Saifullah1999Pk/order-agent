@@ -58,6 +58,7 @@ def wire(ctx: Any, call: CallSession, settings: Settings, parts: LiveParts,
     from order_agent.heads.livekit.hooks import LiveKitHooks, ResultSender
     from order_agent.heads.livekit.latency import LatencyLogger
     from order_agent.heads.livekit.session_factory import build_llm, build_session
+    from order_agent.heads.livekit.stt_chain import RecogniserChain
 
     session = build_session(settings, call.job, models=parts.models, llm=build_llm(settings, parts.model))
     agent = build_agent(call, settings, machine, away)
@@ -67,6 +68,9 @@ def wire(ctx: Any, call: CallSession, settings: Settings, parts: LiveParts,
     bridge.away = away or bridge.away
     bridge.attach(session)
     LatencyLogger(llm_stage=agent.llm_stage_secs).attach(session)
+    if isinstance(session.stt, RecogniserChain):  # the gateway's minutes (spec 013 FR-005)
+        session.on("close", lambda _ev: logger.info(session.stt.usage_line()))
+    session.on("close", lambda _ev: agent.stop_recording())
     session.on("close", lambda _ev: ctx.shutdown(reason="agent session closed"))  # the job ends with the session
     call.attach_hooks(hooks)
     return LiveSession(session, agent, bridge, hooks)

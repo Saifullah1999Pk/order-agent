@@ -188,7 +188,7 @@ async def test_whisper_and_kokoro_by_default(monkeypatch):
     monkeypatch.setattr(session_factory.silero.VAD, "load", classmethod(lambda cls: loaded.append(("vad",)) or FakeVAD()))
     models = session_factory.load_speech_models(Settings(whisper_model="small"))
     assert loaded == [("whisper", "small"), ("kokoro",), ("vad",)]  # the server preloads these once per process
-    s = build_session(Settings(), FakeJob(), models=models, llm=google.LLM(model="gemini-2.5-flash", api_key="test"))
+    s = build_session(Settings(stt="local"), FakeJob(), models=models, llm=google.LLM(model="gemini-2.5-flash", api_key="test"))
     assert isinstance(s.stt, WhisperSTT)
     assert s.stt._hint == FakeJob().stt_hint()  # the job's hint (None for this job)
     assert isinstance(s.tts, tts.StreamAdapter) and isinstance(s.tts._wrapped_tts, KokoroTTS)
