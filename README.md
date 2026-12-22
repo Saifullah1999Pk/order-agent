@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 2893 passing |
+| Unit tests | 2895 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -384,7 +384,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/voice/acknowledge.py` | Voice head | Queues the controller's "Okay." to the TTS while a turn's tools run (`ORDER_AGENT_ACK=off` to turn it off; off in scored runs) |
 | `order_agent/heads/voice/probe.py` | Voice head | Gemini availability probe run before the call |
 | `order_agent/heads/livekit/call_recorder.py` | LiveKit head | With ORDER_AGENT_RECORD_CALLS, records each call for voiceregress (LiveKit's own conversation, audio, the call request); never fails a call |
-| `order_agent/heads/livekit/replay_target.py` | LiveKit head | The agent as voiceregress replays it: the job's prompt, tools and first model; its tools never run |
+| `order_agent/heads/livekit/replay_target.py` | LiveKit head | The agent as voiceregress replays it: the job's prompt, tools and first model; its tools never run. `build_stt`: the call's recogniser, for audio tests |
 | `order_agent/heads/livekit/tools.py` | LiveKit head | The job's tool specs as LiveKit raw-schema tools built at runtime; each call runs through `CallSession.perform` (a refusal is a normal result), the outcome goes back as JSON with `reply_required` false only after a successful end; tools are re-read after each call (`plan_order` appearing) |
 | `order_agent/heads/livekit/local_stt.py` | LiveKit head | `WhisperSTT`: local faster-whisper (`small`, int8, CPU, loaded once per process) as a non-streaming LiveKit STT, prompted with the job's hint; drops an echoed hint or a silence phantom (LiveKit's stream adapter cuts the segments with the session's VAD) |
 | `order_agent/heads/livekit/local_tts.py` | LiveKit head | `KokoroTTS`: local Kokoro (voice af_heart, 24 kHz, loaded once per process, same model files as the Pipecat head) as a non-streaming LiveKit TTS, given to LiveKit's stream adapter with `ClauseTokenizer` so each sentence is synthesised clause by clause (first audio sooner) |

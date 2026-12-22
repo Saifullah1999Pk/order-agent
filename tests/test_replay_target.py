@@ -34,3 +34,25 @@ async def test_its_tools_do_nothing():
 def test_bad_inputs_are_explained():
     with pytest.raises(ValueError, match="nope"):
         replay_target.build({**INPUTS, "choice_id": "nope"}, datetime(2026, 12, 18, tzinfo=timezone.utc))
+
+
+def test_the_recogniser_is_the_calls_own_without_the_whisper_fallback(monkeypatch):
+    """voiceregress audio tests: a gateway failure must show as an error, not as Whisper's words."""
+    from livekit.agents import inference
+
+    monkeypatch.setattr(replay_target, "load_settings",
+                        lambda: Settings(stt="deepgram", livekit_api_key="k", livekit_api_secret="s"))
+    recogniser = replay_target.build_stt(INPUTS, datetime(2026, 12, 18, 10, 44, tzinfo=timezone.utc))
+    assert isinstance(recogniser, inference.STT)
+    assert recogniser.model == "deepgram/nova-3"
+    options = recogniser._opts.extra_kwargs
+    assert options["smart_format"] and options["numerals"] and "chicken karahi" in options["keyterm"]
+
+
+def test_with_local_speech_the_recogniser_is_whisper(monkeypatch):
+    from order_agent.heads.livekit.local_stt import WhisperSTT
+
+    monkeypatch.setattr(replay_target, "load_settings", lambda: Settings(stt="local", whisper_model="tiny"))
+    monkeypatch.setattr(replay_target, "load_whisper_model", lambda name: f"model {name}")
+    recogniser = replay_target.build_stt(INPUTS, datetime(2026, 12, 18, 10, 44, tzinfo=timezone.utc))
+    assert isinstance(recogniser, WhisperSTT)
