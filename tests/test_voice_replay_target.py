@@ -1,0 +1,40 @@
+"""heads/voice/replay_target: the restaurant agent on the Pipecat head, as voiceregress replays it."""
+
+from datetime import datetime, timezone
+
+import pytest
+from pipecat.services.google.llm import GoogleLLMService
+
+from order_agent.config import Settings
+from order_agent.heads.voice import replay_target
+
+INPUTS = {"job_id": "restaurant_order", "choice_id": "bundu_khan",
+          "fields": {"what": "Dinner for 2", "budget_pkr": "3000", "avoid": ["beef"], "deliver_by": "22:00"}}
+AT = datetime(2026, 12, 18, 10, 44, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def settings(monkeypatch):
+    monkeypatch.setattr(replay_target, "load_settings", lambda: Settings(google_api_key="k", model="m-1"))
+    # voiceregress is not a dependency: its ReplayAgent is loaded only when a replay builds the agent
+    monkeypatch.setattr(replay_target, "_replay_agent", lambda llm, context: (llm, context))
+
+
+def test_the_agent_has_the_jobs_prompt_tools_and_model(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # it runs from any folder
+    llm, context = replay_target.build(INPUTS, AT)
+    assert isinstance(llm, GoogleLLMService)
+    assert llm._settings.model == "m-1"
+    assert "Dinner for 2" in llm._settings.system_instruction and "3000" in llm._settings.system_instruction
+    assert {"confirm_order", "plan_order"} <= {t.name for t in context.tools.standard_tools}
+
+
+def test_its_tools_have_no_handler():
+    """A replay never runs a tool: nothing is registered that could place an order."""
+    _, context = replay_target.build(INPUTS, AT)
+    assert all(t.handler is None for t in context.tools.standard_tools)
+
+
+def test_bad_inputs_are_explained():
+    with pytest.raises(ValueError, match="nope"):
+        replay_target.build({**INPUTS, "choice_id": "nope"}, AT)
