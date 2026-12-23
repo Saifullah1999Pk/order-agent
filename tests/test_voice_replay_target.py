@@ -38,3 +38,15 @@ def test_its_tools_have_no_handler():
 def test_bad_inputs_are_explained():
     with pytest.raises(ValueError, match="nope"):
         replay_target.build({**INPUTS, "choice_id": "nope"}, AT)
+
+
+def test_the_recogniser_is_the_heads_own_whisper_with_the_menu_as_hints(monkeypatch):
+    """voiceregress audio tests on Pipecat: the clip goes into the recogniser a call on this head would use."""
+    from pipecat.services.whisper.stt import WhisperSTTService
+
+    monkeypatch.setattr(WhisperSTTService, "_load", lambda self: None)  # no model is loaded in a unit test
+    monkeypatch.setattr(replay_target, "load_settings", lambda: Settings(whisper_model="base"))
+    recogniser = replay_target.build_stt(INPUTS, AT)
+    assert isinstance(recogniser, WhisperSTTService)
+    assert recogniser._settings.model == "base"
+    assert "chicken karahi" in recogniser._settings.initial_prompt.lower()
