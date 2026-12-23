@@ -47,5 +47,7 @@ no CI at all yet.
 
 ## Assumptions
 
-- Saif adds the key as a repository secret himself, and approves the tests; until then the voice job runs nothing.
+- Saif keeps no API key on GitHub (decided 2026-12-23): in this repository the voice job runs nothing, and the voice
+  tests are run locally with `voice_ci.py`. Anyone who sets the repository up adds their own Gemini key as the secret.
+  Saif approves the tests.
 - Approved transcript tests are public text, which Saif allowed on 2026-12-22 (never audio).

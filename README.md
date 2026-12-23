@@ -300,15 +300,24 @@ uv run pytest
 
 ### CI and the voice tests
 
-GitHub runs two jobs on every push and pull request (`.github/workflows/ci.yml`, spec 014). `unit` runs the unit tests.
-`voice` replays the approved [voiceregress](https://github.com/Saifullah1999Pk/voiceregress) tests in `voice-tests/`
-(transcript tests only) against the agent with Gemini's free tier. Only a test that fails fails the job; a used-up quota
-or an outage shows a warning instead. To turn it on, add the Gemini key as a repository secret named `GOOGLE_API_KEY`
-(Settings, Secrets and variables, Actions). Without it, or without an approved test, the job runs nothing and says so.
-A red job blocks merging only once it is a required check (Settings, Branches, a rule for `main` that requires `unit`
-and `voice`). The unit job also checks, offline, that the agent still builds with every tool and argument the approved
-tests check, since voiceregress reports that only as "could not run". CI runs on pull requests and on pushes to
-`main`; a newer run of the same branch cancels the older one.
+GitHub runs two jobs on pull requests and on pushes to `main` (`.github/workflows/ci.yml`, spec 014); a newer run of the
+same branch cancels the older one.
+
+- `unit` runs the unit tests. It also checks, offline, that the agent still builds with every tool and argument the
+  approved voice tests check, since voiceregress reports that only as "could not run".
+- `voice` replays the approved [voiceregress](https://github.com/Saifullah1999Pk/voiceregress) tests in `voice-tests/`
+  (transcript tests only) with Gemini. This repository keeps no API key on GitHub, so here the job says it did not run
+  and passes. In your own copy, add your own Gemini key as a repository secret named `GOOGLE_API_KEY` (Settings,
+  Secrets and variables, Actions) and the job runs on your quota. Only a test that fails fails the job; a used-up
+  quota or an outage shows a warning instead.
+
+Run the voice tests here, with the key from your own `.env` (it never leaves your machine):
+
+```bash
+UV_ENV_FILE=.env uv run --with "voiceregress @ git+https://github.com/Saifullah1999Pk/voiceregress@f2d63c2c3875d03952fdb87833d0d579b3fa3e90" python voice_ci.py
+```
+
+A red job blocks merging only once it is a required check (Settings, Branches, a rule for `main` that requires it).
 
 ## Architecture
 
