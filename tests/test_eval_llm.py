@@ -19,7 +19,10 @@ def test_gemini_llm_reads_key_from_dotenv_file(monkeypatch, tmp_path):
 
     env_file = tmp_path / ".env"
     env_file.write_text("GOOGLE_API_KEY=key-from-file\n")
-    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    # setenv first: delenv alone records nothing when the key is not set, and the key read from the file would stay
+    # in os.environ for every later test (review of 014, M3)
+    monkeypatch.setenv("GOOGLE_API_KEY", "")
+    monkeypatch.delenv("GOOGLE_API_KEY")
     monkeypatch.setattr(config, "load_dotenv", partial(load_dotenv, dotenv_path=env_file))
     llm = gemini_llm({})
     assert llm._client.api_key == "key-from-file"

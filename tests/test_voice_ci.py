@@ -34,8 +34,9 @@ def test_a_broken_file_is_run_so_voiceregress_reports_it(tmp_path):
         (True, 0, None, Outcome(0, "notice", "no approved voice test yet: nothing to run")),
         (True, 2, 0, Outcome(0, "notice", "2 approved voice test(s) passed")),
         (True, 2, 1, Outcome(1, "error", "a voice test failed: an old mistake is back (see the run's output)")),
-        (True, 2, 2, Outcome(0, "warning", "voice tests could not run (quota, outage or a test not approved): "
-                                           "not counted as a failure, see the run's output")),
+        (True, 2, 2, Outcome(0, "warning", "voice tests could not run (quota, outage, a key that no longer works or "
+                                           "a test not approved): not counted as a failure, see the run's output; the "
+                                           "unit job checks that the agent still builds with every tool the tests need")),
     ],
 )
 def test_the_outcome_of_each_case(has_key, approved, code, expected):
@@ -43,7 +44,8 @@ def test_the_outcome_of_each_case(has_key, approved, code, expected):
 
 
 def test_any_other_exit_code_is_a_failure():
-    assert outcome(has_key=True, approved=1, exit_code=3).exit == 1
+    assert outcome(has_key=True, approved=1, exit_code=3) == Outcome(
+        1, "error", "voiceregress stopped unexpectedly (exit 3); see the run's output")
 
 
 def test_main_runs_voiceregress_on_the_approved_tests_and_annotates(tmp_path, monkeypatch, capsys):
@@ -67,3 +69,19 @@ def test_without_the_key_nothing_is_run(tmp_path, monkeypatch, capsys):
     (tmp_path / "voice-tests" / "a.yaml").write_text(APPROVED, encoding="utf-8")
     assert voice_ci.main(env={"GOOGLE_API_KEY": ""}, run=lambda *a, **k: pytest.fail("ran")) == 0
     assert capsys.readouterr().out.startswith("::notice::no GOOGLE_API_KEY secret")
+
+
+# The unit job checks offline what voiceregress would only report as "could not run" (review of 014, I1).
+from order_agent.evaltools.voice_ci import missing_for  # noqa: E402
+
+
+def test_a_test_needs_the_tools_and_arguments_it_checks():
+    tools = {"confirm_order": {"quoted_total_pkr", "delivery_minutes"}, "set_fees": {"delivery_fee_pkr"}}
+    test = {"expect": [
+        {"check": "argument_said", "tool": "confirm_order", "argument": "delivery_minutes"},
+        {"check": "tool_called", "tool": "set_fees", "arguments": {"delivery_fee_pkr": 150, "tax_pkr": 0}},
+        {"check": "tool_not_called", "tool": "end_call"},
+        {"check": "not_said", "pattern": "PKR"},
+    ]}
+    assert missing_for(test, tools) == ["set_fees has no argument tax_pkr", "the agent has no tool named end_call"]
+    assert missing_for({"expect": [{"check": "not_said", "pattern": "x"}]}, {}) == []

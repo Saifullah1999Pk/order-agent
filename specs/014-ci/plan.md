@@ -15,7 +15,7 @@ only in GitHub's secret store and the voice job's environment.
 | --- | --- |
 | `.github/workflows/ci.yml` | jobs `unit` and `voice`; actions pinned by commit (as voiceregress's CI) |
 | `order_agent/evaltools/voice_ci.py` | `approved_tests(folder) -> list[Path]` (test files holding an `approval:`; audio tests left out); `outcome(has_key, approved, exit_code) -> Outcome(exit, message, level)`: nothing to run 0 notice, passed 0, failed 1 error, could not run 0 warning; `main(argv, run=subprocess.run)` prints GitHub annotations |
-| `voice_ci.py` | the script: `uv run --with "voiceregress[livekit] @ git+...@v0.1.0" python voice_ci.py` |
+| `voice_ci.py` | the script: `uv run --with "voiceregress @ git+...@<v0.1.0 commit>" python voice_ci.py` (no `[livekit]` extra: a second LiveKit install hid `livekit.plugins`) |
 | `voiceregress.yaml` | the project config: LiveKit replay target, the rules and redaction of `first-voice-test` |
 | `voice-tests/` | approved transcript tests (empty until Saif approves; a README line says what goes there) |
 | README | the CI and how to add the key |

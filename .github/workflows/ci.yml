@@ -1,7 +1,12 @@
 name: CI
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -25,7 +30,12 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - run: uv sync --locked
+      # voiceregress v0.1.0, pinned by its commit (a tag can be moved); installed in a step without the key
+      - run: uv run --with "$VOICEREGRESS" voiceregress --help > /dev/null
+        env:
+          VOICEREGRESS: voiceregress @ git+https://github.com/Saifullah1999Pk/voiceregress@f2d63c2c3875d03952fdb87833d0d579b3fa3e90
       - name: Replay the approved voice tests
         env:
+          VOICEREGRESS: voiceregress @ git+https://github.com/Saifullah1999Pk/voiceregress@f2d63c2c3875d03952fdb87833d0d579b3fa3e90
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }} # empty without the secret, and on a fork's pull request
-        run: uv run --with "voiceregress @ git+https://github.com/Saifullah1999Pk/voiceregress@v0.1.0" python voice_ci.py
+        run: uv run --with "$VOICEREGRESS" python voice_ci.py
