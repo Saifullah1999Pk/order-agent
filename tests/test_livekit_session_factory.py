@@ -1,6 +1,7 @@
 """The AgentSession built from Settings (spec 011 T043, research R2, R6, R12; FR-006). Fake speech models, no
 network: the Gemini plugin is only constructed."""
 
+import pytest
 from livekit.agents import AgentSession, inference, tts, vad
 from livekit.plugins import google
 
@@ -38,6 +39,14 @@ class FakeWhisper:
 class FakeKokoro:
     def create_stream(self, text, **kwargs):  # pragma: no cover - never called here
         raise NotImplementedError
+
+
+@pytest.fixture(autouse=True)
+def _livekit_keys(monkeypatch):
+    """LiveKit's turn detector reads its key from the environment when it is built; a call's worker has it, a test
+    gets a made-up one (nothing is sent)."""
+    monkeypatch.setenv("LIVEKIT_API_KEY", "test-key")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "test-secret")
 
 
 def _session(settings: Settings) -> AgentSession:
