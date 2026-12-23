@@ -89,10 +89,18 @@ async def test_the_goodbye_still_ends_the_call(brief, tmp_path, monkeypatch, ove
 
 async def test_end_call_after_a_goodbye_in_its_own_words_is_answered_once_too(brief, tmp_path, monkeypatch):
     reports = written_reports(monkeypatch)
+    requests_when_written: list[int] = []  # which end_call wrote the report: the first is cut off, the second ends
+    from order_agent.controller import session as session_module
+
+    record = session_module.write_report
     bye = text("I'm sorry, that is too late for us today, so I will not order anything. Goodbye then.")
     async with VoiceCall(_job(brief), tmp_path, live_hooks=True,
                          whisper=[("It takes two hours.", 0.05), ("No, sorry, thirty minutes.", 0.2), ("Wait, wait.", 0.2)],
                          llm=[(0, [bye, call("end_call", END)]), (0, [bye, call("end_call", END, "c2")]), (0, [])]) as c:
+        # Checking "no report yet" once the second request has started raced with that request's own end_call (spec
+        # 014: it lost on Linux); the request count when the report is written does not depend on timing.
+        monkeypatch.setattr(session_module, "write_report",
+                            lambda report, out: (requests_when_written.append(len(c.llm.requests)), record(report, out))[1])
         for heard in (1, 2):
             await c.caller.say(0.2) if heard == 1 else None
             await c.until(lambda n=heard: len(c.speaker.started_at) >= n)
@@ -100,9 +108,9 @@ async def test_end_call_after_a_goodbye_in_its_own_words_is_answered_once_too(br
             await c.caller.say(0.3)
             if heard == 1:
                 await c.until(lambda: len(c.llm.requests) == 2)
-                assert reports == []
         await c.until(lambda: c.closed)
         assert [r.outcome for r in reports] == ["not_ordered"]
+        assert requests_when_written == [2]  # written by the second end_call, after the first was answered
 
 
 async def test_an_ordered_goodbye_ends_at_once(brief, tmp_path, monkeypatch):
