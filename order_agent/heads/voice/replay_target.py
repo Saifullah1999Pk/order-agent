@@ -51,8 +51,16 @@ def build(agent_inputs: dict[str, Any], started_at: datetime) -> Any:
 
 
 def build_stt(agent_inputs: dict[str, Any], started_at: datetime) -> Any:
-    """The recogniser a call on this head uses for this request: local Whisper with the menu's names as its hints."""
+    """The recogniser a call on this head uses for this request: local Whisper with the menu's names as its hints.
+
+    Refused with ORDER_AGENT_STT=groq: the head's hedged recogniser sends the clip to Groq first, and its answer may
+    come from either model, so a replay would use the network and could not say which model heard it. Segments are
+    never saved (ORDER_AGENT_SAVE_AUDIO is for real calls)."""
+    settings = load_settings()
+    if settings.stt == "groq":
+        raise ValueError("ORDER_AGENT_STT=groq sends the clip to Groq: run audio tests with ORDER_AGENT_STT=local")
+    settings = settings.model_copy(update={"save_audio": None})
     body = {"restaurant_id": agent_inputs.get("choice_id"), "goal": agent_inputs.get("fields")}
     now = started_at.astimezone(ZoneInfo("Asia/Karachi")).replace(tzinfo=None)
-    brief, menu_names = brief_for_call(body, load_settings(), now, RESTAURANTS)
-    return head_stt(load_settings(), brief, menu_names)
+    brief, menu_names = brief_for_call(body, settings, now, RESTAURANTS)
+    return head_stt(settings, brief, menu_names)

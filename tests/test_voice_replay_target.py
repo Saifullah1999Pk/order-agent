@@ -50,3 +50,18 @@ def test_the_recogniser_is_the_heads_own_whisper_with_the_menu_as_hints(monkeypa
     assert isinstance(recogniser, WhisperSTTService)
     assert recogniser._settings.model == "base"
     assert "chicken karahi" in recogniser._settings.initial_prompt.lower()
+
+
+def test_the_recogniser_never_sends_a_clip_to_groq_nor_saves_it(monkeypatch, tmp_path):
+    """With ORDER_AGENT_STT=groq the head sends audio to Groq first: a replay says so instead of doing it quietly.
+    ORDER_AGENT_SAVE_AUDIO would write each replayed segment beside the real calls' audio."""
+    from pipecat.services.whisper.stt import WhisperSTTService
+
+    monkeypatch.setattr(WhisperSTTService, "_load", lambda self: None)
+    monkeypatch.setattr(replay_target, "load_settings", lambda: Settings(stt="groq", groq_api_key="k"))
+    with pytest.raises(ValueError, match="ORDER_AGENT_STT=local"):
+        replay_target.build_stt(INPUTS, AT)
+    monkeypatch.setattr(replay_target, "load_settings", lambda: Settings(save_audio=tmp_path))
+    replay_target.build_stt(INPUTS, AT)
+    assert list(tmp_path.iterdir()) == []
+    assert type(replay_target.build_stt(INPUTS, AT)).__name__ == "LocalWhisperSTTService"  # not the recording one
