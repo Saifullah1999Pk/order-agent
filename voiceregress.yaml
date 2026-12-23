@@ -1,0 +1,14 @@
+# voiceregress (https://github.com/Saifullah1999Pk/voiceregress): the approved tests in voice-tests/ run in CI
+# (spec 014, voice_ci.py). The rules find failures in imported calls; the target builds the agent for a replay.
+version: 1
+target: order_agent.heads.livekit.replay_target:build
+redact:
+  patterns:
+    address: ['House 12\b[^.?!]*?(Islamabad|F-7/2)']
+rules:
+  - {rule: argument_said, tool: confirm_order, argument: delivery_minutes, unit: minutes}
+  - {rule: required_first, name: contact-first, tool: confirm_order, said: ['\[address-|House 12', '\[phone-|0 ?3 ?0 ?0']}
+  - {rule: required_first, name: fees-first, tool: plan_order, tools: [set_fees]}
+  - {rule: asked_again, name: fee-again, question: '^(?!.*\btotal\b).*delivery fee[^.?!]*\?', answer: 'delivery (fee|charge|price)s?( is| of|:)? (Rs\.?|rupees)?[ -]*\d'}
+  - {rule: asked_again, name: total-again, question: '(what is|what''s|tell me|get|know) the total[^.?!]*\?', answer: 'total[^.?!]*\d'}
+  - {rule: never_say, name: say-rupees, pattern: '\bPKR\b'}

@@ -12,3 +12,6 @@ phones.yaml
 /caller*.jsonl
 /heard/
 /staff-heard/
+
+# voiceregress: the call store (imported calls); approved tests live in voice-tests/
+.voiceregress/

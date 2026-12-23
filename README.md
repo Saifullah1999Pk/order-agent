@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 2900 passing |
+| Unit tests | 2911 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -298,6 +298,14 @@ A fully local setup, with the bot, restaurant and judge all on Ollama, is descri
 uv run pytest
 ```
 
+### CI and the voice tests
+
+GitHub runs two jobs on every push and pull request (`.github/workflows/ci.yml`, spec 014). `unit` runs the unit tests.
+`voice` replays the approved [voiceregress](https://github.com/Saifullah1999Pk/voiceregress) tests in `voice-tests/`
+(transcript tests only) against the agent with Gemini's free tier. Only a test that fails fails the job; a used-up quota
+or an outage shows a warning instead. To turn it on, add the Gemini key as a repository secret named `GOOGLE_API_KEY`
+(Settings, Secrets and variables, Actions). Without it, or without an approved test, the job runs nothing and says so.
+
 ## Architecture
 
 The code is split into layers so the rules and the conversation logic can be used, and tested, without any voice framework. One call can be driven by a phone-style voice pipeline or, just as well, by plain HTTP requests.
@@ -424,6 +432,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/http_api/__main__.py` | HTTP head | Starts the server locally |
 | `order_agent/evaltools/suite.py` | Eval tools | Deterministic report checks, error classification, summary |
 | `order_agent/evaltools/stt_compare.py` | Eval tools | Scoring two speech recognisers on the same audio: phone-quality conversion (8 kHz, mu-law), transcript normalising (number words as digits), numbers right, dish names right, word error rate, and delays per recogniser from call logs |
+| `order_agent/evaltools/voice_ci.py` | Eval tools | CI's voice job: replays the approved voiceregress tests in `voice-tests/`; only a failed test fails the job, a quota or outage is a warning, no key or no test runs nothing (run by `voice_ci.py`) |
 | `order_agent/evaltools/export_call.py` | Eval tools | A saved call report as a voiceregress call record, for turning a real failure into a regression test (run by `export_call.py`) |
 | `order_agent/evaltools/throttle.py` | Eval tools | Judge rate limiting and 429 retries |
 | `order_agent/evaltools/robot_phone/__main__.py` | Eval tools | Runs the robot phone: `python -m order_agent.evaltools.robot_phone` |

@@ -1,0 +1,31 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pytest -q
+  voice:
+    # The approved voiceregress tests (spec 014). Only a failed test fails this job; see order_agent/evaltools/voice_ci.py.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Replay the approved voice tests
+        env:
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }} # empty without the secret, and on a fork's pull request
+        run: uv run --with "voiceregress @ git+https://github.com/Saifullah1999Pk/voiceregress@v0.1.0" python voice_ci.py
