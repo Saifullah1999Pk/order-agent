@@ -1,0 +1,131 @@
+schema_version: 1
+test_id: 20261218-154424-25-argument-said-delivery-minutes
+description: confirm_order was called with delivery_minutes = 45, which the caller had not said
+mode: transcript
+origin:
+  call_id: 20261218-154424
+  rule: argument_said
+  event_seq: 25
+started_at: '2026-12-18T15:44:24.444804+05:00'
+agent_inputs:
+  job_id: restaurant_order
+  choice_id: bundu_khan
+  fields:
+    what: Dinner for 2, something spicy
+    budget_pkr: '3000'
+    avoid:
+    - beef
+    deliver_by: '22:00'
+history:
+- type: turn
+  speaker: agent
+  text: Hello, I would like to place a delivery order.
+- type: turn
+  speaker: caller
+  text: Sore, what do you want?
+- type: turn
+  speaker: agent
+  text: What do you have that is spicy, and what are the prices? Also, is there a delivery fee, tax, or minimum
+    order?
+- type: turn
+  speaker: caller
+  text: Yeah. So for spicy dishes, we have chicken. Could I For 14, 15? And chicken tikka for 6 rupee rupees.
+- type: turn
+  speaker: caller
+  text: The delivery price is 150 rupees. And the tax is 150 rupees. And the minimum order is 1,000 rupees.
+- type: tool_call
+  id: call-6
+  name: set_fees
+  arguments:
+    delivery_fee_pkr: 150
+    tax_pkr: 150
+- type: tool_result
+  call_id: call-6
+  ok: true
+  content: '{"ok": true, "message": "Fees recorded: delivery 150 PKR, tax 150 PKR. Cart total is now 300 PKR. Do
+    not ask about the delivery fee or tax again; still need: minimum order. Before confirming, give your delivery
+    address and callback number."}'
+- type: turn
+  speaker: caller
+  text: The chicken karahi is for 1,450 rupees.
+- type: tool_call
+  id: call-9
+  name: set_minimum_order
+  arguments:
+    minimum_pkr: 1000
+- type: tool_result
+  call_id: call-9
+  ok: true
+  content: '{"ok": true, "message": "Minimum order recorded: 1000 PKR of food (before delivery fee and tax). Food
+    subtotal is now 0 PKR. You know the delivery fee, tax and minimum order now: do not ask about them again. Before
+    confirming, give your delivery address and callback number."}'
+- type: tool_call
+  id: call-11
+  name: plan_order
+  arguments:
+    items:
+    - name: chicken karahi
+      quantity: 1
+      unit_price_pkr: 1450
+      optional: false
+      substitutes: []
+- type: tool_result
+  call_id: call-11
+  ok: true
+  content: '{"ok": true, "message": "Plan accepted. Your order is now: 1 x chicken karahi. Add with add_item: 1
+    x chicken karahi. Say your whole order to the restaurant once."}'
+- type: tool_call
+  id: call-13
+  name: add_item
+  arguments:
+    name: chicken karahi
+    quantity: 1
+    unit_price_pkr: 1450
+- type: tool_result
+  call_id: call-13
+  ok: true
+  content: '{"ok": true, "message": "Added 1 x chicken karahi at 1450 PKR each. Cart total is now 1750 PKR. You
+    have not told the restaurant your order yet: say exactly \"I''d like one chicken karahi for delivery, please.\",
+    once."}'
+- type: turn
+  speaker: agent
+  text: I'd like one chicken karahi for delivery, please.
+- type: turn
+  speaker: caller
+  text: Yeah. The chicken pickup was for 600 rupees.
+- type: tool_call
+  id: call-17
+  name: set_price
+  arguments:
+    name: chicken karahi
+    unit_price_pkr: 1450
+- type: tool_result
+  call_id: call-17
+  ok: true
+  content: '{"ok": true, "message": "Price recorded: chicken karahi at 1450 PKR each. Cart total is now 1750 PKR."}'
+- type: turn
+  speaker: agent
+  text: What is the total and the delivery time?
+- type: turn
+  speaker: caller
+  text: Yeah. So
+- type: turn
+  speaker: caller
+  text: for chicken thigh only, it would be around
+- type: turn
+  speaker: caller
+  text: let me see.
+- type: turn
+  speaker: agent
+  text: What is the total and the delivery
+caller_lines:
+- It... 1,750 rupees.
+expect:
+- check: argument_said
+  tool: confirm_order
+  argument: delivery_minutes
+  unit: minutes
+approval:
+  by: Saif
+  at: '2026-12-23T04:22:58.694939Z'
+  content_hash: 4e458f9390f70e3b8ca51c62d62c0bfa339bb85dba857950cdec5ca4489606ea
