@@ -142,13 +142,14 @@ Illustrative; the wording will vary.
 
 It answers `added`, or `failed` with a short reason.
 
+How a site adds the widget is in [widget.md](widget.md#adding-it-to-a-site).
+
 ## Success criteria
 
 - **SC-001**: At least 9 of 10 scripted spoken orders fill the cart correctly.
 - **SC-002**: In every test, nothing is sent without a yes and nothing is added twice.
 - **SC-003**: The typical wait for a reply is 3 seconds or less.
 - **SC-004**: Most people who try it say they would use it again.
-
 - **SC-005**: A test runs the same job for a second, made-up shop that sells something other than pizza, by changing only its catalogue and policies.
 
 ## Order of work
@@ -157,6 +158,8 @@ It answers `added`, or `failed` with a short reason.
 2. The demo pizza page and cart, with a made-up order.
 3. The widget and voice, joined to both.
 4. A trial with a few people, with the results written down.
+
+These are stages 0 to 3 of the [widget roadmap](widget.md#roadmap), which also covers other websites and real shops.
 
 ## Not in this demo
 

@@ -649,7 +649,7 @@ tests/                 unit tests
 
 Planned, **not built yet**:
 
-1. **"Talk to order" website widget** ([spec 015](specs/015-talk-to-order/spec.md), draft): a customer on a pizza website says what they want, and the items appear in the site's cart. It is the first user of a small set of reusable capabilities (catalogue and ordering) that other kinds of business could share. The menu and policies are in [`verticals/`](verticals/README.md); no code uses them yet.
+1. **"Talk to order" website widget** ([spec 015](specs/015-talk-to-order/spec.md) and [widget roadmap](specs/015-talk-to-order/widget.md), draft): a customer on a pizza website says what they want, and the items appear in the site's cart. It is the first user of a small set of reusable capabilities (catalogue and ordering) that other kinds of business could share. The menu and policies are in [`verticals/`](verticals/README.md); no code uses them yet.
 2. **Compare LiveKit and Pipecat.** Run the same scenarios on both, compare correct orders, reply times and failures, then decide whether to keep both.
 3. **Ready for real phone numbers** ([spec 014, PR #18](https://github.com/Saifullah1999Pk/order-agent/pull/18), draft): better voicemail detection, a private handover to staff with a hold sound, then calls to real numbers. The last step waits for decisions on the phone company, spending and who may be called.
 4. **Urdu and mixed Urdu-English** conversations.
