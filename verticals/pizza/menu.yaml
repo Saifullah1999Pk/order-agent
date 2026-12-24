@@ -1,0 +1,50 @@
+# Catalogue for the pizza demo. The shop, dishes and prices are made up.
+# id: what the website's cart receives. Keep it stable; names and prices may change.
+# also: other words customers use for the same thing.
+id: demo_pizza
+name: Demo Pizza
+sample: true
+currency: PKR
+timezone: Asia/Karachi
+
+sections:
+  - name: Pizzas
+    items:
+      - id: margherita
+        name: Margherita
+        also: [plain cheese, cheese pizza]
+        description: tomato sauce and mozzarella
+        sizes: {small: 700, medium: 1200, large: 1700}
+      - id: chicken-tikka
+        name: Chicken Tikka
+        also: [tikka pizza]
+        description: chicken tikka, onion and green pepper
+        sizes: {small: 850, medium: 1450, large: 2050}
+      - id: chicken-fajita
+        name: Chicken Fajita
+        also: [fajita]
+        description: fajita chicken, onion and peppers
+        sizes: {small: 850, medium: 1450, large: 2050}
+      - id: veggie
+        name: Veggie
+        also: [vegetable pizza]
+        description: mushroom, olive, onion and sweetcorn
+        sizes: {small: 750, medium: 1300, large: 1850}
+  - name: Sides
+    items:
+      - {id: garlic-bread, name: Garlic Bread, price: 350}
+      - {id: fries, name: Fries, also: [chips], price: 300}
+      - {id: chicken-wings, name: Chicken Wings, also: [wings], description: 6 pieces, price: 600}
+  - name: Drinks
+    items:
+      - {id: cola-500ml, name: Cola, also: [coke], description: 500 ml, price: 150}
+      - {id: water-500ml, name: Water, description: 500 ml, price: 80}
+
+fees:
+  delivery: 150
+  tax: included        # menu prices already include tax
+minimum_order: 800     # food only, before the delivery fee
+delivery_minutes: 45
+delivery_areas: [Town Centre, Garden Block, University Road]
+opening_hours: {from: "12:00", to: "23:00"}
+payment: On the website, at checkout
