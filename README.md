@@ -121,7 +121,7 @@ The repo can run on **either** framework. A call uses one or the other, never bo
 | Needs | A Gemini key | A Gemini key, a LiveKit project and a second process |
 | Best for | The quickest first try | Phone calls and new work |
 
-Pipecat came first. New features go into the LiveKit version, and the plan is to keep only that one (see [Roadmap](#roadmap)).
+Pipecat came first. New features go into the LiveKit version. Whether to keep both is not decided; they will be measured on the same scenarios first (see [Roadmap](#roadmap)).
 
 ## Quick start
 
@@ -649,8 +649,8 @@ tests/                 unit tests
 
 Planned, **not built yet**:
 
-1. **"Talk to order" website widget** ([spec 015](specs/015-talk-to-order/spec.md), draft): a customer on a pizza website says what they want, and the items appear in the site's cart. The menu and policies are in [`verticals/`](verticals/README.md); no code uses them yet.
-2. **One voice stack.** Move fully to LiveKit and retire the Pipecat version, after running the full scenario suite on LiveKit and comparing the speed of both.
+1. **"Talk to order" website widget** ([spec 015](specs/015-talk-to-order/spec.md), draft): a customer on a pizza website says what they want, and the items appear in the site's cart. It is the first user of a small set of reusable capabilities (catalogue and ordering) that other kinds of business could share. The menu and policies are in [`verticals/`](verticals/README.md); no code uses them yet.
+2. **Compare LiveKit and Pipecat.** Run the same scenarios on both, compare correct orders, reply times and failures, then decide whether to keep both.
 3. **Ready for real phone numbers** ([spec 014, PR #18](https://github.com/Saifullah1999Pk/order-agent/pull/18), draft): better voicemail detection, a private handover to staff with a hold sound, then calls to real numbers. The last step waits for decisions on the phone company, spending and who may be called.
 4. **Urdu and mixed Urdu-English** conversations.
 5. **One small job outside restaurants**, such as clinic appointment requests, to find out how much of the core is really reusable.

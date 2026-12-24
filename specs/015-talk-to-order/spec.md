@@ -23,6 +23,56 @@ This is the reverse of the existing ordering job, where the agent is the custome
 | Widget | Shows the button and call, and hands over the order |
 | Website | Cart, address, payment, and sending the order to the kitchen |
 
+## Architecture boundaries
+
+The pizza widget is the **first reference implementation** of a reusable design, not the design itself.
+
+| Layer | Owns | Must not know about | Today |
+|---|---|---|---|
+| **Channel** | Browser, phone or widget; sound and text in and out | Business rules | `heads/` (browser and phone exist; the widget is new; WhatsApp is only an idea) |
+| **Runtime** | Session, timers, transcript, running tools, ending the call | Any industry | `controller/` |
+| **Job** | One conversation: its goal, wording, ending and report | Speech frameworks | `jobs/` |
+| **Capability** | One reusable business ability: its tools, state and checks | The channel, and any one shop | **New** |
+| **Connector** | Passing a result to an outside system | The conversation | **New** |
+| **Vertical package** | Catalogue, policies, and which capabilities to use | Code internals | `verticals/` (files only) |
+
+The runtime is mostly independent already: `tests/test_architecture.py` stops `controller/` from importing any job. Some restaurant wording remains in it, such as the transcript role `restaurant` and `restaurant_spoke()`. The role is saved in call reports, so renaming it is a separate change.
+
+### The capability interface (proposed)
+
+It reuses the existing `ToolSpec` and `ToolOutcome`. A job combines one or more capabilities and passes tool calls and spoken lines to them.
+
+```python
+class Capability(Protocol):
+    name: str                          # "catalog", "ordering"
+    enforces: frozenset[str]           # ids of the enforced policies it checks
+
+    def instructions(self) -> str: ...
+    def tool_specs(self) -> tuple[ToolSpec, ...]: ...
+    async def dispatch(self, tool: str, arguments: Mapping | None) -> ToolOutcome: ...
+    def heard(self, text: str) -> None: ...   # the customer's line, e.g. a clear yes
+    def said(self, text: str) -> None: ...    # what the customer heard, e.g. the read-back
+
+
+class OrderConnector(Protocol):
+    async def submit(self, order: ConfirmedOrder) -> SubmitResult: ...   # added, or failed with a reason
+```
+
+- The LLM can only ask for a tool. The capability decides whether it is allowed.
+- The connector is passed in when the call starts, as `ReachPerson` is today. The demo's connector hands the order to the widget; another could call a shop's own system.
+- The job keeps rules about the whole call, such as the time limit and blocking invented prices in speech. It lists the policy ids it checks too.
+
+### Which capabilities, and when
+
+| Capability | Used by | Status |
+|---|---|---|
+| `catalog`: find items and prices | Pizza | Built with this spec |
+| `ordering`: change, read back, confirm and send an order | Pizza | Built with this spec |
+| `appointments` | Clinic | Named only |
+| `reservations` | Hotel | Named only |
+
+Appointments and reservations get no interface or code yet. The interface above is a first version: a second, different vertical is the real test of it, and may change it.
+
 ## Example call
 
 Illustrative; the wording will vary.
@@ -72,7 +122,11 @@ Illustrative; the wording will vary.
 - **FR-007**: The widget MUST contain no pizza-specific text or rules, and no secret keys.
 - **FR-008**: A different pizza shop MUST need only a different menu and policies file.
 - **FR-009**: A mistake in either file MUST stop the agent from starting, with a plain message.
-- **FR-010**: The existing jobs MUST keep working.
+- **FR-010**: The existing jobs MUST keep working. They are not moved to capabilities in this spec.
+- **FR-011**: Capabilities MUST NOT import a channel, a speech framework or a connector's implementation. `tests/test_architecture.py` MUST check this.
+- **FR-012**: Capabilities MUST contain no shop's or industry's names, items or wording; those come from the vertical package.
+- **FR-013**: The agent MUST refuse to start if an `enforced` policy is not checked by the job or one of its capabilities.
+- **FR-014**: The ordering capability MUST be testable by text, with a fake connector and no speech or network.
 
 ### What the website receives (proposed)
 
@@ -95,9 +149,18 @@ It answers `added`, or `failed` with a short reason.
 - **SC-003**: The typical wait for a reply is 3 seconds or less.
 - **SC-004**: Most people who try it say they would use it again.
 
+- **SC-005**: A test runs the same job for a second, made-up shop that sells something other than pizza, by changing only its catalogue and policies.
+
+## Order of work
+
+1. The capability interface, with `catalog` and `ordering`, tested by text.
+2. The demo pizza page and cart, with a made-up order.
+3. The widget and voice, joined to both.
+4. A trial with a few people, with the results written down.
+
 ## Not in this demo
 
-Real payment or delivery, half-and-half pizzas, extra toppings, deals, special requests, Urdu, phone calls, several calls at once, and other verticals.
+Real payment or delivery, half-and-half pizzas, extra toppings, deals, special requests, Urdu, phone calls, several calls at once, other verticals, and a plugin system for loading capabilities.
 
 ## Decisions for Awais
 

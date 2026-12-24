@@ -10,6 +10,8 @@ A vertical is one kind of business the voice agent can work for. Each has the sa
 
 **Status:** pizza is written but not built. No code reads these files yet. Clinic and school are ideas only.
 
+A vertical does not contain its own voice agent. It combines shared **capabilities**: pizza uses `catalog` and `ordering`, a clinic would use `appointments`, and a hotel `reservations`. Only the pizza ones are designed so far, in [spec 015](../specs/015-talk-to-order/spec.md#architecture-boundaries).
+
 ## Two kinds of policy
 
 - **`enforced`**: must never be broken, so Python checks it. The agent cannot talk its way past it.
@@ -23,7 +25,7 @@ Copy `pizza/`, then change the menu and policies. This should need no new code.
 
 ## Another kind of business
 
-This needs a new spec, catalogue, policies **and** code for its rules. For example:
+This needs a new spec, catalogue, policies, **and** code for any capability that does not exist yet. For example:
 
 | | Clinic | School |
 |---|---|---|
