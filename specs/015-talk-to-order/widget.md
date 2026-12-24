@@ -8,7 +8,7 @@
 2. The widget asks our server for a call and joins it.
 3. The customer talks to the agent, which checks everything against the shop's menu and policies.
 4. After a clear yes, the widget gives the order to the site's own code.
-5. The site adds it to the cart and answers `added` or `failed`. The agent tells the customer which.
+5. The site adds it to the cart and answers `added` or `failed`. The agent tells the customer which. If no answer comes within 10 seconds, the agent asks the customer to check the cart.
 
 ## Adding it to a site
 

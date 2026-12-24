@@ -1,6 +1,6 @@
 # Verticals
 
-A vertical is one kind of business the voice agent can work for. Each has the same three parts:
+A vertical is one kind of business the voice agent can work for. Each has a spec, a catalogue and policies, and a small `vertical.yaml` that names its files and the capabilities it uses ([pizza/vertical.yaml](pizza/vertical.yaml)):
 
 | Part | Answers | Pizza |
 |---|---|---|
@@ -21,7 +21,7 @@ Anything about prices, money, consent or safety belongs in `enforced` wherever c
 
 ## Another pizza shop
 
-Copy `pizza/`, then change the menu and policies. This should need no new code.
+Copy `pizza/`, then change the id, menu and policies. This should need no new code.
 
 ## Another kind of business
 
