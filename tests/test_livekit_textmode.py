@@ -312,3 +312,44 @@ async def test_scripted_caller_lines_mode(tmp_path, monkeypatch):
             parser.parse_args(bad)
     assert isinstance(parser.parse_args(["--scenario", "s.yaml", "--out", "x"]), argparse.Namespace)
     assert parser.parse_args(["--job", "help_line", "--choice", "bundu_khan", "--caller-lines", "Hi"]).out is None
+
+
+async def test_scripted_lines_for_talk_to_order_fill_a_cart(tmp_path, monkeypatch):
+    """Spec 015 T011: the same mode runs a talk-to-order call; its cart accepts every order and result.json says what
+    reached it."""
+    import livekit_textsim
+    from order_agent.config import Settings
+    from order_agent.jobs.talk_to_order.report import TalkToOrderReport
+    from order_agent.model.vertical import Catalogue
+
+    read_back = "That's 2 medium Chicken Tikka and 1 Cola: 3050 PKR, plus 150 PKR delivery."
+    fake = ScriptedLLM([
+        (0, [text("Hi, I'm Demo Pizza's automated assistant. What would you like?")]),
+        (0, [call("set_item", {"item": "chicken-tikka", "size": "medium", "quantity": 2})]),
+        (0, [call("set_item", {"item": "cola-500ml", "quantity": 1})]),
+        (0, [call("read_back", {})]),
+        (0, [text(read_back + " Shall I add it to your cart?")]),
+        (0, [call("submit_order", {})]),
+        (0, [text("Done, it's in your cart.")]),
+        (0, [text("Thank you for calling Demo Pizza. Goodbye!"), call("end_call", {"reason": "the customer is done"})]),
+    ])
+
+    async def fake_model(settings):
+        return "gemini-test"
+
+    monkeypatch.setattr(Catalogue, "is_open", lambda self, moment: True)  # the test does not depend on the hour
+    monkeypatch.setattr("order_agent.config.load_settings", lambda: Settings())
+    monkeypatch.setattr("order_agent.heads.livekit.session_factory.choose_model", fake_model)
+    monkeypatch.setattr("order_agent.heads.livekit.session_factory.build_llm", lambda settings, model: fake)
+    lines = "Two medium chicken tikkas and a coke, please.|Yes please.|No, that's all, bye."
+    args = livekit_textsim.build_parser().parse_args(
+        ["--job", "talk_to_order", "--choice", "demo_pizza", "--caller-lines", lines, "--out", str(tmp_path)])
+    assert await livekit_textsim.run(args) == 0
+
+    result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+    assert result["error"] is None and result["outcome"] == "ordered"
+    assert [order["items"] for order in result["cart"]] == [[
+        {"id": "chicken-tikka", "size": "medium", "quantity": 2}, {"id": "cola-500ml", "size": None, "quantity": 1}]]
+    [path] = sorted(tmp_path.glob("[0-9]*-[0-9]*.json"))
+    report = TalkToOrderReport.model_validate_json(path.read_text(encoding="utf-8"))
+    assert report.state == "added" and report.refused == []

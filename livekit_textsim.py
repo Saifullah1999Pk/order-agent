@@ -85,9 +85,14 @@ async def converse(text_call, persona, *, max_turns: int, max_duration_s: float,
 
 
 async def play_lines(text_call, lines: list[str], *, log: Callable[[str], None],
-                     reply_timeout: float = CALLER_LINE_REPLY_TIMEOUT_S) -> str:
+                     reply_timeout: float = CALLER_LINE_REPLY_TIMEOUT_S, opens_at_once: bool = False) -> str:
     """Say each caller line after the agent's reply to the one before; how the call ended: "bot" (the job ended it)
-    or "caller_lines" (the lines ran out first)."""
+    or "caller_lines" (the lines ran out first). ``opens_at_once``: the agent greets the moment the call opens (talk
+    to order), so its greeting is heard before the first line."""
+    if opens_at_once:
+        turn = await text_call.next_turn(timeout=reply_timeout)
+        if turn is not None:
+            log(f"bot: {turn.text!r}")
     for line in lines:
         if text_call.ended:
             break
@@ -103,6 +108,19 @@ async def play_lines(text_call, lines: list[str], *, log: Callable[[str], None],
     how = "bot" if text_call.ended else "caller_lines"
     log(f"caller lines: ended by {how}")
     return how
+
+
+class AcceptingCart:
+    """Talk to order in text mode (spec 015): a website cart that adds every order it gets, and keeps them."""
+
+    def __init__(self) -> None:
+        self.orders: list = []
+
+    async def submit(self, order):
+        from order_agent.jobs.capabilities.base import SubmitResult
+
+        self.orders.append(order)
+        return SubmitResult.added()
 
 
 async def run_lines(args: argparse.Namespace) -> int:
@@ -126,21 +144,25 @@ async def run_lines(args: argparse.Namespace) -> int:
 
     result: dict = {"job": args.job, "choice": args.choice, "ended_by": "error", "outcome": None, "report": None,
                     "error": None}
-    text_call = session = None
+    text_call = session = cart = None
     try:
         settings = load_settings()
         now = karachi_now()
         registry = JobRegistry()
         defaults = registry.descriptor(args.job).page_data(now).get("defaults", {}).get(args.choice, {})
         request = registry.parse_request({"job_id": args.job, "choice_id": args.choice, "fields": defaults}, now)
-        session = CallSession(registry.create(request, now, None), reports_dir=out, now=now)
+        cart = AcceptingCart() if args.job == "talk_to_order" else None
+        view = {"connector": cart} if cart is not None else None
+        session = CallSession(registry.create(request, now, view), reports_dir=out, now=now)
         model = await choose_model(settings)
         logger.info(f"Using gemini model {model}")
         text_call = TextCall(session, build_llm(settings, model), acknowledge=settings.acknowledge == "on")
         await text_call.start()
         _log_llm_usage(text_call.session)
         lines = [line.strip() for line in args.caller_lines.split("|") if line.strip()]
-        result["ended_by"] = await play_lines(text_call, lines, log=log)
+        opening = session.job.opening
+        result["ended_by"] = await play_lines(text_call, lines, log=log,
+                                              opens_at_once=opening is not None and opening.wait_secs == 0)
     except Exception as exc:  # noqa: BLE001 - recorded as the harness error
         _failed(result, exc, log)
     finally:
@@ -151,6 +173,8 @@ async def run_lines(args: argparse.Namespace) -> int:
                 logger.exception("Could not close the text call")
     if session is not None and session.report is not None:
         result.update(outcome=session.report.outcome, report=session.report_path.name)
+    if args.job == "talk_to_order":
+        result["cart"] = [order.payload() for order in cart.orders] if cart is not None else []
     conversation = text_call.conversation if text_call is not None else []
     (out / "conversation.json").write_text(json.dumps(conversation, indent=2) + "\n", encoding="utf-8")
     (out / "eval.log").write_text("\n".join(trace) + "\n", encoding="utf-8")
