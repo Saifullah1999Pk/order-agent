@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shop</title>
+  <link rel="stylesheet" href="/shop-files/shop.css">
+</head>
+<body>
+  <!-- A made-up shop's page (spec 015 stage 1): its own menu and cart, and the talk-to-order widget. -->
+  <header>
+    <h1 id="shop-name">Loading…</h1>
+    <p id="shop-label" class="label"></p>
+    <p id="shop-facts" class="facts"></p>
+  </header>
+  <main>
+    <section id="menu" aria-label="Menu"></section>
+    <aside id="cart" aria-label="Your cart">
+      <h2>Your cart</h2>
+      <ul id="cart-lines"></ul>
+      <p id="cart-empty">Your cart is empty.</p>
+      <p id="cart-total" class="total"></p>
+      <button id="checkout" type="button">Checkout</button>
+      <p id="cart-note" class="note" role="status"></p>
+      <details>
+        <summary>Developer check (stage 1)</summary>
+        <p>Sends a made-up order through the same <code>onOrder</code> the widget uses. Pressing it twice adds it once:
+          the order id is the same.</p>
+        <button id="sample-order" type="button">Send a made-up order</button>
+        <button id="clear-cart" type="button">Empty the cart</button>
+      </details>
+    </aside>
+  </main>
+  <script src="/shop-files/widget.js"></script>
+  <script src="/shop-files/shop.js"></script>
+</body>
+</html>

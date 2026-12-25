@@ -1,0 +1,24 @@
+/* The demo shop page (spec 015 stage 1). The widget brings its own styles. */
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #1d1d1f; background: #fffaf3; }
+header { padding: 24px 32px 8px; background: #b03a2e; color: #fff; }
+header h1 { margin: 0; }
+.label { margin: 4px 0 0; font-size: 13px; opacity: .85; }
+.facts { margin: 6px 0 12px; font-size: 14px; }
+main { display: grid; grid-template-columns: 1fr 320px; gap: 24px; padding: 24px 32px 96px; }
+@media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+.section h2 { margin: 8px 0; }
+.item { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0;
+        border-bottom: 1px solid #eee2d0; }
+.item p { margin: 0; }
+.item .desc { color: #6b5d4f; font-size: 14px; }
+.item .buy { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.item button, #checkout, #sample-order, #clear-cart { border: 1px solid #b03a2e; background: #fff; color: #b03a2e;
+        border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 14px; }
+#cart { background: #fff; border-radius: 10px; padding: 16px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
+        align-self: start; position: sticky; top: 16px; }
+#cart h2 { margin-top: 0; }
+#cart-lines { list-style: none; padding: 0; margin: 0; }
+#cart-lines li { display: flex; justify-content: space-between; padding: 4px 0; }
+.total { font-weight: 600; }
+.note { color: #1a7f37; font-size: 14px; min-height: 1.5em; }
+details { margin-top: 16px; font-size: 14px; color: #6b5d4f; }
