@@ -46,5 +46,5 @@ fees:
 minimum_order: 800     # food only, before the delivery fee
 delivery_minutes: 45
 delivery_areas: [Town Centre, Garden Block, University Road]
-opening_hours: {from: "12:00", to: "23:00"}
+opening_hours: {from: "00:00", to: "00:00"}   # all day, so the demo works at any hour (Saif, 2026-12-25)
 payment: On the website, at checkout

@@ -205,7 +205,8 @@ def _shop_choice(shop: Vertical) -> dict:
             {"label": "Delivery fee", "value": f"{_money(menu.fees.delivery)} {menu.currency}"},
             {"label": "Minimum order", "value": f"{_money(menu.minimum_order)} {menu.currency}"},
             {"label": "Delivery time", "value": f"about {menu.delivery_minutes} minutes"},
-            {"label": "Open", "value": f"{hours.opens:%H:%M} to {hours.closes:%H:%M} ({menu.timezone})"},
+            {"label": "Open", "value": "All day" if hours.all_day
+             else f"{hours.opens:%H:%M} to {hours.closes:%H:%M} ({menu.timezone})"},
         ],
     }
 

@@ -181,11 +181,17 @@ def test_the_time_limit_ends_the_call_and_sends_nothing():
 
 
 # --- a closed shop (open-hours)
+# Changed tests (reason): the demo shop is open all day since 2026-12-25 (Saif: a demo may be in the morning), so the
+# rule is checked on a copy of it that opens 12:00 to 23:00.
 
 
-def test_a_closed_shop_says_when_it_opens_and_takes_no_order():
+def with_hours(tmp_path):
+    return package(tmp_path, lambda d: d.update(opening_hours={"from": "12:00", "to": "23:00"}), "menu.yaml")
+
+
+def test_a_closed_shop_says_when_it_opens_and_takes_no_order(tmp_path):
     cart = Cart()
-    j = job(cart, now=CLOSED)
+    j = job(cart, now=CLOSED, shop=with_hours(tmp_path))
     assert "12:00" in j.opening.line and "closed" in j.opening.line
     assert "closed" in j.instructions()
     assert run(j, "find_item", query="coke").ok  # questions are still answered
@@ -194,10 +200,10 @@ def test_a_closed_shop_says_when_it_opens_and_takes_no_order():
     assert cart.orders == []
 
 
-def test_the_shop_closing_during_the_call_stops_the_order():
+def test_the_shop_closing_during_the_call_stops_the_order(tmp_path):
     now = [datetime(2026, 12, 26, 22, 58, tzinfo=KARACHI)]
     cart = Cart()
-    j = TalkToOrderJob(SHOP, cart, clock=lambda: now[0])
+    j = TalkToOrderJob(with_hours(tmp_path), cart, clock=lambda: now[0])
     assert run(j, "set_item", item="coke", quantity=6).ok
     run(j, "read_back")
     j.said(j.ordering.read_back_text, spoken=False)
@@ -215,12 +221,22 @@ def test_the_shop_closing_during_the_call_stops_the_order():
     "A cola is 150 rupees, and it's 500 ml.",
     "Chicken wings come with 6 pieces.",
     "Delivery is 150 rupees and takes about 45 minutes.",
-    "We're open from 12 to 23.",
+    "We're open all day.",
     "Feel free to ask about anything on the menu.",
     "Shall I add it to your cart?",
 ])
 def test_true_sentences_are_spoken(sentence):
     assert job().spoken_text(sentence) == sentence
+
+
+def test_the_opening_hours_may_be_spoken(tmp_path):
+    """Changed from a case of the list above (reason: the demo shop is open all day since 2026-12-25)."""
+    sentence = "We're open from 12 to 23."
+    assert job(shop=with_hours(tmp_path)).spoken_text(sentence) == sentence
+
+
+def test_a_shop_open_all_day_greets_as_open_at_any_hour():
+    assert "closed" not in job(now=CLOSED).opening.line
 
 
 @pytest.mark.parametrize("sentence", [

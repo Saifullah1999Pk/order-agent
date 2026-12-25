@@ -99,8 +99,11 @@ def at(hh: int, mm: int, day: int = 26) -> datetime:
     return datetime(2026, 12, day, hh, mm, tzinfo=KARACHI)
 
 
-def test_opening_hours_in_the_shops_own_time_zone():
-    menu = load_vertical(PIZZA).catalogue  # 12:00 to 23:00, Asia/Karachi
+def test_opening_hours_in_the_shops_own_time_zone(tmp_path):
+    # Changed test (reason): the demo shop is open all day since 2026-12-25 (Saif); the hours are set on a copy.
+    folder = copy_of(tmp_path)
+    edit(folder, "menu.yaml", lambda d: d.update(opening_hours={"from": "12:00", "to": "23:00"}))
+    menu = load_vertical(folder).catalogue  # 12:00 to 23:00, Asia/Karachi
     assert menu.is_open(at(12, 0)) and menu.is_open(at(22, 59))
     assert not menu.is_open(at(11, 59)) and not menu.is_open(at(23, 0))
     utc_noon = datetime(2026, 12, 26, 7, 30, tzinfo=ZoneInfo("UTC"))  # 12:30 in Karachi
@@ -117,6 +120,22 @@ def test_a_shop_that_closes_after_midnight(tmp_path):
     assert menu.is_open(at(23, 30)) and menu.is_open(at(1, 59)) and menu.is_open(at(18, 0))
     assert not menu.is_open(at(2, 0)) and not menu.is_open(at(17, 59))
     assert menu.next_opening(at(3, 0)) == at(18, 0)
+
+
+def test_a_shop_open_all_day(tmp_path):
+    """The demo shop takes orders at any hour (Saif, 2026-12-25: a demo may be shown in the morning)."""
+    folder = copy_of(tmp_path)
+    edit(folder, "menu.yaml", lambda d: d.update(opening_hours={"from": "00:00", "to": "00:00"}))
+    menu = load_vertical(folder).catalogue
+    assert menu.opening_hours.all_day
+    assert all(menu.is_open(at(hour, minute)) for hour in range(24) for minute in (0, 59))
+
+
+def test_hours_that_open_and_close_at_the_same_other_time_are_refused(tmp_path):
+    folder = copy_of(tmp_path)
+    edit(folder, "menu.yaml", lambda d: d.update(opening_hours={"from": "12:00", "to": "12:00"}))
+    with pytest.raises(VerticalError, match="00:00 to 00:00"):
+        load_vertical(folder)
 
 
 def test_the_packages_in_a_folder(tmp_path):

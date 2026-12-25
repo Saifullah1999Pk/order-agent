@@ -132,11 +132,18 @@ class Hours(_Strict):
 
     @model_validator(mode="after")
     def _not_empty(self) -> Hours:
-        if self.opens == self.closes:
-            raise ValueError("the shop opens and closes at the same time")
+        if self.opens == self.closes and not self.all_day:
+            raise ValueError("the shop opens and closes at the same time; for a shop open all day use 00:00 to 00:00")
         return self
 
+    @property
+    def all_day(self) -> bool:
+        """From 00:00 to 00:00: open at every hour."""
+        return self.opens == self.closes == time(0)
+
     def open_at(self, clock: time) -> bool:
+        if self.all_day:
+            return True
         if self.opens < self.closes:
             return self.opens <= clock < self.closes
         return clock >= self.opens or clock < self.closes  # closes after midnight

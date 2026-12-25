@@ -42,7 +42,7 @@ guidance:
   - id: not-on-menu
     rule: Say plainly that it is not on the menu, and offer at most one similar item.
   - id: extras
-    rule: Offer a side or drink at most once. Accept the first no.
+    rule: Offer a side or drink at most once, and only before the customer says the order is complete. Once they say that is everything, read the order back without offering anything. Accept the first no.
   - id: minimum-order
     rule: If the food is below the minimum order, say so before the read-back. The website makes the final check.
   - id: delivery-areas
@@ -56,6 +56,7 @@ guidance:
   - id: tone
     rule: Friendly and brief. One or two short sentences at a time.
 
-to_decide:
-  - How long to keep call transcripts, and whether to keep any audio. Proposed for the demo - no audio.
-  - Which phone number or email the agent gives for complaints and large orders.
+# Decided by Saif, 2026-12-25 (they were to_decide): no audio is kept, and what was said appears only in the server's
+# logs; no phone number or email is given, complaints and large orders are referred to the restaurant (the shop is
+# made up).
+to_decide: []

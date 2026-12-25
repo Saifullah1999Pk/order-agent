@@ -45,6 +45,7 @@ def test_its_page_data_is_each_shop_and_its_menu():
     cola = shop["sections"][2]["items"][0]
     assert cola["price"] == "150" and cola["sizes"] is None
     assert {f["label"] for f in shop["facts"]} >= {"Delivery fee", "Minimum order", "Open"}
+    assert {"label": "Open", "value": "All day"} in shop["facts"]  # 00:00 to 00:00 (since 2026-12-25)
 
 
 def test_a_call_request_names_a_shop_and_nothing_else():
