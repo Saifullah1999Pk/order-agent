@@ -128,3 +128,12 @@ rupees delivery", and the cart got the margherita with `["extra-cheese", "olives
   Chicken Tikka with Extra Cheese, Mushrooms, 1,800 PKR". A first try with shorter pauses was cut off: Gemini was
   slow (13 s, three hedges for the order's tool steps), the recording's fixed "yes" came during the read-back, and,
   as it should, nothing was sent for a read-back not heard in full.
+
+## Saif's spoken order that got stuck (call 4fa58a7d, 2026-12-26, on 5f478ac)
+
+Read back right; Saif said "No. You shouldn't.", then "Actually, yes. You should. Sorry." (not a clear yes: the agent
+read it back again, as it should), then "Yes.": `submit_order` was refused, "not heard in full", twice, and the agent
+kept reading back. Replayed by text on Gemini, the same. The cause: once a read-back was heard, the order was in
+`read_back`; a new `read_back` cleared what had been heard but left that state, and what the customer hears is only
+counted while the order is `open`, so after one "no" no later read-back could count. Fixed test-first: a new read-back
+puts the order back to `open` until its words are heard. The text replay then filled the cart.

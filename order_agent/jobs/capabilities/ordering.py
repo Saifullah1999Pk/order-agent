@@ -298,6 +298,7 @@ class OrderingCapability:
         self._read_back_version = self._version
         self._said_since = ""
         self._heard_in_full = self._yes = False
+        self.state = "open"  # until these words are heard in full (call 4fa58a7d: a second read-back never counted)
         message = f'Say exactly: "{text}" Then ask if you should add it to their cart.'
         minimum = self.catalogue.minimum_order
         if self.total() < minimum:

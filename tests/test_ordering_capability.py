@@ -450,3 +450,18 @@ def test_the_website_receives_the_toppings():
     assert cart.orders[0].payload()["items"] == [
         {"id": "margherita", "size": "large", "quantity": 1, "toppings": ["extra-cheese"]},
         {"id": "cola-500ml", "size": None, "quantity": 1, "toppings": []}]
+
+
+def test_a_yes_after_a_second_read_back_sends_the_order():
+    """Saif's call 4fa58a7d (2026-12-26): a no to the read-back, then a yes to the read-back after it, was refused as
+    "not heard in full" every time: the second read-back was never counted, and the call went round in circles."""
+    cart = Cart()
+    o = ordering(cart)
+    set_item(o, "margherita", 1, "large")
+    read_back_heard(o)
+    o.heard("No. You shouldn't.")
+    read_back_heard(o)
+    o.heard("Yes.")
+    outcome = run(o, "submit_order")
+    assert outcome.ok, outcome.message
+    assert len(cart.orders) == 1
