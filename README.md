@@ -14,6 +14,7 @@ It started as an internship project at Arbisoft, to learn real-time voice agents
 |---|---|---|---|
 | 1. Order food | **The agent** | Restaurant staff (a person) | The customer |
 | 2. Help line | **A customer** (a person) | **The agent** | The restaurant |
+| 3. Talk to order | **A customer**, from a shop's website | **The agent** | The shop |
 
 When you try it in the browser, no phone rings: you press **Call** and play the person yourself, the restaurant staff in use 1 or the customer in use 2.
 
@@ -45,6 +46,12 @@ A typical call, using the sample menu (illustrative; the wording varies):
 > **Caller:** Do you have sushi?<br>
 > **Agent:** Sorry, sushi is not on the menu.
 
+### 3. Talk to order on a shop's website
+
+**The problem:** a customer on a shop's website would rather say "two medium pepperoni and a cola" than click through a menu.
+
+**What the agent does ([spec 015](specs/015-talk-to-order/spec.md)):** the page has a "Talk to order" button. The agent checks each item and size against the shop's menu in [`verticals/`](verticals/README.md), reads the whole order back with its total, and only after a clear yes asks the page to put the items in the page's own cart. The customer then checks out on the website as usual; the agent takes no payment. A sentence with an amount the shop's files do not hold, any discount, or "it's in your cart" before the page said so is dropped before it is spoken. The demo shop is a made-up pizza shop at `/shop/demo_pizza`.
+
 ### Not for this yet
 
 Both restaurants in the repo use sample menus, and no call has crossed the public phone network. The call pages also order for a made-up customer: the name, phone number and address are fixed in `order_agent/model/restaurant.py`. Don't use it for real customer orders yet. Appointment booking, hotel reservations, customer support and IT helpdesk are **not implemented**: the call handling could be reused, but each would need its own rules, tools and tests.
@@ -73,6 +80,7 @@ Checks added since then are stricter. For example, the agent must now also give 
 | Order by voice in the browser | Works (Pipecat page and LiveKit page) |
 | Order from a menu and a goal, or from a fixed list | Works; the fixed list needs the Pipecat version's `/client/` page |
 | Restaurant help line, in the browser or by SIP phone | Works (LiveKit) |
+| Talk to order on a demo shop page (spec 015, stages 0-2) | Built and tested offline and in LiveKit's text mode; see [research.md](specs/015-talk-to-order/research.md) for the live checks |
 | Calling a SIP phone, with retries and voicemail detection | Works, tested with a scripted robot phone (LiveKit) |
 | Handing a caller over to staff | Works, basic: no hold sound, and staff cannot decline |
 | Calls to real phone numbers | The settings exist, **untested** |
@@ -193,6 +201,8 @@ uv run python -m order_agent.heads.livekit dev      # the agent
 ```
 
 Open http://localhost:7860/livekit, pick a job and a restaurant, and press **Call**. For an order you play the restaurant. For the help line you play a customer, and you speak first. Only one call runs at a time across both pages.
+
+For talk to order, open http://localhost:7860/shop/demo_pizza, press **Talk to order** and order as a customer. The items appear in the page's cart after you say yes to the read-back. The page's "Developer check" box adds a made-up order without a call. To try the job without a browser, `uv run python livekit_textsim.py --job talk_to_order --choice demo_pizza --caller-lines "Two medium pepperoni please|Yes" --out <dir>` runs it in text mode, and `uv run python talk_to_order_eval.py` runs the ten scripted orders in `evals/talk_to_order/orders.yaml` (both use Gemini).
 
 > **Before putting it on the internet:** this repo has no login of its own. Put the web app behind a proxy that asks for one and sets `X-Forwarded-For`: the agent's internal addresses refuse requests that carry that header.
 
@@ -417,7 +427,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 3089 passing |
+| Unit tests | 3092 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -657,7 +667,7 @@ tests/                 unit tests
 
 Planned, **not built yet**:
 
-1. **"Talk to order" website widget** ([spec 015](specs/015-talk-to-order/spec.md) and [widget roadmap](specs/015-talk-to-order/widget.md), draft): a customer on a pizza website says what they want, and the items appear in the site's cart. It is the first user of a small set of reusable capabilities (catalogue and ordering) that other kinds of business could share. The menu and policies are in [`verticals/`](verticals/README.md); no code uses them yet.
+1. **"Talk to order" website widget** ([spec 015](specs/015-talk-to-order/spec.md) and [widget roadmap](specs/015-talk-to-order/widget.md)): stages 0-2 are built (the demo shop page, its cart and the widget; see "3. Talk to order" above). Next: Awais's answers to the spec's open questions, stage 2's check (spoken orders on the demo page), then stage 3 (a trial with a few people). The capabilities (catalogue and ordering) live in `order_agent/jobs/capabilities/` so other kinds of business can share them.
 2. **Compare LiveKit and Pipecat.** Run the same scenarios on both, compare correct orders, reply times and failures, then decide whether to keep both.
 3. **Ready for real phone numbers** ([spec 014, PR #18](https://github.com/Saifullah1999Pk/order-agent/pull/18), draft): better voicemail detection, a private handover to staff with a hold sound, then calls to real numbers. The last step waits for decisions on the phone company, spending and who may be called.
 4. **Urdu and mixed Urdu-English** conversations.

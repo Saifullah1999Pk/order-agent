@@ -2,7 +2,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: Draft, for Awais's approval. Nothing is built.
+**Status**: Draft, for Awais's approval. Stages 0-2 are built on branch `feat/talk-to-order` ([plan](plan.md), [tasks](tasks.md), [research and checks](research.md)), taking the suggested answers to the open questions.
 
 **Input**: "It might be a widget on a pizza site… we develop and hand over the widget and settings to their dev team." Each vertical has its own spec, menu and policies.
 

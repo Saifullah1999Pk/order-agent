@@ -8,7 +8,7 @@ A vertical is one kind of business the voice agent can work for. Each has a spec
 | **Catalogue** | What does it know? | [pizza/menu.yaml](pizza/menu.yaml) |
 | **Policies** | What must it always or never do? | [pizza/policies.yaml](pizza/policies.yaml) |
 
-**Status:** pizza is written but not built. No code reads these files yet. Clinic and school are ideas only.
+**Status:** pizza is used by the talk-to-order job ([spec 015](../specs/015-talk-to-order/spec.md), stages 0-2), read by `order_agent/model/vertical.py`. Clinic and school are ideas only.
 
 A vertical does not contain its own voice agent. It combines shared **capabilities**: pizza uses `catalog` and `ordering`, a clinic would use `appointments`, and a hotel `reservations`. Only the pizza ones are designed so far, in [spec 015](../specs/015-talk-to-order/spec.md#architecture-boundaries).
 
