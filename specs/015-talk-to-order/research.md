@@ -137,3 +137,33 @@ kept reading back. Replayed by text on Gemini, the same. The cause: once a read-
 `read_back`; a new `read_back` cleared what had been heard but left that state, and what the customer hears is only
 counted while the order is `open`, so after one "no" no later read-back could count. Fixed test-first: a new read-back
 puts the order back to `open` until its words are heard. The text replay then filled the cart.
+
+## Going over why an order may not reach the cart (2026-12-26)
+
+Saif asked for everything to be checked properly after his stuck call. Now tested locally first: the web app and an
+agent named `order-agent-local` (`ORDER_AGENT_LIVEKIT_NAME`), so the server's agent takes none of their calls, and a
+headless Chrome with a recorded voice on http://localhost:7860.
+
+Found and fixed (each test-first):
+- f410adb: after a "no" to the read-back, no later read-back could count (his stuck call).
+- e1f3db1: yeses the rules missed ("Uh, yes.", "That's correct.", "Haan.", "Sure, why not."); a line after a yes
+  ("Cart." when the recogniser splits "Yes. Add it to the cart.") took the yes back; a read-back naming an item by its
+  other words did not count. Both Gemini models ran out of their free **daily** quota (counted per model, back at
+  about 13:00 Pakistan time), so neither the server nor the PC could take orders: `gemini-3.1-flash-lite` is a third
+  model.
+- a5a1832: a model that answered 429 is asked last for a minute (it had been asked first on every request).
+- 89e6ecf: a "Yes." to "Is there anything else you would like to order?" counted as a yes to the cart. A yes now
+  counts only as the answer to the cart question; the tools give it exactly, "Should I add it to your cart?".
+- 837935d: asked for four toppings (the limit is three), the agent made nine `set_item` calls, picking toppings
+  itself and "removing" lines that were not there. Now that removal is refused with the real lines, and the over-limit
+  refusal says to set nothing and ask which.
+
+Checked:
+- Scripted text orders on Gemini: 15 of 15 measured right (run 3, all 16; one hit the daily quota), then the risky
+  seven again after the fixes, 6 of 6 measured right (one hit the per-minute quota of the only model left), then that
+  one alone: right.
+- Browser on the PC (all on the last fixes or just before): a yes split in two lines, "Uh, yes.", talking over the
+  read-back and asking the total, "no" then "actually yes", and four toppings: every cart right.
+
+Still seen: the agent sometimes offers a side after "that's it" (guidance it follows loosely). With only one model
+left, a reply can wait 15 s for its per-minute quota ("One moment, please.").
