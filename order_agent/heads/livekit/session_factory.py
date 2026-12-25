@@ -6,11 +6,13 @@ plugin, with the model the probe picks (primary, else the fallback, as on the Pi
 options. End of turn is LiveKit's local v1-mini turn detector (pinned: free, on CPU) over Silero VAD segments, or VAD
 alone with ORDER_AGENT_TURN=vad (open item O3's fallback); endpointing keeps LiveKit's defaults (0.3/2.5 s with the
 audio turn detector, 0.5/3.0 s with VAD alone). Interruptions use VAD with false-interruption resume;
-preemptive LLM generation is on (both free and local). LiveKit's caller-away timer is off: our own opening timer and
+preemptive LLM generation is off since 2026-12-25: a reply started before the caller has finished is thrown away when
+they go on, and on call 9c36b5a4 those requests used up Gemini's free per-minute quota. LiveKit's caller-away timer is off: our own opening timer and
 empty-reply nudges drive silence (R4). Up to 10 tool steps per turn (LiveKit's default of 3 would cut a plan plus
 several add rounds; Pipecat has no cap). Neither LiveKit nor google-genai retries the LLM: when the first model is slow
 or fails, the other one (its own free quota) is asked as well and the first answer is used (hedged_llm.py), so only both
-models failing ends the call with the bridge's unavailable line.
+models failing ends the call with the bridge's unavailable line; a model out of quota is waited for up to
+LLM_REFUSED_SECS, and the caller hears LLM_WAIT_LINE meanwhile.
 """
 
 from __future__ import annotations
@@ -39,6 +41,8 @@ from order_agent.heads.shared.gemini_probe import llm_http_options, make_probe
 MAX_TOOL_STEPS = 10
 LLM_HEDGE_SECS = 2.5  # no reply yet: ask the other model as well (usual first words: 1 to 2 s)
 LLM_TIMEOUT_SECS = 12.0  # per model; the slowest reply seen on 2026-12-14 took over 6 s
+LLM_REFUSED_SECS = 30.0  # models that refused for now (quota, high demand) are waited for this long (call 9c36b5a4)
+LLM_WAIT_LINE = "One moment, please. "
 GENAI_ATTEMPTS = 1
 LLM_CONN_OPTIONS = APIConnectOptions(max_retry=0, timeout=LLM_TIMEOUT_SECS)
 
@@ -69,7 +73,7 @@ def turn_handling(settings: Settings) -> TurnHandlingOptions:
     return TurnHandlingOptions(
         turn_detection=detection,
         interruption={"mode": "vad", "resume_false_interruption": True},
-        preemptive_generation={"enabled": True, "preemptive_tts": False},
+        preemptive_generation={"enabled": False},
     )
 
 
@@ -90,7 +94,8 @@ def build_llm(settings: Settings, model: str) -> HedgedLLM:
             other._thought_signatures = models[0]._thought_signatures
     except AttributeError:  # private to the plugin: a later version may keep them elsewhere
         logger.warning("The Gemini plugin has no _thought_signatures; a model may refuse to go on after the other's tool call")
-    return HedgedLLM(models, hedge_secs=LLM_HEDGE_SECS, limit_secs=LLM_TIMEOUT_SECS)
+    return HedgedLLM(models, hedge_secs=LLM_HEDGE_SECS, limit_secs=LLM_TIMEOUT_SECS,
+                     refused_secs=LLM_REFUSED_SECS, wait_line=LLM_WAIT_LINE)
 
 
 def llm_session_options() -> dict:

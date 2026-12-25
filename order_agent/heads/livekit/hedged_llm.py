@@ -4,9 +4,12 @@ Gemini's free tier is uneven: the same request took 1 to 5 s on both models on 2
 163124 ended on it. LiveKit's FallbackAdapter drops the slow model before it asks the next one, so two slow models in a
 row are a lost call. Here the first model keeps going: the next one is asked as well when nothing has come for
 ``hedge_secs`` (or at once when a model fails), and the first to say something is used. The order is the same for every
-request. A model that refused for now ("high demand", a rate limit) is asked again every ``retry_secs``: on 2026-12-14
-both models refused within 2 s and were fine moments later. The request fails only when every model has failed, or
-said nothing for ``limit_secs``. A reply counts once it has a whole sentence or a tool call: one that breaks off
+request. A model that refused for now ("high demand", a rate limit) is asked again after ``retry_secs``, then twice as
+long each time: on 2026-12-14 both models refused within 2 s and were fine moments later, and on 2026-12-25 (call
+9c36b5a4) both were out of their per-minute quota, asking every second for 20 s kept them out (a refusal counts too),
+and the call was ended. Refused models are waited for up to ``refused_secs`` (a minute's quota comes back within the
+minute); while every model is refusing, the caller hears ``wait_line`` once. The request fails only when every model
+has failed, or said nothing for ``limit_secs``. A reply counts once it has a whole sentence or a tool call: one that breaks off
 before that (phone call 20261216-105406) is a refusal, and one that breaks off later ends there.
 """
 
@@ -34,7 +37,7 @@ def _try_again(error: Exception) -> bool:
 
 class HedgedLLM(llm.LLM):
     def __init__(self, models: list[llm.LLM], *, hedge_secs: float, limit_secs: float,
-                 retry_secs: float = 1.0) -> None:
+                 retry_secs: float = 1.0, refused_secs: float | None = None, wait_line: str = "") -> None:
         super().__init__()
         if not models:
             raise ValueError("at least one LLM is needed")
@@ -42,6 +45,9 @@ class HedgedLLM(llm.LLM):
         self.hedge_secs = hedge_secs
         self.limit_secs = limit_secs
         self.retry_secs = retry_secs
+        self.refused_secs = limit_secs if refused_secs is None else max(limit_secs, refused_secs)
+        self.wait_line = wait_line
+        self.requests = 0  # every request to every model; one HedgedLLM serves one call, so the log can say what it used
 
     @property
     def model(self) -> str:
@@ -86,6 +92,7 @@ class _HedgedStream(llm.LLMStream):
         clock = asyncio.get_running_loop().time
         limit = self._hedged.limit_secs
         give_up_at = clock() + limit  # no new attempt after this, and none lasts much longer
+        refused_until = give_up_at - limit + self._hedged.refused_secs  # the same for a model that refused for now
         out: asyncio.Queue = asyncio.Queue()
         asked: list[int] = []  # the model of each attempt
         early: list[list[llm.ChatChunk]] = []  # what each attempt sent before it had a whole sentence or a tool call
@@ -93,16 +100,20 @@ class _HedgedStream(llm.LLMStream):
         running: dict[int, asyncio.Task] = {}
         again: list[tuple[float, int]] = []  # (when, model): a model that refused is asked again
         errors: dict[int, str] = {}
+        refusals: dict[int, int] = {}  # model: how many times it refused for now
         winner: int | None = None
+        waiting_said = False
 
-        def ask(model: int, why: str = "") -> None:
+        def ask(model: int, why: str = "", until: float | None = None) -> None:
             if why:
                 logger.warning(f"{why}; asking {models[model].model}")
             attempt = len(asked)
             asked.append(model)
+            self._hedged.requests += 1
+            logger.info(f"LLM request {self._hedged.requests} of this call: {models[model].model}")
             early.append([])
             cutters.append(SentenceCutter())
-            time_left = min(limit, give_up_at + hedge_secs - clock())
+            time_left = min(limit, (give_up_at if until is None else until) + hedge_secs - clock())
             running[attempt] = asyncio.create_task(self._ask(attempt, model, out, time_left))
 
         def usable(attempt: int, chunk: llm.ChatChunk) -> bool:
@@ -128,7 +139,7 @@ class _HedgedStream(llm.LLMStream):
                         next_hedge = clock() + hedge_secs
                     for when, model in [entry for entry in again if clock() >= entry[0]]:
                         again.remove((when, model))
-                        ask(model, f"{models[model].model} refused before")
+                        ask(model, f"{models[model].model} refused before", refused_until)
                     continue
                 if winner is not None and attempt != winner:
                     continue
@@ -140,13 +151,20 @@ class _HedgedStream(llm.LLMStream):
                     running.pop(attempt)
                     model = asked[attempt]
                     errors[model] = f"{models[model].model}: {item!r}"[:200]
-                    if _try_again(item) and clock() + self._hedged.retry_secs < give_up_at:
-                        again.append((clock() + self._hedged.retry_secs, model))
+                    if _try_again(item):
+                        delay = self._hedged.retry_secs * 2 ** refusals.get(model, 0)
+                        refusals[model] = refusals.get(model, 0) + 1
+                        if clock() + delay < refused_until:
+                            again.append((clock() + delay, model))
                     if unasked:
                         ask(len(set(asked)), f"{models[model].model} failed ({type(item).__name__})")
                         next_hedge = clock() + hedge_secs
                     elif not running and not again:
                         raise APIConnectionError("every model failed: " + "; ".join(errors.values()))
+                    elif not running and self._hedged.wait_line and not waiting_said:
+                        waiting_said = True  # every model refused for now: the caller is not left in silence
+                        self._event_ch.send_nowait(llm.ChatChunk(
+                            id="wait", delta=llm.ChoiceDelta(role="assistant", content=self._hedged.wait_line)))
                     continue
                 if winner is None and (item is _DONE or usable(attempt, item)):
                     winner = attempt
