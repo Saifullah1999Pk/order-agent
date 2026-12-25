@@ -582,3 +582,21 @@ def test_a_read_back_with_the_cart_question_in_the_same_words():
     o.said(o.read_back_text + " Should I add it to your cart?")
     o.heard("Yes.")
     assert run(o, "submit_order").ok
+
+
+# Scripted order "too many toppings" (2026-12-26): refused four toppings, the agent picked three itself, made a second
+# line, and "removed" lines that were not there (each said "Set: no Chicken Tikka"): nine set_item calls in a row.
+def test_removing_a_line_that_is_not_in_the_order_is_refused_with_the_real_lines():
+    o = ordering()
+    with_toppings(o, "chicken-tikka", 1, "large", "extra-cheese", "olives")
+    refused = run(o, "set_item", item="chicken-tikka", size="large", quantity=0)
+    assert not refused.ok and "not in the order" in refused.message
+    assert "1 large Chicken Tikka with Extra Cheese and Olives" in refused.message
+    assert len(o.lines()) == 1
+
+
+def test_too_many_toppings_says_to_ask_and_set_nothing():
+    o = ordering()
+    refused = with_toppings(o, "chicken-tikka", 1, "large", "extra-cheese", "olives", "mushrooms", "jalapenos")
+    assert not refused.ok and "Set nothing" in refused.message and "which 3" in refused.message
+    assert "never choose" in refused.message

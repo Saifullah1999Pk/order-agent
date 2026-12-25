@@ -63,7 +63,8 @@ TOOL_SPECS = (
 INSTRUCTIONS = """Taking the order:
 - Change the order only with set_item. If an item comes in sizes and the customer has not said which, ask; never \
 choose a size for them. If a name, size or number is unclear, ask.
-- Toppings go in set_item's toppings, for the items they are on. Items with different toppings are set separately.
+- Toppings go in set_item's toppings, for the items they are on. Items with different toppings are set separately. \
+If the customer asks for more toppings than one item may have, ask which ones they want; never drop one yourself.
 - When the customer has finished, call read_back and say its words exactly. Then ask if you should add the order to \
 their cart.
 - If they say not to add it, ask what they would like to change. If they then want it added after all, ask again: \
@@ -281,7 +282,10 @@ class OrderingCapability:
             return toppings
         key = (item.id, size, tuple(t.id for t in toppings))
         if quantity == 0:
-            self._lines.pop(key, None)
+            if key not in self._lines:
+                return ToolOutcome(False, f"That is not in the order, so nothing was removed. The order now: "
+                                          f"{self._describe()}. To remove a line, give its size and toppings as listed.")
+            self._lines.pop(key)
         else:
             self._lines[key] = quantity
         self._changed()
@@ -309,7 +313,9 @@ class OrderingCapability:
             found.append(topping)
         limit = self.limits.max_toppings
         if len(found) > limit:
-            return ToolOutcome(False, f"At most {limit} toppings can go on one {item.name}. Ask the customer which.")
+            return ToolOutcome(False, f"At most {limit} toppings can go on one {item.name}, and {len(found)} were asked "
+                                      f"for. Set nothing for it yet and never choose for the customer: ask which "
+                                      f"{limit} they would like.")
         return sorted(found, key=self.catalogue.toppings.index)
 
     def _changed(self) -> None:
