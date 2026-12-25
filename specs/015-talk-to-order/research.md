@@ -92,3 +92,25 @@ pizza, please. That's everything." ... "Yes, please." ... "No, thank you. Bye."
   the cart." when the call ended (68 s); Close hid the panel. Replies 4.97 s (the read-back, after the menu
   look-ups), 2.64 s and 1.81 s.
 - Still to do: spoken orders by people (the stage 2 check counts 10, with typical replies of 3 s or less).
+
+## T012: Saif's first spoken order, and Gemini's per-minute quota (2026-12-25)
+
+- **Saif's order (call 9c36b5a4, on 5a759c3):** the read-back was right ("1 large Chicken Tikka, 1 Fries and 1
+  Cola: 2500 rupees, plus 150 rupees delivery"), but at his "Yes. Thank you." both Gemini models answered 429,
+  "You exceeded your current quota". It was the per-minute quota (about 15 requests a minute on the free tier),
+  not the daily one: a request a few minutes later was answered. The hedged LLM asked both models again every
+  second for 20 s, each refusal counted too, and the call ended on the unavailable line. Saif's turns were many and
+  short, so replies started before he had finished (preemptive generation) and replies held for his next words
+  were thrown away and asked again, and the read-back took several tool steps.
+- **Fixed in 26ca774:** a refused model is asked again after 1, 2, 4, 8 s, for up to 30 s, and while every model
+  refuses the caller hears "One moment, please." once; preemptive generation is off; each request is logged with
+  the call's running count.
+- **Measured on 26ca774** (the recorded orders, through the tunnel): the second recorded order again filled the
+  cart right with 10 requests in 63 s; a new recording that changes its mind while the agent speaks ("Two large
+  margherita pizzas." ... "Actually, make that one large margherita and one cola.") was heard as the change, read
+  back as 1850 rupees plus delivery, and the cart got 1 large Margherita and 1 Cola: 12 requests in 58 s. Both fit
+  one call in a minute's quota; two calls at once would not.
+- **The cost:** replies are slower without preemptive generation: 5.98, 4.55, 5.00 s and 4.02, 4.17, 3.16, 1.98 s,
+  against 3.40, 3.13, 4.97, 2.64, 1.81 s before (the model starts only once the turn is committed). SC-003 (3 s)
+  is missed more often. A paid Gemini tier, or turning preemptive generation back on with more quota, would win
+  it back. **Question for Awais:** for the demo, is a slower reply better than the risk of a pause?
