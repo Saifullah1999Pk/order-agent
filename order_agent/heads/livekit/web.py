@@ -122,7 +122,7 @@ def join_token(settings: Settings, call_id: str, room: str, *, can_publish_data:
                              can_publish_data=can_publish_data)
     return (
         api.AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
-        .with_identity(f"caller-{call_id}")
+        .with_identity(f"caller-{call_id}")  # cart.CALLER_PREFIX: the agent asks this identity
         .with_name("Caller")
         .with_grants(grants)
         .with_ttl(TOKEN_TTL)

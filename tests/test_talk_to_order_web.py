@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from livekit_web_fakes import TEST_KEY, TEST_SECRET, TEST_URL, FakeClock, FakeLiveKitApi, asgi
 from order_agent.config import Settings
+from order_agent.heads.livekit.cart import CALLER_PREFIX
 from order_agent.heads.livekit.web import SHOP_DIR, JoinApi, LiveKitCalls, register_livekit
 from order_agent.heads.shared.call_slot import CallSlot
 from order_agent.jobs.registry import TALK_TO_ORDER, JobRegistry
@@ -90,7 +91,8 @@ async def test_the_talk_to_order_pass_lets_the_page_answer_the_agent():
     assert response.status == 200
     data = response.json()
     claims = jwt.decode(data["token"], TEST_SECRET, algorithms=["HS256"])
-    assert claims["video"]["canPublishData"] is True and claims["sub"] == "caller-" + data["call_id"]
+    assert claims["video"]["canPublishData"] is True
+    assert claims["sub"] == CALLER_PREFIX + data["call_id"]  # the identity the agent's cart asks
     dispatch = json.loads(rig.lk.calls("create_dispatch")[0].metadata)
     assert (dispatch["job_id"], dispatch["choice_id"]) == (TALK_TO_ORDER, "demo_pizza")
 

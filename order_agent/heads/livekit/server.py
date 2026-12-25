@@ -35,6 +35,7 @@ from loguru import logger
 from order_agent.config import Settings, load_settings
 from order_agent.controller.session import CallSession
 from order_agent.heads.livekit.callbacks import WebAppCallbacks
+from order_agent.heads.livekit.cart import connector_view
 from order_agent.heads.livekit.live_session import MODELS_KEY, start_live_session
 from order_agent.heads.livekit.phone.dialer import Dialer
 from order_agent.heads.livekit.phone.line import PHONE_IN
@@ -264,7 +265,7 @@ class CallServer:
             await self._phone_call(ctx, call_id, request, phone_id, calls, phone_call)
             return
         try:
-            call = self._new_call(request)
+            call = self._new_call(request, connector_view(request.job_id, ctx.room, call_id))
         except Exception:
             logger.exception("Call not started: the job could not be built")
             ctx.shutdown(reason="bad call request")
