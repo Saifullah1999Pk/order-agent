@@ -124,3 +124,16 @@ def test_the_packages_in_a_folder(tmp_path):
     (tmp_path / "notes").mkdir()  # a folder without vertical.yaml is not a package
     assert [v.id for v in list_verticals(tmp_path)] == ["demo_pizza"]
     assert [v.id for v in list_verticals(Path("verticals"))] == ["demo_pizza"]
+
+
+def test_finding_items_by_name():
+    menu = load_vertical(PIZZA).catalogue
+    ids = lambda q: [i.id for i in menu.find(q)]
+    assert ids("chicken tikka") == ["chicken-tikka"]
+    assert ids("medium chicken tikka pizza") == ["chicken-tikka"]  # the words around the name do not matter
+    assert ids("coke") == ["cola-500ml"] and ids("cola-500ml") == ["cola-500ml"]
+    assert ids("Wings") == ["chicken-wings"]
+    assert ids("chicken") == ["chicken-tikka", "chicken-fajita", "chicken-wings"]  # only part of a name: all it fits
+    assert ids("sushi") == [] and ids("") == []
+    assert menu.section("drinks").name == "Drinks" and menu.section("pizza").name == "Pizzas"
+    assert menu.section("chicken tikka") is None

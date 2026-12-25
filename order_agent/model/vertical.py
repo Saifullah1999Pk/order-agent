@@ -20,6 +20,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from order_agent.model.matching import normalise
+
 _ITEM_ID = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _SHOP_ID = re.compile(r"^[a-z0-9_]+$")
 
@@ -88,6 +90,11 @@ class Item(_Strict):
         if self.sizes is None:
             return self.price if size is None else None
         return self.sizes.get(size) if size is not None else None
+
+
+def _keys(item: Item) -> list[frozenset[str]]:
+    keys = [normalise(item.name), normalise(item.id.replace("-", " ")), *(normalise(a) for a in item.also)]
+    return [k for k in keys if k]
 
 
 class Section(_Strict):
@@ -174,6 +181,24 @@ class Catalogue(_Strict):
 
     def item(self, item_id: str) -> Item | None:
         return next((i for i in self.items() if i.id == item_id), None)
+
+    def find(self, query: str) -> list[Item]:
+        """The items a customer's words name, in menu order. An item is named when all the words of its name, its id or
+        one of its other words are in the query (plurals and case aside; "medium chicken tikka pizza" names Chicken
+        Tikka); the most specific names win. When none is, the items whose name holds every word of the query ("chicken"
+        is part of three names)."""
+        words = normalise(query)
+        if not words:
+            return []
+        scored = [(item, max((len(k) for k in _keys(item) if k <= words), default=0)) for item in self.items()]
+        best = max(score for _, score in scored)
+        if best:
+            return [item for item, score in scored if score == best]
+        return [item for item in self.items() if any(words <= k for k in _keys(item))]
+
+    def section(self, query: str) -> Section | None:
+        words = normalise(query)
+        return next((s for s in self.sections if words and normalise(s.name) == words), None)
 
     @property
     def zone(self) -> ZoneInfo:
