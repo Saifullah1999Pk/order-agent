@@ -175,7 +175,7 @@ def test_the_time_limit_ends_the_call_and_sends_nothing():
     cart = Cart()
     j = job(cart)
     run(j, "set_item", item="coke", quantity=1)
-    assert "5 minutes" in j.time_limit_line
+    assert "5 minute limit" in j.time_limit_line
     report = j.build_report("time_limit", "the call reached 5 minutes", [], OPEN, OPEN)
     assert report.outcome == "time_limit" and cart.orders == []
 
@@ -270,3 +270,71 @@ def test_the_time_limit_line_ends_the_call_as_time_limit():
     (_, time_up) = j.once_lines()
     assert time_up.text == j.time_limit_line and time_up.on_said() is True
     assert ended == [("time_limit", "the call reached its limit of 5 minutes")]
+
+
+# --- review of 2026-12-25
+
+
+def _spoken(j, text):
+    """What the session's speech filter lets through of ``text``, sentence by sentence, with the job's once-lines."""
+    import re
+
+    from order_agent.controller.speech import SpokenTextGuard
+
+    guard = SpokenTextGuard(j.once_lines(), spoken_text=j.spoken_text)
+    return [asyncio.run(guard(sentence, "sentence")) for sentence in re.split(r"(?<=[.!?])\s+", text)]
+
+
+def test_the_time_limit_and_closing_lines_are_spoken_whole_and_end_the_call():
+    for line in ("time_limit_line", "closing_line"):
+        j = job()
+        ended = []
+        j.bind(lambda outcome, reason: ended.append(outcome) or True)
+        j.heard("That's all, bye.")
+        text = getattr(j, line)
+        assert " ".join(_spoken(j, text)) == text, line
+        assert ended, line
+
+
+@pytest.mark.parametrize("sentence", [
+    "Sorry, it wasn't added to your cart.",
+    "I couldn't confirm it was added to your cart.",
+    "Nothing was added to your cart.",
+    "I'll put it in your cart once you say yes.",
+    "I can add it to your cart when you're ready.",
+    "I can't promise any dish is free from nuts.",
+    "We have no gluten-free pizzas.",
+    "Our pizzas are not sugar free.",
+])
+def test_true_sentences_about_the_cart_and_allergies_are_spoken(sentence):
+    assert job().spoken_text(sentence) == sentence
+
+
+@pytest.mark.parametrize("sentence", [
+    "It's on the house today.", "Pizzas are half price tonight.", "It's buy one get one free.",
+    "The drink is complimentary.", "You get a free cola with that.", "That's free of charge.",
+])
+def test_more_ways_of_offering_a_discount_are_not_spoken(sentence):
+    assert job().spoken_text(sentence) == ""
+
+
+def test_a_hang_up_while_the_order_is_being_sent_reports_no_answer():
+    async def scenario():
+        class Slow:
+            async def submit(self, order):
+                await asyncio.sleep(5)
+
+        j = job(Slow())
+        await j.dispatch("set_item", {"item": "coke", "quantity": 6})
+        await j.dispatch("read_back", {})
+        j.said(j.ordering.read_back_text, spoken=False)
+        j.heard("Yes.")
+        sending = asyncio.ensure_future(j.dispatch("submit_order", {}))
+        await asyncio.sleep(0.05)
+        report = j.build_report("call_dropped", j.dropped_reason(), [], OPEN, OPEN)
+        sending.cancel()
+        return report, j
+
+    report, j = asyncio.run(scenario())
+    assert report.state == "sending" and report.answer["status"] == "unknown"
+    assert "Cart: unknown" in j.summary(report)

@@ -208,3 +208,8 @@ def test_a_plugin_without_the_private_signature_store_still_makes_a_model(monkey
     monkeypatch.setattr(session_factory, "HedgedLLM", lambda models, **_options: given.append(models) or "hedged")
     assert build_llm(Settings(google_api_key="test-key"), "gemini-3.5-flash-lite") == "hedged"
     assert len(given[0]) == 2
+
+
+def test_the_caller_cannot_type_to_the_agent():
+    """Spec 015 review: a talk-to-order page may send data (its cart's answer), but typed chat is not caller speech."""
+    assert room_options().text_input is False

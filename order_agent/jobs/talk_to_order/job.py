@@ -22,7 +22,7 @@ from typing import Any, Literal
 from order_agent.controller.job import Job, OnceLine, Opening
 from order_agent.controller.tools import END_CALL, ToolOutcome
 from order_agent.controller.toolspecs import ToolSpec
-from order_agent.jobs.capabilities.base import Capability, OrderConnector
+from order_agent.jobs.capabilities.base import Capability, OrderConnector, SubmitResult
 from order_agent.jobs.capabilities.catalog import CatalogCapability
 from order_agent.jobs.capabilities.ordering import OrderingCapability
 from order_agent.jobs.help_line.tools import is_agents_goodbye, says_goodbye
@@ -42,8 +42,7 @@ GREETING = "Hi, I'm {name}'s automated assistant. What would you like?"
 CLOSED_GREETING = "Hi, I'm {name}'s automated assistant. We're closed right now; we open at {opens}."
 OPENING_TEXT = 'The customer has pressed "Talk to order" and waits for you. Say exactly: "{line}"'
 CLOSING_LINE = "Thank you for calling {name}. Goodbye!"
-TIME_LIMIT_LINE = ("I'm sorry, this call has reached its limit of {minutes} minutes, so I have to end it. Only what I "
-                   "said is in your cart is there. Goodbye!")
+TIME_LIMIT_LINE = "I'm sorry, this call has reached its {minutes} minute limit, so I have to end it now. Please try again."
 UNAVAILABLE_LINE = "I'm sorry, I can't take orders right now. Please order on the website. Goodbye."
 SILENCE_LINE = "I can't hear you, so I'll end the call. Goodbye."
 NUDGE_TEXT = "Your last turn said nothing out loud. Answer the customer now in one or two short sentences."
@@ -287,6 +286,8 @@ class TalkToOrderJob(Job):
             lines.append(ReportLine(item_id=line.item_id, name=item.name if item else line.item_id, size=line.size,
                                     quantity=line.quantity, price=price or Decimal(0)))
         answer = self.ordering.answer
+        if answer is None and self.ordering.state == "sending":  # the call ended before the website answered
+            answer = SubmitResult.unknown("the call ended before the website answered")
         return TalkToOrderReport(
             outcome=outcome, reason=reason, shop_id=self.shop.id, currency=self.menu.currency, order=lines,
             total=self.ordering.total(), state=self.ordering.state, order_id=self.ordering.order_id,

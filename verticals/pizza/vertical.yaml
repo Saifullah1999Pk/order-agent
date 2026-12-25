@@ -1,4 +1,4 @@
-# What this package is made of. No code reads it yet.
+# What this package is made of: read by order_agent/model/vertical.py (spec 015).
 id: demo_pizza
 kind: pizza
 capabilities: [catalog, ordering]

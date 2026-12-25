@@ -126,3 +126,18 @@ async def test_the_line_said_in_the_grace_ends_the_call_through_the_line(tmp_pat
     await session.finish("time_limit", "the line was said")  # as the job's once-line would
     await asyncio.sleep(0.2)
     assert session.report.reason == "the line was said" and hooks.hung_up == 0
+
+
+async def test_a_dropped_call_never_hears_the_limit_even_if_its_report_fails(tmp_path, monkeypatch):
+    hooks = Hooks()
+    session = CallSession(LimitedJob(0.05), reports_dir=tmp_path, now=NOW, hooks=hooks)
+    session.channel_opened()
+
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(session_module, "write_report", broken)
+    with pytest.raises(OSError):
+        await session.drop()
+    await asyncio.sleep(0.3)
+    assert hooks.injected == [] and hooks.hung_up == 0

@@ -20,9 +20,13 @@ from order_agent.model.spoken_numbers import amounts_in
 from order_agent.model.vertical import Vertical
 
 _DISCOUNT = re.compile(r"\b(?:discount(?:s|ed)?|coupons?|vouchers?|promo(?:tion)?s?|\d+\s*(?:%|percent)\s*off|for\s+free|"
-                       r"free\s+(?!to\b)\w+)", re.I)
+                       r"free\s+of\s+charge|on\s+the\s+house|half[\s-]+price|buy\s+one\s+get\s+one|complimentary|"
+                       r"(?:a|an|get|gets|got|with|one|two)\s+free\s+\w+)", re.I)
 _IN_THE_CART = re.compile(r"\b(?:added|it'?s\s+in|is\s+in|are\s+in|they'?re\s+in|now\s+in|placed|put)\b[^.?!]*\bcart\b|"
                           r"\bcart\b[^.?!]*\b(?:has|now\s+has|is\s+ready)\b", re.I)
+# Not a claim that it is in the cart: a negation, or something still to happen ("once you say yes")
+_NOT_A_CLAIM = re.compile(r"n't\b|\b(?:not|no|nothing|never|cannot|will|'ll|once|when|if|after|before|until|going\s+to|"
+                          r"shall|should|can|could|would|ready|want)\b", re.I)
 
 
 def package_amounts(shop: Vertical) -> set[Decimal]:
@@ -57,7 +61,8 @@ class SpeechGuard:
             reason = "an amount not in the package"
         elif _DISCOUNT.search(sentence):
             reason = "a discount or something free"
-        elif "?" not in sentence and _IN_THE_CART.search(sentence) and not self._cart_filled():
+        elif ("?" not in sentence and _IN_THE_CART.search(sentence) and not _NOT_A_CLAIM.search(sentence)
+              and not self._cart_filled()):
             reason = "the cart before the website said it was added"
         if reason is None:
             return sentence

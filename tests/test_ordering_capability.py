@@ -330,3 +330,33 @@ def test_a_tool_call_while_the_order_is_being_sent_is_refused():
 
     during, twice, cart = asyncio.run(scenario())
     assert not during.ok and not twice.ok and len(cart.orders) == 1
+
+
+# --- review of 2026-12-25
+
+
+@pytest.mark.parametrize("text", ["yes, add the order to my cart", "yes go ahead and add it", "of course",
+                                  "Yes, go ahead.", "Yeah, that's correct."])
+def test_more_clear_yeses(text):
+    assert is_clear_yes(text)
+
+
+@pytest.mark.parametrize("text", ["yes, with a coke", "yes, a coke too", "sure, two of them", "ok let me check",
+                                  "ok one second", "please repeat that", "ok so what's the total", "please",
+                                  "right", "fine", "yes, large", "yes and fries as well", "hang on",
+                                  "yes, three"])
+def test_more_lines_that_are_not_a_yes(text):
+    assert not ordering().heard_as_yes(text)
+
+
+def test_a_failed_answer_needs_a_new_read_back_before_it_is_sent_again():
+    cart = Cart(SubmitResult.failed("Item unavailable"), SubmitResult.added())
+    o = ordering(cart)
+    set_item(o, "coke", 6)
+    assert not confirmed(o).ok
+    o.said("Sorry, the website could not take it.")  # not a read-back
+    o.said(o.read_back_text)  # the old read-back's words, said again without read_back
+    o.heard("Yes, try again.")
+    outcome = run(o, "submit_order")
+    assert not outcome.ok and "read_back" in outcome.message and len(cart.orders) == 1
+    assert confirmed(o).ok and [order.order_id for order in cart.orders] == ["order-1", "order-1"]

@@ -67,22 +67,28 @@ call read_back again and ask again.
 
 # --- a clear yes (research R3)
 
-_YES = ("yes", "yeah", "yep", "yup", "sure", "ok", "okay", "alright", "all right", "go ahead", "please do",
-        "that's right", "thats right", "that is right", "correct", "right", "addit", "do it",
-        "confirm", "confirmed", "absolutely", "perfect", "sounds good", "fine", "great", "please")
-_NOT_A_YES = frozenset({"no", "nope", "not", "don't", "dont", "wait", "hold", "but", "change", "remove", "instead",
-                        "actually", "cancel", "without", "except", "more", "another", "also", "extra", "minus", "less",
-                        "make", "maybe", "hmm", "think", "and", "plus"})
-_ADD_IT = re.compile(r"\badd (?:it|them|that|this)\b")
+_YES = ("yes", "yeah", "yep", "yup", "sure", "ok", "okay", "alright", "all right", "goahead", "please do",
+        "that's right", "thats right", "that is right", "correct", "addit", "do it", "ofcourse",
+        "confirm", "confirmed", "absolutely", "perfect", "sounds good")
+_NOT_A_YES = frozenset({
+    "no", "nope", "not", "don't", "dont", "wait", "hold", "hang", "but", "change", "remove", "instead", "actually",
+    "cancel", "without", "except", "more", "another", "also", "extra", "minus", "less", "make", "maybe", "hmm", "think",
+    "and", "plus", "with", "too", "well", "let", "check", "second", "minute", "moment", "repeat", "again", "sorry",
+    "pardon", "what", "how", "why", "which", "when", "where", "who", "total",
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "dozen", "half"})
+_PHRASES = ((re.compile(r"\badd (?:it|them|that|this|the order|my order|everything)\b"), "addit"),
+            (re.compile(r"\bgo ahead(?: and)?\b"), "goahead"), (re.compile(r"\bof course\b"), "ofcourse"))
 
 
 def is_clear_yes(text: str) -> bool:
     """A customer's line that agrees to the read-back and asks for nothing else: it starts with a yes, has no question,
     and has no word that changes, doubts or takes back the order ("yes, but change one" and "hmm, maybe" are not)."""
     line = text.strip().lower().replace("\u2019", "'")
-    if not line or "?" in line:
+    if not line or "?" in line or re.search(r"\d", line):
         return False
-    words = re.findall(r"[a-z']+", _ADD_IT.sub("addit", line))
+    for phrase, token in _PHRASES:
+        line = phrase.sub(token, line)
+    words = re.findall(r"[a-z']+", line)
     joined = " ".join(words)
     if not any(joined == y or joined.startswith(y + " ") for y in _YES):
         return False
@@ -287,6 +293,7 @@ class OrderingCapability:
         if result.status == "failed":
             self.state = "open"
             self._heard_in_full = self._yes = False
+            self._read_back_version, self._said_since = None, ""  # it needs a new read-back before it is sent again
             return ToolOutcome(False, f"The website could not add the order: {result.reason}. Tell the customer, and do "
                                       "not say it is in the cart. They may change the order; it needs a new read-back "
                                       "and yes before it is sent again.")
@@ -309,7 +316,19 @@ class OrderingCapability:
             self._heard_in_full = True
             self.state = "read_back"
 
+    def heard_as_yes(self, text: str) -> bool:
+        """A clear yes that also names nothing of the catalogue ("yes, large" or "yes, with a drink" change the order)."""
+        if not is_clear_yes(text):
+            return False
+        words = normalise(text)
+        named = set()
+        for item in self.catalogue.items():
+            named |= normalise(item.name) | set().union(*(normalise(w) for w in item.also)) | normalise(item.id.replace("-", " "))
+            if item.sizes is not None:
+                named |= set().union(*(normalise(size) for size in item.sizes))
+        return not (words & named)
+
     def heard(self, text: str) -> None:
         """The customer's line: after a read-back heard in full, a clear yes, or (any other line) not."""
         if self.state == "read_back":
-            self._yes = is_clear_yes(text)
+            self._yes = self.heard_as_yes(text)

@@ -152,5 +152,6 @@ def build_session(settings: Settings, job: Job, *, models: SpeechModels, llm: An
 
 
 def room_options() -> room_io.RoomOptions:
-    """The session ends when the caller leaves the room."""
-    return room_io.RoomOptions(close_on_disconnect=True)
+    """The session ends when the caller leaves the room. Typed chat is not caller speech: a talk-to-order page may send
+    data (its cart's answer, spec 015), and nothing it types may count as heard."""
+    return room_io.RoomOptions(close_on_disconnect=True, text_input=False)

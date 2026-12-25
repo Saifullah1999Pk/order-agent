@@ -228,6 +228,17 @@ class _TalkToOrder:
             "defaults": {shop.id: {} for shop in shops},
         }
 
+    def check(self) -> None:
+        """Every package loads, and its job could be built (its capabilities exist, every enforced policy is checked):
+        ValueError otherwise, so a wrong file stops the agent from starting (FR-009, FR-013, FR-016)."""
+
+        class _NoCart:
+            async def submit(self, order):  # pragma: no cover - never called
+                raise AssertionError("a check builds the job, it sends nothing")
+
+        for shop in self._shops():
+            TalkToOrderJob(shop, _NoCart())
+
     def shop(self, shop_id: str) -> Vertical:
         found = next((s for s in self._shops() if s.id == shop_id), None)
         if found is None:
@@ -260,7 +271,7 @@ class JobRegistry:
     def __init__(self, restaurants_dir: Path = Path("restaurants"), verticals_dir: Path = Path("verticals")) -> None:
         restaurant = _RestaurantOrder(Path(restaurants_dir))
         help_line = _HelpLine(Path(restaurants_dir))
-        talk = _TalkToOrder(Path(verticals_dir))
+        talk = self._talk = _TalkToOrder(Path(verticals_dir))
         self._descriptors = (
             JobDescriptor(
                 job_id=RESTAURANT_ORDER, title=RESTAURANT_TITLE, help=RESTAURANT_HELP,
@@ -275,6 +286,10 @@ class JobRegistry:
                 page_data=talk.page_data, parse_request=talk.parse_request, create=talk.create, on_call_page=False,
             ),
         )
+
+    def check(self) -> None:
+        """At start: every vertical package can make its job (ValueError with a plain message otherwise)."""
+        self._talk.check()
 
     def descriptors(self) -> tuple[JobDescriptor, ...]:
         return self._descriptors

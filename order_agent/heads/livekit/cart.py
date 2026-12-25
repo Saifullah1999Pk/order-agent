@@ -19,7 +19,9 @@ CALLER_PREFIX = "caller-"  # web.py's join pass names the browser caller this + 
 
 
 class RpcCart:
-    def __init__(self, room: Any, caller: str, *, timeout: float = 10.0) -> None:
+    def __init__(self, room: Any, caller: str, *, timeout: float = 30.0) -> None:
+        """``timeout`` only bounds the RPC itself: the ordering capability's own wait (the package's
+        ``cart_answer_seconds``) decides when no answer is ``unknown``."""
         self._room = room
         self.caller = caller
         self._timeout = timeout

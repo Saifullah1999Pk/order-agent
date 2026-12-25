@@ -61,5 +61,6 @@ def test_only_a_talk_to_order_call_gets_a_connector():
     room = Room(Participant())
     view = connector_view("talk_to_order", room, "abc")
     assert isinstance(view["connector"], RpcCart) and view["connector"].caller == CALLER_PREFIX + "abc"
+    assert view["connector"]._timeout == 30.0  # an outer bound: the package's cart_answer_seconds decides
     assert connector_view("restaurant_order", room, "abc") is None
     assert connector_view("help_line", room, "abc") is None

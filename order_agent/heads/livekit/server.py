@@ -173,6 +173,7 @@ class CallServer:
     ) -> None:
         self.settings = settings
         self.registry = registry or JobRegistry()
+        self.registry.check()  # a broken shop package stops the agent here, with its message (spec 015 FR-009)
         self.callbacks = callbacks or WebAppCallbacks.from_settings(settings)
         self._start_session = start_session
         self._open_line = open_line

@@ -161,6 +161,8 @@ class CallSession:
         """The call ended; write a call_dropped report unless one already exists."""
         self._nudge_scheduler.cancel()  # before the write, even if it fails: nothing fires into a dead call
         self._opening.cancel()
+        if self._limit is not None:
+            self._limit.cancel()
         if (ending := self._goodbye_ending()) is not None:  # the agent had said its goodbye
             return await self.finish(*ending)
         reason = self.job.dropped_reason()
@@ -207,6 +209,8 @@ class CallSession:
             logger.exception("Could not write the report; the call will still end")
         self._nudge_scheduler.cancel()  # also when the report write failed
         self._opening.cancel()
+        if self._limit is not None:
+            self._limit.cancel()
         if self._hooks is not None:
             try:
                 await self._hooks.hangup()

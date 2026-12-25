@@ -289,3 +289,16 @@ async def test_a_talk_to_order_call_gets_the_pages_cart(tmp_path):
     assert isinstance(call.job, TalkToOrderJob)
     connector = call.job.ordering.connector
     assert isinstance(connector, RpcCart) and connector.caller == "caller-c-1" and connector._room is ctx.room
+
+
+def test_a_broken_shop_package_stops_the_agent_from_starting(tmp_path):
+    """Spec 015 FR-009, FR-013, FR-016: checked when the agent starts, not only when a call comes."""
+    import shutil
+
+    folder = tmp_path / "verticals" / "pizza"
+    shutil.copytree(ROOT / "verticals" / "pizza", folder)
+    text = (folder / "vertical.yaml").read_text(encoding="utf-8").replace("[catalog, ordering]", "[catalog, ordering, magic]")
+    (folder / "vertical.yaml").write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="magic"):
+        CallServer(Settings(reports_dir=tmp_path), registry=JobRegistry(RESTAURANTS, tmp_path / "verticals"),
+                   callbacks=FakeCallbacks())
