@@ -1,0 +1,332 @@
+"""The ordering capability (spec 015, User Stories 1, 2 and 4): set_item, read_back and submit_order, the order's
+states, and the clear yes. Text only, with a fake connector (FR-014)."""
+
+import asyncio
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from order_agent.jobs.capabilities.base import SubmitResult
+from order_agent.jobs.capabilities.ordering import ENFORCES, OrderingCapability, is_clear_yes
+from order_agent.model.vertical import load_vertical
+
+SHOP = load_vertical(Path("verticals/pizza"))
+
+
+class Cart:
+    """A website's cart: answers each order as told, keeps what it got."""
+
+    def __init__(self, *answers, delay=0.0, fail=None):
+        self.answers = list(answers) or [SubmitResult.added()]
+        self.delay, self.fail = delay, fail
+        self.orders = []
+
+    async def submit(self, order):
+        self.orders.append(order)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.fail:
+            raise self.fail
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+
+def ordering(cart=None, **kwargs):
+    ids = iter(f"order-{n}" for n in range(1, 100))
+    return OrderingCapability(SHOP.catalogue, SHOP.policies.limits, cart or Cart(), new_id=lambda: next(ids), **kwargs)
+
+
+def run(capability, tool, **arguments):
+    return asyncio.run(capability.dispatch(tool, arguments))
+
+
+def set_item(o, item, quantity, size=None):
+    arguments = {"item": item, "quantity": quantity}
+    if size is not None:
+        arguments["size"] = size
+    return run(o, "set_item", **arguments)
+
+
+def read_back_heard(o):
+    """read_back, then the agent says its words, as the customer hears them."""
+    outcome = run(o, "read_back")
+    assert outcome.ok, outcome.message
+    o.said(o.read_back_text)
+    return outcome
+
+
+def confirmed(o, yes="Yes, please."):
+    read_back_heard(o)
+    o.heard(yes)
+    return run(o, "submit_order")
+
+
+# --- User Story 1: order by voice
+
+
+def test_an_item_size_and_quantity_is_added_at_the_menu_price():
+    o = ordering()
+    outcome = set_item(o, "chicken-tikka", 2, "medium")
+    assert outcome.ok and "2 medium Chicken Tikka" in outcome.message
+    assert o.total() == Decimal(2900)
+
+
+def test_an_item_can_be_named_instead_of_its_id():
+    o = ordering()
+    assert set_item(o, "coke", 1).ok
+    assert set_item(o, "Chicken Tikka", 1, "Large").ok
+    assert [(line.item_id, line.size, line.quantity) for line in o.lines()] == [
+        ("cola-500ml", None, 1), ("chicken-tikka", "large", 1)]
+
+
+def test_an_item_sold_in_sizes_is_not_added_without_one():
+    o = ordering()
+    outcome = set_item(o, "chicken-tikka", 2)
+    assert not outcome.ok and "small, medium or large" in outcome.message and "ask" in outcome.message.lower()
+    assert o.lines() == ()
+
+
+@pytest.mark.parametrize(
+    ("item", "quantity", "size", "words"),
+    [
+        ("sushi", 1, None, "not on the menu"),
+        ("chicken-tikka", 1, "family", "small, medium or large"),
+        ("coke", 1, "large", "no sizes"),
+        ("chicken", 1, None, "which one"),
+        ("coke", 21, None, "20"),
+        ("coke", -1, None, "0 or more"),
+        ("coke", 1.5, None, "whole number"),
+        ("coke", "two", None, "whole number"),
+        ("", 1, None, "item"),
+    ],
+)
+def test_a_change_the_menu_or_the_limits_do_not_allow_is_refused_with_why(item, quantity, size, words):
+    o = ordering()
+    outcome = set_item(o, item, quantity, size)
+    assert not outcome.ok and words in outcome.message
+    assert o.lines() == ()
+
+
+def test_the_read_back_gives_the_exact_order_and_total():
+    o = ordering()
+    set_item(o, "chicken-tikka", 3, "medium")
+    set_item(o, "coke", 1)
+    outcome = run(o, "read_back")
+    assert outcome.ok
+    assert o.read_back_text == "That's 3 medium Chicken Tikka and 1 Cola: 4500 PKR, plus 150 PKR delivery."
+    assert o.read_back_text in outcome.message
+    assert o.total() == Decimal(4500)
+
+
+def test_a_read_back_of_nothing_is_refused():
+    outcome = run(ordering(), "read_back")
+    assert not outcome.ok and "empty" in outcome.message
+
+
+def test_a_read_back_below_the_minimum_order_says_so():
+    o = ordering()
+    set_item(o, "coke", 2)
+    assert "minimum order of 800 PKR" in run(o, "read_back").message
+
+
+def test_after_the_read_back_and_a_yes_the_cart_gets_exactly_those_items_once():
+    cart = Cart()
+    o = ordering(cart)
+    set_item(o, "chicken-tikka", 3, "medium")
+    set_item(o, "coke", 1)
+    outcome = confirmed(o)
+    assert outcome.ok and "added" in outcome.message
+    assert [order.payload() for order in cart.orders] == [{
+        "order_id": "order-1",
+        "items": [{"id": "chicken-tikka", "size": "medium", "quantity": 3},
+                  {"id": "cola-500ml", "size": None, "quantity": 1}],
+    }]
+    assert o.state == "added" and o.answer == SubmitResult.added()
+    again = run(o, "submit_order")
+    assert not again.ok and len(cart.orders) == 1
+
+
+# --- User Story 2: change your mind
+
+
+def test_make_it_three_sets_three():
+    o = ordering()
+    set_item(o, "chicken-tikka", 2, "medium")
+    set_item(o, "chicken-tikka", 3, "medium")
+    assert [line.quantity for line in o.lines()] == [3]
+
+
+def test_zero_removes_an_item():
+    o = ordering()
+    set_item(o, "fries", 1)
+    set_item(o, "coke", 1)
+    assert set_item(o, "fries", 0).ok
+    assert [line.item_id for line in o.lines()] == ["cola-500ml"]
+
+
+def test_a_size_is_changed_by_setting_the_old_one_to_zero():
+    o = ordering()
+    set_item(o, "chicken-tikka", 2, "medium")
+    set_item(o, "chicken-tikka", 0, "medium")
+    set_item(o, "chicken-tikka", 2, "large")
+    assert [(line.size, line.quantity) for line in o.lines()] == [("large", 2)]
+
+
+def test_a_change_after_the_read_back_needs_a_new_read_back_and_a_new_yes():
+    cart = Cart()
+    o = ordering(cart)
+    set_item(o, "coke", 6)
+    read_back_heard(o)
+    o.heard("Yes.")
+    set_item(o, "fries", 1)
+    assert o.state == "open"
+    outcome = run(o, "submit_order")
+    assert not outcome.ok and "read_back" in outcome.message and cart.orders == []
+    read_back_heard(o)
+    assert not run(o, "submit_order").ok  # the read-back was heard, the yes was not
+    o.heard("Yes, add it.")
+    assert run(o, "submit_order").ok and len(cart.orders) == 1
+
+
+# --- User Story 4: when something goes wrong
+
+
+def test_the_website_cannot_add_it_the_order_stays_open_and_is_not_claimed():
+    cart = Cart(SubmitResult.failed("Item unavailable"), SubmitResult.added())
+    o = ordering(cart)
+    set_item(o, "coke", 6)
+    outcome = confirmed(o)
+    assert not outcome.ok and "Item unavailable" in outcome.message and "do not say" in outcome.message.lower()
+    assert o.state == "open"
+    assert not run(o, "submit_order").ok  # again only after a new read-back and yes
+    assert confirmed(o).ok
+    assert [order.order_id for order in cart.orders] == ["order-1", "order-1"]  # the same unchanged order, the same id
+
+
+def test_a_changed_order_after_a_failure_gets_a_new_id():
+    cart = Cart(SubmitResult.failed("Item unavailable"), SubmitResult.added())
+    o = ordering(cart)
+    set_item(o, "coke", 6)
+    confirmed(o)
+    set_item(o, "water-500ml", 10)
+    confirmed(o)
+    assert [order.order_id for order in cart.orders] == ["order-1", "order-2"]
+
+
+@pytest.mark.parametrize("cart", [Cart(SubmitResult.unknown("no answer")), Cart(delay=5),
+                                  Cart(fail=RuntimeError("the page left"))])
+def test_no_answer_is_not_success_and_the_order_is_not_sent_again(cart):
+    o = ordering(cart, answer_secs=0.2)
+    set_item(o, "coke", 6)
+    outcome = confirmed(o)
+    assert not outcome.ok and "could not confirm" in outcome.message and "cart" in outcome.message
+    assert o.state == "unknown"
+    o.heard("Yes, send it again.")
+    assert not run(o, "submit_order").ok
+    assert not set_item(o, "fries", 1).ok
+    assert len(cart.orders) == 1
+
+
+def test_no_yes_nothing_is_sent():
+    cart = Cart()
+    o = ordering(cart)
+    set_item(o, "coke", 6)
+    read_back_heard(o)
+    outcome = run(o, "submit_order")
+    assert not outcome.ok and "yes" in outcome.message and cart.orders == []
+
+
+def test_a_yes_to_a_read_back_that_was_cut_off_sends_nothing():
+    cart = Cart()
+    o = ordering(cart)
+    set_item(o, "chicken-tikka", 3, "medium")
+    set_item(o, "coke", 1)
+    run(o, "read_back")
+    o.said("That's 3 medium Chicken Tikka and")  # the customer spoke over the rest
+    o.heard("Yes.")
+    outcome = run(o, "submit_order")
+    assert not outcome.ok and "read back in full" in outcome.message and cart.orders == []
+    o.said("1 Cola: 4500 PKR, plus 150 PKR delivery.")  # the rest, said again after the interruption
+    o.heard("Yes.")
+    assert run(o, "submit_order").ok
+
+
+def test_the_read_back_may_be_said_in_words_and_in_pieces():
+    o = ordering()
+    set_item(o, "chicken-tikka", 3, "medium")
+    set_item(o, "coke", 1)
+    run(o, "read_back")
+    o.said("That's three medium chicken tikkas and one cola.")
+    o.said("Four thousand five hundred rupees, plus one fifty for delivery.")
+    o.heard("yeah go ahead")
+    assert run(o, "submit_order").ok
+
+
+def test_an_unclear_answer_is_not_a_yes():
+    cart = Cart()
+    o = ordering(cart)
+    set_item(o, "coke", 6)
+    read_back_heard(o)
+    o.heard("hmm, maybe")
+    outcome = run(o, "submit_order")
+    assert not outcome.ok and "ask again" in outcome.message and cart.orders == []
+
+
+def test_a_later_line_that_is_not_a_yes_takes_the_yes_back():
+    o = ordering()
+    set_item(o, "coke", 6)
+    read_back_heard(o)
+    o.heard("Yes.")
+    o.heard("Wait, one more thing.")
+    assert not run(o, "submit_order").ok
+
+
+@pytest.mark.parametrize("text", ["Yes", "Yes, please.", "yeah go ahead", "Yep!", "Sure.", "Okay, add it.",
+                                  "That's right.", "Correct", "yes please add it to my cart", "Ok do it",
+                                  "Yes. Thank you."])
+def test_clear_yeses(text):
+    assert is_clear_yes(text)
+
+
+@pytest.mark.parametrize("text", ["hmm, maybe", "yes, but no fries", "yes please wait", "No.", "Not yet.",
+                                  "Yes? What was the total?", "Yes, make it three.", "Yes, and add a cola.",
+                                  "I think so", "", "yes no", "Okay, actually change the size.",
+                                  "Yes, remove the fries."])
+def test_not_clear_yeses(text):
+    assert not is_clear_yes(text)
+
+
+# --- what it says about itself
+
+
+def test_its_tools_words_and_policies():
+    o = ordering()
+    assert o.name == "ordering"
+    assert [s.name for s in o.tool_specs()] == ["set_item", "read_back", "submit_order"]
+    assert o.enforces == ENFORCES == frozenset({
+        "menu-only", "size-needed", "quantity-limit", "read-back-first", "clear-yes", "send-once",
+        "no-answer-is-not-success"})
+    assert ENFORCES <= SHOP.policies.enforced_ids()
+    words = o.instructions()
+    assert all(tool in words for tool in ("set_item", "read_back", "submit_order"))
+    assert not run(o, "find_item", query="x").ok
+
+
+def test_a_tool_call_while_the_order_is_being_sent_is_refused():
+    async def scenario():
+        cart = Cart(delay=0.3)
+        o = ordering(cart)
+        await o.dispatch("set_item", {"item": "coke", "quantity": 6})
+        await o.dispatch("read_back", {})
+        o.said(o.read_back_text)
+        o.heard("yes")
+        sending = asyncio.ensure_future(o.dispatch("submit_order", {}))
+        await asyncio.sleep(0.05)
+        assert o.state == "sending"
+        during = await o.dispatch("set_item", {"item": "fries", "quantity": 1})
+        twice = await o.dispatch("submit_order", {})
+        assert (await sending).ok
+        return during, twice, cart
+
+    during, twice, cart = asyncio.run(scenario())
+    assert not during.ok and not twice.ok and len(cart.orders) == 1
