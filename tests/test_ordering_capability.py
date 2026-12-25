@@ -270,7 +270,9 @@ def test_an_unclear_answer_is_not_a_yes():
     read_back_heard(o)
     o.heard("hmm, maybe")
     outcome = run(o, "submit_order")
-    assert not outcome.ok and "ask again" in outcome.message and cart.orders == []
+    # Changed test (reason): since 2026-12-26 the refusal gives the exact question to ask again (a local browser order:
+    # the agent asked "anything else?" instead, and the customer's yes answered that).
+    assert not outcome.ok and "Should I add it to your cart?" in outcome.message and cart.orders == []
 
 
 def test_a_later_line_that_is_not_a_yes_takes_the_yes_back():
@@ -524,3 +526,59 @@ def test_a_read_back_that_leaves_an_item_out_is_not_heard_in_full():
     o.said("That's 1 large Margherita: 1850 rupees, plus 150 rupees delivery.")
     o.heard("Yes.")
     assert not run(o, "submit_order").ok
+
+
+# A local browser order (2026-12-26): after a "no", the agent asked "Is there anything else you would like to order?"
+# and the customer's "Yes." counted as a yes to the cart. A yes counts only as the answer to the cart question.
+def test_a_yes_to_another_question_is_not_a_yes_to_the_cart():
+    o = ordering()
+    set_item(o, "margherita", 1, "large")
+    read_back_heard(o)
+    o.said("Is there anything else you would like to order?")
+    o.heard("Yes.")
+    refused = run(o, "submit_order")
+    assert not refused.ok and "Should I add it to your cart?" in refused.message
+
+
+def test_a_yes_after_the_cart_is_asked_again_counts():
+    o = ordering()
+    set_item(o, "margherita", 1, "large")
+    read_back_heard(o)
+    o.said("Is there anything else you would like to order?")
+    o.heard("No.")
+    o.said("Should I add it to your cart?")
+    o.heard("Yes.")
+    assert run(o, "submit_order").ok
+
+
+def test_words_after_the_read_back_that_ask_nothing_keep_the_cart_question():
+    o = ordering()
+    set_item(o, "margherita", 1, "large")
+    read_back_heard(o)
+    o.said("Delivery takes about 45 minutes.")
+    o.heard("Yes, please.")
+    assert run(o, "submit_order").ok
+
+
+def test_the_read_back_gives_the_cart_question_to_ask():
+    o = ordering()
+    set_item(o, "margherita", 1, "large")
+    assert 'Then ask exactly: "Should I add it to your cart?"' in run(o, "read_back").message
+
+
+def test_a_read_back_that_ends_on_another_question_is_not_the_cart_question():
+    o = ordering()
+    set_item(o, "margherita", 1, "large")
+    run(o, "read_back")
+    o.said(o.read_back_text + " Would you like a drink with that?")
+    o.heard("Yes.")
+    assert not run(o, "submit_order").ok
+
+
+def test_a_read_back_with_the_cart_question_in_the_same_words():
+    o = ordering()
+    set_item(o, "margherita", 1, "large")
+    run(o, "read_back")
+    o.said(o.read_back_text + " Should I add it to your cart?")
+    o.heard("Yes.")
+    assert run(o, "submit_order").ok

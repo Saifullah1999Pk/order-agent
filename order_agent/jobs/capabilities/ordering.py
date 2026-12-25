@@ -66,6 +66,8 @@ choose a size for them. If a name, size or number is unclear, ask.
 - Toppings go in set_item's toppings, for the items they are on. Items with different toppings are set separately.
 - When the customer has finished, call read_back and say its words exactly. Then ask if you should add the order to \
 their cart.
+- If they say not to add it, ask what they would like to change. If they then want it added after all, ask again: \
+"Should I add it to your cart?"
 - Call submit_order only after the customer clearly says yes to the full read-back. If they change anything, set it, \
 call read_back again and ask again.
 - Never say the order is in the cart until submit_order says the website added it."""
@@ -154,6 +156,7 @@ class OrderingCapability:
         self._said_since = ""  # what the customer has heard since that read_back
         self._heard_in_full = False
         self._yes = False
+        self._cart_asked = False  # the agent's last question since the read-back is about the cart
         self._order_id: str | None = None
         self._id_version: int | None = None
 
@@ -328,7 +331,7 @@ class OrderingCapability:
         self._said_since = ""
         self._heard_in_full = self._yes = False
         self.state = "open"  # until these words are heard in full (call 4fa58a7d: a second read-back never counted)
-        message = f'Say exactly: "{text}" Then ask if you should add it to their cart.'
+        message = f'Say exactly: "{text}" Then ask exactly: "Should I add it to your cart?"'
         minimum = self.catalogue.minimum_order
         if self.total() < minimum:
             message += (f" The food is below the minimum order of {_money(minimum, currency)}: say so first; the "
@@ -347,8 +350,8 @@ class OrderingCapability:
             return ToolOutcome(False, "The customer has not heard the order read back in full. Say read_back's words "
                                       "again, all of them, then ask.")
         if not self._yes:
-            return ToolOutcome(False, "The customer has not clearly said yes to the read-back: ask again whether to add "
-                                      "it to their cart; send it only after a clear yes.")
+            return ToolOutcome(False, 'The customer has not clearly said yes to adding the order. Ask exactly: "Should I '
+                                      'add it to your cart?" and send it only after a clear yes to that.')
         if self._id_version != self._version:
             self._order_id, self._id_version = self._new_id(), self._version
         order = ConfirmedOrder(self._order_id or "", self.lines())
@@ -379,7 +382,13 @@ class OrderingCapability:
 
     def said(self, text: str) -> None:
         """What the customer heard of the agent: once it holds every item's name and the total, the read-back has
-        been heard in full."""
+        been heard in full, and asks whether to add the order. A later question not about the cart ("Anything
+        else?") is what a yes answers then, until the cart is asked about again."""
+        if self.state == "read_back":
+            if "?" in text:
+                self._cart_asked = "cart" in normalise(text)
+                self._yes = self._yes and self._cart_asked
+            return
         if self._read_back_version != self._version or self._heard_in_full or self.state != "open":
             return
         self._said_since += " " + text
@@ -388,6 +397,7 @@ class OrderingCapability:
         if names and self.total() in amounts_in(self._said_since):
             self._heard_in_full = True
             self.state = "read_back"
+            self._cart_asked = "?" not in text or "cart" in normalise(text)  # it asks, unless it ends on another question
 
     def heard_as_yes(self, text: str) -> bool:
         """A clear yes that also names nothing of the catalogue ("yes, large" or "yes, with a drink" change the order)."""
@@ -409,7 +419,7 @@ class OrderingCapability:
         changes nothing, after a yes, leaves it)."""
         if self.state != "read_back":
             return
-        if self.heard_as_yes(text):
+        if self._cart_asked and self.heard_as_yes(text):
             self._yes = True
         elif not self._yes or takes_back(text) or self._names_the_catalogue(text):
             self._yes = False
