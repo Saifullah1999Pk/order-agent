@@ -465,3 +465,62 @@ def test_a_yes_after_a_second_read_back_sends_the_order():
     outcome = run(o, "submit_order")
     assert outcome.ok, outcome.message
     assert len(cart.orders) == 1
+
+
+# Saif's demo calls (2026-12-26): a yes the rules missed makes the agent ask again, and the customer says it the same
+# way again: it feels stuck.
+@pytest.mark.parametrize("text", ["Uh, yes.", "Um, yes please.", "Oh yes.", "Ah, yeah.", "That's correct.",
+                                  "That is correct.", "Haan.", "Ji haan.", "Jee haan, add it.", "Sure, why not.",
+                                  "Yes, and thank you.", "Yes, and thanks."])
+def test_yeses_people_say(text):
+    assert is_clear_yes(text)
+
+
+@pytest.mark.parametrize("text", ["Uh, no.", "Um, wait.", "Haan, but no fries.", "Yes, and a cola.",
+                                  "Why not two?", "Mm-hmm.", "Uh."])
+def test_still_not_yeses(text):
+    assert not is_clear_yes(text)
+
+
+# The recogniser often splits one answer into two lines ("Yes. Add it to the card." then "Cart.", call 4fa58a7d): a line
+# after a yes takes it back only if it changes or doubts the order.
+@pytest.mark.parametrize("after", ["Cart.", "Please.", "Thank you.", "Add it to the cart.", "Goodbye."])
+def test_a_yes_stays_a_yes_after_a_line_that_changes_nothing(after):
+    o = ordering()
+    set_item(o, "margherita", 1, "large")
+    read_back_heard(o)
+    o.heard("Yes.")
+    o.heard(after)
+    assert run(o, "submit_order").ok
+
+
+@pytest.mark.parametrize("after", ["Wait, no.", "Actually, make it two.", "And a cola.", "What's the total?",
+                                   "Hmm, maybe not.", "No.", "With extra cheese."])
+def test_a_yes_is_taken_back_by_a_line_that_changes_or_doubts_the_order(after):
+    o = ordering()
+    set_item(o, "margherita", 1, "large")
+    read_back_heard(o)
+    o.heard("Yes.")
+    o.heard(after)
+    assert not run(o, "submit_order").ok
+
+
+def test_a_read_back_that_uses_an_items_other_name_is_heard_in_full():
+    """'Coke' for Cola, 'cheese pizza' for Margherita: still the order read back, or the call goes round in circles."""
+    o = ordering()
+    set_item(o, "margherita", 1, "large")
+    set_item(o, "cola-500ml", 1)
+    run(o, "read_back")
+    o.said("That's 1 large cheese pizza and 1 Coke: 1850 rupees, plus 150 rupees delivery.")
+    o.heard("Yes.")
+    assert run(o, "submit_order").ok
+
+
+def test_a_read_back_that_leaves_an_item_out_is_not_heard_in_full():
+    o = ordering()
+    set_item(o, "margherita", 1, "large")
+    set_item(o, "cola-500ml", 1)
+    run(o, "read_back")
+    o.said("That's 1 large Margherita: 1850 rupees, plus 150 rupees delivery.")
+    o.heard("Yes.")
+    assert not run(o, "submit_order").ok

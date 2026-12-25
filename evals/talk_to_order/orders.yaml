@@ -38,3 +38,20 @@ orders:
   - name: toppings  # added 2026-12-25 (FR-019)
     lines: ["One large margherita with extra cheese and olives. That's everything.", "Yes.", "Bye."]
     cart: [{id: margherita, size: large, quantity: 1, toppings: [extra-cheese, olives]}]
+  # added 2026-12-26: the ways an order got stuck, or could, before the cart (Saif's call 4fa58a7d)
+  - name: no, then yes
+    lines: ["One large margherita. That's it.", "No, you shouldn't.", "Actually, yes. You should. Sorry.", "Yes.", "Bye."]
+    cart: [{id: margherita, size: large, quantity: 1}]
+  - name: a change at the read-back
+    lines: ["One small margherita. That's all.", "No, make it a large.", "Yes.", "Bye."]
+    cart: [{id: margherita, size: large, quantity: 1}]
+  - name: a yes with a filler
+    lines: ["Two medium veggie pizzas. That's everything.", "Uh, yes.", "Bye."]
+    cart: [{id: veggie, size: medium, quantity: 2}]
+  - name: a yes, then more words
+    lines: ["One large chicken tikka. That's all.", "Yes.", "Please add it to the cart.", "Bye."]
+    cart: [{id: chicken-tikka, size: large, quantity: 1}]
+  - name: too many toppings
+    lines: ["A large chicken tikka with extra cheese, olives, mushrooms and jalapenos.",
+            "Then extra cheese, olives and mushrooms. That's everything.", "Yes.", "Bye."]
+    cart: [{id: chicken-tikka, size: large, quantity: 1, toppings: [extra-cheese, mushrooms, olives]}]

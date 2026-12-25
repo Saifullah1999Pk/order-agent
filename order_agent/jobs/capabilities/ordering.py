@@ -74,7 +74,8 @@ call read_back again and ask again.
 
 _YES = ("yes", "yeah", "yep", "yup", "sure", "ok", "okay", "alright", "all right", "goahead", "please do",
         "that's right", "thats right", "that is right", "correct", "addit", "do it", "ofcourse",
-        "confirm", "confirmed", "absolutely", "perfect", "sounds good")
+        "confirm", "confirmed", "absolutely", "perfect", "sounds good", "that's correct", "thats correct",
+        "that is correct", "haan", "ji haan", "jee haan")
 _NOT_A_YES = frozenset({
     "no", "nope", "not", "don't", "dont", "wait", "hold", "hang", "but", "change", "remove", "instead", "actually",
     "cancel", "without", "except", "more", "another", "also", "extra", "minus", "less", "make", "maybe", "hmm", "think",
@@ -82,22 +83,44 @@ _NOT_A_YES = frozenset({
     "pardon", "what", "how", "why", "which", "when", "where", "who", "total",
     "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "dozen", "half"})
 _PHRASES = ((re.compile(r"\badd (?:it|them|that|this|the order|my order|everything)\b"), "addit"),
-            (re.compile(r"\bgo ahead(?: and)?\b"), "goahead"), (re.compile(r"\bof course\b"), "ofcourse"))
+            (re.compile(r"\bgo ahead(?: and)?\b"), "goahead"), (re.compile(r"\bof course\b"), "ofcourse"),
+            (re.compile(r"\bwhy not\b"), "whynot"), (re.compile(r"\band (?:thank you|thanks)\b"), "thanks"))
+# Sounds before the answer, as the recogniser writes them ("Uh, yes."); "hmm" is doubt, and stays.
+_FILLERS = re.compile(r"^(?:(?:uh|uhm|um|umm|oh|ah|er|erm)\b[\s,.!-]*)+")
+
+
+def _answer_words(text: str) -> list[str] | None:
+    """The line's words, fillers before it dropped and set phrases joined ("add it" is one word); None for a question
+    or a line with a number."""
+    line = _FILLERS.sub("", text.strip().lower().replace("\u2019", "'"))
+    if "?" in line or re.search(r"\d", line):
+        return None
+    for phrase, token in _PHRASES:
+        line = phrase.sub(token, line)
+    return re.findall(r"[a-z']+", line)
+
+
+def _changes_or_doubts(words: list[str]) -> bool:
+    return any(w in _NOT_A_YES or w == "add" for w in words)
 
 
 def is_clear_yes(text: str) -> bool:
     """A customer's line that agrees to the read-back and asks for nothing else: it starts with a yes, has no question,
     and has no word that changes, doubts or takes back the order ("yes, but change one" and "hmm, maybe" are not)."""
-    line = text.strip().lower().replace("\u2019", "'")
-    if not line or "?" in line or re.search(r"\d", line):
+    words = _answer_words(text)
+    if not words:
         return False
-    for phrase, token in _PHRASES:
-        line = phrase.sub(token, line)
-    words = re.findall(r"[a-z']+", line)
     joined = " ".join(words)
     if not any(joined == y or joined.startswith(y + " ") for y in _YES):
         return False
-    return not any(w in _NOT_A_YES or w == "add" for w in words)
+    return not _changes_or_doubts(words)
+
+
+def takes_back(text: str) -> bool:
+    """A line after a yes that changes or doubts the order ("wait", "and one more", a question); "Cart." or "Thank you."
+    (the recogniser often splits one answer in two) does not."""
+    words = _answer_words(text)
+    return words is None or _changes_or_doubts(words)
 
 
 # --- the capability
@@ -180,6 +203,12 @@ class OrderingCapability:
         item = self.catalogue.item(line.item_id)
         toppings = (self.catalogue.topping(t) for t in line.toppings)
         return [item.name if item is not None else line.item_id, *(t.name for t in toppings if t is not None)]
+
+    def _ways(self, line: OrderLine) -> list[tuple[str, ...]]:
+        """For each thing a line is made of (its item, each topping), the words that may name it: its name or other
+        words, as the catalogue gives them)."""
+        things = [self.catalogue.item(line.item_id), *(self.catalogue.topping(t) for t in line.toppings)]
+        return [(thing.name, *thing.also) for thing in things if thing is not None]
 
     def _describe(self) -> str:
         parts = []
@@ -355,15 +384,16 @@ class OrderingCapability:
             return
         self._said_since += " " + text
         words = normalise(self._said_since)
-        names = all(normalise(name) <= words for line in self.lines() for name in self._names(line))
+        names = all(any(normalise(word) <= words for word in ways) for line in self.lines() for ways in self._ways(line))
         if names and self.total() in amounts_in(self._said_since):
             self._heard_in_full = True
             self.state = "read_back"
 
     def heard_as_yes(self, text: str) -> bool:
         """A clear yes that also names nothing of the catalogue ("yes, large" or "yes, with a drink" change the order)."""
-        if not is_clear_yes(text):
-            return False
+        return is_clear_yes(text) and not self._names_the_catalogue(text)
+
+    def _names_the_catalogue(self, text: str) -> bool:
         words = normalise(text)
         named = set()
         for item in self.catalogue.items():
@@ -372,9 +402,14 @@ class OrderingCapability:
                 named |= set().union(*(normalise(size) for size in item.sizes))
         for topping in self.catalogue.toppings:
             named |= normalise(topping.name) | set().union(*(normalise(w) for w in topping.also))
-        return not (words & named)
+        return bool(words & named)
 
     def heard(self, text: str) -> None:
-        """The customer's line: after a read-back heard in full, a clear yes, or (any other line) not."""
-        if self.state == "read_back":
-            self._yes = self.heard_as_yes(text)
+        """The customer's line after a read-back heard in full: a clear yes, or a line that takes a yes back (one that
+        changes nothing, after a yes, leaves it)."""
+        if self.state != "read_back":
+            return
+        if self.heard_as_yes(text):
+            self._yes = True
+        elif not self._yes or takes_back(text) or self._names_the_catalogue(text):
+            self._yes = False

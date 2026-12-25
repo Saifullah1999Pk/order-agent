@@ -28,8 +28,9 @@ def test_an_order_without_a_yes_must_send_nothing():
 def test_the_order_file_names_only_real_items_and_sizes():
     plan = yaml.safe_load(Path("evals/talk_to_order/orders.yaml").read_text(encoding="utf-8"))
     menu = load_vertical(Path("verticals/pizza")).catalogue
-    # Changed test (reason): an 11th order, with toppings, since 2026-12-25 (FR-019).
-    assert plan["shop"] == "demo_pizza" and len(plan["orders"]) == 11
+    # Changed test (reason): an 11th order, with toppings, since 2026-12-25 (FR-019), and five that could get stuck
+    # before the cart since 2026-12-26 (call 4fa58a7d).
+    assert plan["shop"] == "demo_pizza" and len(plan["orders"]) == 16
     for order in plan["orders"]:
         assert order["lines"] and isinstance(order["cart"], list)
         for line in order["cart"]:

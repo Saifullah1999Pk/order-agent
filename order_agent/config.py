@@ -17,6 +17,9 @@ class Settings(BaseModel):
     groq_api_key: str | None = None
     model: str = "gemini-3.5-flash-lite"
     fallback_model: str = "gemini-2.5-flash"
+    # LiveKit head: a third model, asked when both are slow or refuse (both ran out of their free daily quota on
+    # 2026-12-26; it is counted per model). "" (ORDER_AGENT_THIRD_MODEL=none) for none.
+    third_model: str = "gemini-3.1-flash-lite"
     llm_provider: Literal["gemini", "groq", "ollama"] = "gemini"
     groq_model: str = "qwen/qwen3.8-27b"
     # Groq is for testing (the judge), not part of the agent (Saif, 2026-12-06): both Groq uses are off unless asked.
@@ -85,6 +88,7 @@ def load_settings() -> Settings:
         "groq_api_key": os.getenv("GROQ_API_KEY"),
         "model": os.getenv("ORDER_AGENT_MODEL"),
         "fallback_model": os.getenv("ORDER_AGENT_FALLBACK_MODEL"),
+        "third_model": os.getenv("ORDER_AGENT_THIRD_MODEL"),
         "llm_provider": os.getenv("ORDER_AGENT_LLM_PROVIDER"),
         "groq_model": os.getenv("ORDER_AGENT_GROQ_MODEL"),
         "backup_llm": os.getenv("ORDER_AGENT_BACKUP_LLM"),
@@ -118,6 +122,9 @@ def load_settings() -> Settings:
         "line_user": os.getenv("ORDER_AGENT_LINE_USER"),
         "line_password": os.getenv("ORDER_AGENT_LINE_PASSWORD"),
     }
+    if values["third_model"] == "none":
+        values["third_model"] = ""
+        return Settings(**{k: v for k, v in values.items() if v or k == "third_model"})
     return Settings(**{k: v for k, v in values.items() if v})
 
 

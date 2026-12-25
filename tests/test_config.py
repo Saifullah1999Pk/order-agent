@@ -207,3 +207,12 @@ def test_stt_setting_refuses_other_values():
 
     with pytest.raises(ValidationError):
         Settings(stt="whisperx")
+
+
+def test_a_third_model_by_default_and_none_turns_it_off(monkeypatch):
+    """Both models ran out of their free daily quota on 2026-12-26; the quota is counted per model."""
+    _clean(monkeypatch)
+    monkeypatch.delenv("ORDER_AGENT_THIRD_MODEL", raising=False)
+    assert load_settings().third_model == "gemini-3.1-flash-lite"
+    monkeypatch.setenv("ORDER_AGENT_THIRD_MODEL", "none")
+    assert load_settings().third_model == ""

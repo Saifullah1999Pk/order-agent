@@ -83,8 +83,9 @@ async def choose_model(settings: Settings, probe: Callable[[str], Awaitable[bool
 
 
 def build_llm(settings: Settings, model: str) -> HedgedLLM:
-    """Gemini with ``model`` first; the other of the primary and fallback models joins in when it is slow or fails."""
-    names = dict.fromkeys((model, settings.model, settings.fallback_model))
+    """Gemini with ``model`` first; the other of the primary and fallback models joins in when it is slow or fails,
+    then the third (settings.third_model)."""
+    names = dict.fromkeys(name for name in (model, settings.model, settings.fallback_model, settings.third_model) if name)
     models = [google.LLM(model=name, api_key=require_google_key(settings),
                          http_options=genai_types.HttpOptions(**genai_http_options())) for name in names]
     # Gemini refuses to go on after a tool call without its signature, and the plugin keeps them per model: one shared
