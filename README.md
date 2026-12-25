@@ -62,7 +62,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 2869 passing |
+| Unit tests | 2908 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -180,6 +180,8 @@ uv run python -m order_agent.evaltools.robot_phone.caller ... --port 5074 --medi
 #   person-nobody with staff-busy, staff-no-answer or staff-silent; person-hang-up with staff-no-answer; person-early-hang-up with staff
 uv run python phone_tests.py incoming --robot-log caller.jsonl --sound heard --staff-log robot.jsonl --staff-sound staff-heard
 ```
+
+Recording calls for voiceregress needs no phone and no robot: `voiceregress_calls.py` plays the restaurant in a browser call on this machine (Kokoro speaks five lines, each after the agent's turn), then reads the call's recording with voiceregress's importer and checks it. With `--break-recorder` it breaks the recorder mid-call: the call must go on and the record must say it is incomplete. Start the test web app and test agent with `ORDER_AGENT_LIVEKIT_NAME=order-agent-test ORDER_AGENT_RECORD_CALLS=recordings/voiceregress-calls`, and run it with the same two settings: `uv run --with-editable ../voiceregress python voiceregress_calls.py [--break-recorder]`.
 
 ### Speech recognition on LiveKit
 
@@ -378,11 +380,14 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/voice/call_slot.py` | Voice head | Guards `POST /start`: one call at a time (409 and "Someone is on a call right now, try again in a minute" while a call runs; the slot is freed however the call ends), and 400 for a call request with an unknown restaurant or an invalid goal, before any bot starts |
 | `order_agent/heads/voice/page_routes.py` | Voice head | The call page at `/` (registered before the runner's own `/` redirect, so it wins), its files under `/page/` (`page/index.html`, `app.js`, `style.css`: plain HTML/CSS/JS; Pipecat's JS client vendored in `page/vendor/` with its notices, no CDN), and `GET /api/restaurants` for the page; plain ASGI endpoints, nothing under `/client` |
 | `order_agent/heads/voice/tools.py` | Voice head | Pipecat tool schemas built from the Controller's specs |
+| `order_agent/heads/voice/replay_target.py` | Voice head | The agent as voiceregress replays it on Pipecat (`driver: pipecat`): the job's prompt, tools (no handlers) and Gemini model, nothing else; `build_stt`: the head's Whisper for audio tests |
 | `order_agent/heads/voice/llm_factory.py` | Voice head | Builds the agent's LLM (Gemini, Groq or Ollama); with `ORDER_AGENT_BACKUP_LLM=groq`, Gemini gets a Groq backup (off by default: Groq is for testing) |
 | `order_agent/heads/voice/failover.py` | Voice head | The optional backup LLM: a Gemini request that still fails after its retries moves the call to Groq, which answers the unanswered line (off unless `ORDER_AGENT_BACKUP_LLM=groq`) |
 | `order_agent/heads/voice/fast_stt.py` | Voice head | Speech to text: local Whisper by default; with `ORDER_AGENT_STT=groq`, Groq's hosted Whisper first (about 0.2 s) with local Whisper as the fallback; `ORDER_AGENT_SAVE_AUDIO=recordings` saves every segment heard (WAV + text, git-ignored) to compare recognisers on a real voice |
 | `order_agent/heads/voice/acknowledge.py` | Voice head | Queues the controller's "Okay." to the TTS while a turn's tools run (`ORDER_AGENT_ACK=off` to turn it off; off in scored runs) |
 | `order_agent/heads/voice/probe.py` | Voice head | Gemini availability probe run before the call |
+| `order_agent/heads/livekit/call_recorder.py` | LiveKit head | With ORDER_AGENT_RECORD_CALLS, records each call for voiceregress (LiveKit's own conversation, audio, the call request); never fails a call |
+| `order_agent/heads/livekit/replay_target.py` | LiveKit head | The agent as voiceregress replays it: the job's prompt, tools and first model; its tools never run. `build_stt`: the call's recogniser, for audio tests |
 | `order_agent/heads/livekit/tools.py` | LiveKit head | The job's tool specs as LiveKit raw-schema tools built at runtime; each call runs through `CallSession.perform` (a refusal is a normal result), the outcome goes back as JSON with `reply_required` false only after a successful end; tools are re-read after each call (`plan_order` appearing) |
 | `order_agent/heads/livekit/local_stt.py` | LiveKit head | `WhisperSTT`: local faster-whisper (`small`, int8, CPU, loaded once per process) as a non-streaming LiveKit STT, prompted with the job's hint; drops an echoed hint or a silence phantom (LiveKit's stream adapter cuts the segments with the session's VAD) |
 | `order_agent/heads/livekit/local_tts.py` | LiveKit head | `KokoroTTS`: local Kokoro (voice af_heart, 24 kHz, loaded once per process, same model files as the Pipecat head) as a non-streaming LiveKit TTS, given to LiveKit's stream adapter with `ClauseTokenizer` so each sentence is synthesised clause by clause (first audio sooner) |
@@ -421,6 +426,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/http_api/__main__.py` | HTTP head | Starts the server locally |
 | `order_agent/evaltools/suite.py` | Eval tools | Deterministic report checks, error classification, summary |
 | `order_agent/evaltools/stt_compare.py` | Eval tools | Scoring two speech recognisers on the same audio: phone-quality conversion (8 kHz, mu-law), transcript normalising (number words as digits), numbers right, dish names right, word error rate, and delays per recogniser from call logs |
+| `order_agent/evaltools/export_call.py` | Eval tools | A saved call report as a voiceregress call record, for turning a real failure into a regression test (run by `export_call.py`) |
 | `order_agent/evaltools/throttle.py` | Eval tools | Judge rate limiting and 429 retries |
 | `order_agent/evaltools/robot_phone/__main__.py` | Eval tools | Runs the robot phone: `python -m order_agent.evaltools.robot_phone` |
 | `order_agent/evaltools/robot_phone/phone.py` | Eval tools | The robot phone: answers, refuses or ignores SIP calls, logs every call |

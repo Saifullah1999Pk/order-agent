@@ -84,6 +84,9 @@ async def start_live_session(ctx: Any, call: CallSession, settings: Settings) ->
     await ctx.connect()
     live = wire(ctx, call, settings, parts)
     await live.session.start(live.agent, room=ctx.room, room_options=room_options())
+    from order_agent.heads.livekit.call_recorder import start_recording
+
+    await start_recording(ctx, live, call, settings)
     try:
         await asyncio.wait_for(ctx.wait_for_participant(), CALLER_JOIN_SECS)
     except asyncio.TimeoutError:

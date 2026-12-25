@@ -128,6 +128,11 @@ def gateway_stt(settings: Settings, hint: str | None, extra: Iterable[str] = ())
         api_key=settings.livekit_api_key or NOT_GIVEN, api_secret=settings.livekit_api_secret or NOT_GIVEN)
 
 
+def call_gateway(settings: Settings, job: Job) -> inference.STT:
+    """Deepgram for this job's calls: its hint's dish names and its own key terms (the replay target builds the same)."""
+    return gateway_stt(settings, job.stt_hint(), job.key_terms())
+
+
 def build_stt(settings: Settings, job: Job, models: SpeechModels) -> Any:
     """The call's recogniser (spec 013). ``local``: Whisper alone, as before. ``deepgram``: Deepgram Nova-3 through
     LiveKit Cloud's gateway, English, with the job's dish names as key terms, smart formatting and numbers as digits;
@@ -136,8 +141,7 @@ def build_stt(settings: Settings, job: Job, models: SpeechModels) -> Any:
     whisper = whisper_for_job(job, models.whisper)
     if settings.stt != "deepgram":
         return whisper
-    gateway = gateway_stt(settings, job.stt_hint(), job.key_terms())
-    return RecogniserChain(gateway, whisper, vad=models.vad)
+    return RecogniserChain(call_gateway(settings, job), whisper, vad=models.vad)
 
 
 def build_session(settings: Settings, job: Job, *, models: SpeechModels, llm: Any) -> AgentSession:

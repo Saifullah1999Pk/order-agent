@@ -333,3 +333,12 @@ def test_menu_prompt_asks_one_price_when_given_only_a_total(brief):
     _, menu = _menu_prompt_for("bundu_khan.yaml")
     assert f"never guess or work out a price. {MENU_TOTAL_ONLY} After your plan, if the restaurant gives only a total" in menu
     assert MENU_TOTAL_ONLY not in build_system_prompt(brief)
+
+
+def test_address_and_number_come_before_confirm_order():
+    """voiceregress, calls 20261217-123240 and 20261218-154424: with the total and time heard, the agent called
+    confirm_order before giving them, and was refused (40 of 40 replays). Both kinds of brief get the rule."""
+    for brief in (load_brief(ROOT / "briefs" / "example.yaml"), _bundu_khan()[1]):
+        prompt = build_system_prompt(brief)
+        assert "Before you call confirm_order, the restaurant must have heard your delivery address and callback number" in prompt
+        assert "call confirm_order only in a later turn" in prompt

@@ -53,9 +53,11 @@ class CallSession:
         opening_wait_secs: float | None = None,  # None: the job's Opening.wait_secs
         nudge_delay_secs: float = 3.0,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        inputs: dict | None = None,
     ) -> None:
         now = now if now is not None else datetime.now()
         self.job = job
+        self.inputs = dict(inputs or {})  # what the call was started with (the request), for a recording of it
         self.reports_dir = reports_dir
         self.transcript: list[TranscriptLine] = []
         self.started_at = now

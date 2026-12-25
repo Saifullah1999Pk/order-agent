@@ -41,7 +41,9 @@ LAYERS = {
         + _HEAD_NARROWING,
     },
     "heads/livekit": {
-        "third_party": {"livekit", "google", "loguru", "numpy", "faster_whisper", "kokoro_onnx", "aiohttp", "dotenv"},
+        # voiceregress: its LiveKit recorder, imported only when ORDER_AGENT_RECORD_CALLS is set (call_recorder.py)
+        "third_party": {"livekit", "google", "loguru", "numpy", "faster_whisper", "kokoro_onnx", "aiohttp", "dotenv",
+                        "voiceregress"},
         "internal": ("order_agent.model", "order_agent.controller", "order_agent.jobs", "order_agent.config",
                      "order_agent.heads.shared", "order_agent.heads.livekit"),
         "forbidden": ("pipecat", "fastapi", "starlette", "uvicorn", "order_agent.heads.voice",
@@ -57,7 +59,8 @@ LAYERS = {
     },
     "heads/voice": {
         # openai: Groq's OpenAI-compatible client for hosted Whisper; numpy: audio samples for local Whisper (2026-12-06)
-        "third_party": {"pipecat", "google", "loguru", "dotenv", "openai", "numpy"},
+        # voiceregress: its ReplayAgent, imported only when a replay builds the agent (replay_target.py)
+        "third_party": {"pipecat", "google", "loguru", "dotenv", "openai", "numpy", "voiceregress"},
         "internal": ("order_agent.model", "order_agent.controller", "order_agent.jobs", "order_agent.config",
                      "order_agent.heads.shared", "order_agent.heads.voice"),
         "forbidden": ("livekit", "fastapi", "starlette", "uvicorn", "order_agent.heads.http_api",

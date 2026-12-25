@@ -279,7 +279,8 @@ class CallServer:
 
     def _new_call(self, request: CallRequest, view: dict[str, Any] | None = None) -> CallSession:
         job = self.registry.create(request, self._clock(), view)
-        return CallSession(job, reports_dir=self.settings.reports_dir, now=self._clock())
+        inputs = {"job_id": request.job_id, "choice_id": request.choice_id, "fields": dict(request.fields)}
+        return CallSession(job, reports_dir=self.settings.reports_dir, now=self._clock(), inputs=inputs)
 
     async def _phone_call(self, ctx: Any, call_id: str, request: CallRequest, phone_id: str,
                           calls: list[CallSession], phone_call: _PhoneCall) -> None:
