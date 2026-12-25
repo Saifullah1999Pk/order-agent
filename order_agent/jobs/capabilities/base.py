@@ -42,6 +42,7 @@ class OrderLine:
     item_id: str
     size: str | None
     quantity: int
+    toppings: tuple[str, ...] = ()  # topping ids, in a fixed order (FR-019)
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,8 @@ class ConfirmedOrder:
         """What the website receives (spec "What the website receives")."""
         return {
             "order_id": self.order_id,
-            "items": [{"id": line.item_id, "size": line.size, "quantity": line.quantity} for line in self.lines],
+            "items": [{"id": line.item_id, "size": line.size, "quantity": line.quantity, "toppings": list(line.toppings)}
+                      for line in self.lines],
         }
 
 

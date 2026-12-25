@@ -41,6 +41,27 @@
     return size ? null : item.price;
   }
 
+  function findTopping(id) {
+    return (shop.toppings || []).find((t) => t.id === id) || null;
+  }
+
+  // One item's price in hundredths: its size's price plus its toppings'; null for anything this shop does not sell.
+  function unitPrice(item, size, toppings) {
+    const price = priceOf(item, size);
+    if (price === null) return null;
+    let total = cents(price);
+    for (const id of toppings) {
+      const topping = findTopping(id);
+      if (!topping || !item.toppings) return null;
+      total += cents(topping.price);
+    }
+    return total;
+  }
+
+  function toppingsOf(line) {
+    return Array.isArray(line.toppings) ? line.toppings : [];
+  }
+
   // Money in whole and decimal units as strings from the server; added up in hundredths to avoid float drift.
   function cents(amount) {
     const [whole, part = ""] = String(amount).split(".");
@@ -53,10 +74,11 @@
     return whole.toLocaleString("en") + (part ? "." + String(part).padStart(2, "0") : "") + " " + shop.currency;
   }
 
-  function add(id, size, quantity) {
-    const found = cart.lines.find((l) => l.id === id && l.size === size);
+  function add(id, size, quantity, toppings) {
+    const key = [...toppings].sort().join(",");
+    const found = cart.lines.find((l) => l.id === id && l.size === size && [...toppingsOf(l)].sort().join(",") === key);
     if (found) found.quantity += quantity;
-    else cart.lines.push({ id, size, quantity });
+    else cart.lines.push({ id, size, quantity, toppings: [...toppings] });
   }
 
   // The site's cart code, as onOrder calls it. A repeated order id is the same order: nothing more is added.
@@ -70,8 +92,12 @@
       if (!item) return { status: "failed", reason: "Item unavailable: " + String(line.id) };
       if (priceOf(item, line.size || null) === null) return { status: "failed", reason: "Size unavailable: " + item.name };
       if (!Number.isInteger(line.quantity) || line.quantity < 1) return { status: "failed", reason: "Bad quantity" };
+      if (line.toppings !== undefined && !Array.isArray(line.toppings)) return { status: "failed", reason: "Bad toppings" };
+      if (unitPrice(item, line.size || null, toppingsOf(line)) === null) {
+        return { status: "failed", reason: "Topping unavailable on " + item.name };
+      }
     }
-    for (const line of order.items) add(line.id, line.size || null, line.quantity);
+    for (const line of order.items) add(line.id, line.size || null, line.quantity, toppingsOf(line));
     cart.orders.push(order.order_id);
     save();
     render();
@@ -100,7 +126,7 @@
           const button = make("button", null, (size ? size + " " : "Add ") + money(cents(price)));
           button.type = "button";
           button.addEventListener("click", () => {
-            add(item.id, size, 1);
+            add(item.id, size, 1, []);
             save();
             render();
             note("");
@@ -109,6 +135,10 @@
         }
         row.append(text, buy);
         block.append(row);
+      }
+      if (shop.toppings && shop.toppings.length && section.items.some((item) => item.toppings)) {
+        const names = shop.toppings.map((t) => t.name + " " + money(cents(t.price))).join(", ");
+        block.append(make("p", "desc", "Toppings (ask the assistant): " + names));
       }
       menu.append(block);
     }
@@ -120,12 +150,15 @@
     let total = 0;
     for (const line of cart.lines) {
       const item = findItem(line.id);
-      const price = item ? priceOf(item, line.size) : null;
-      if (price === null) continue;
-      const amount = cents(price) * line.quantity;
+      const toppings = toppingsOf(line);
+      const each = item ? unitPrice(item, line.size, toppings) : null;
+      if (each === null) continue;
+      const amount = each * line.quantity;
       total += amount;
+      const names = toppings.map((id) => findTopping(id).name);
+      const extra = names.length ? " with " + names.join(", ") : "";
       const row = make("li");
-      row.append(make("span", null, line.quantity + " × " + (line.size ? line.size + " " : "") + item.name),
+      row.append(make("span", null, line.quantity + " × " + (line.size ? line.size + " " : "") + item.name + extra),
                  make("span", null, money(amount)));
       list.append(row);
     }

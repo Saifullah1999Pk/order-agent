@@ -28,12 +28,15 @@ def test_an_order_without_a_yes_must_send_nothing():
 def test_the_order_file_names_only_real_items_and_sizes():
     plan = yaml.safe_load(Path("evals/talk_to_order/orders.yaml").read_text(encoding="utf-8"))
     menu = load_vertical(Path("verticals/pizza")).catalogue
-    assert plan["shop"] == "demo_pizza" and len(plan["orders"]) == 10
+    # Changed test (reason): an 11th order, with toppings, since 2026-12-25 (FR-019).
+    assert plan["shop"] == "demo_pizza" and len(plan["orders"]) == 11
     for order in plan["orders"]:
         assert order["lines"] and isinstance(order["cart"], list)
         for line in order["cart"]:
             item = menu.item(line["id"])
             assert item is not None and item.price_of(line["size"]) is not None, (order["name"], line)
+            toppings = line.get("toppings", [])
+            assert all(menu.topping(t) is not None for t in toppings) and (item.toppings or not toppings)
 
 
 def test_a_call_gemini_could_not_serve_is_not_measured():
@@ -67,3 +70,13 @@ def test_orders_are_spaced_out_for_the_free_quota():
 
     assert build_parser().parse_args([]).pause == 60.0
     assert build_parser().parse_args(["--pause", "0"]).pause == 0.0
+
+
+def test_the_toppings_must_be_right_too():
+    """FR-019: a margherita with extra cheese is not a plain margherita."""
+    plain = {"id": "margherita", "size": "large", "quantity": 1}
+    cheese = {**plain, "toppings": ["extra-cheese"]}
+    assert score([cheese], [{"order_id": "a", "items": [cheese]}])[0]
+    assert not score([plain], [{"order_id": "a", "items": [cheese]}])[0]
+    assert not score([cheese], [{"order_id": "a", "items": [plain]}])[0]
+    assert score([plain], [{"order_id": "a", "items": [{**plain, "toppings": []}]}])[0]

@@ -1,4 +1,4 @@
-# Spec 015 T011 (SC-001, SC-002): ten scripted text orders for the demo pizza shop, from the spec's user scenarios.
+# Spec 015 T011 (SC-001, SC-002): ten scripted text orders, and one with toppings (FR-019), for the demo pizza shop, from the spec's user scenarios.
 # Each customer line is said after the agent's whole reply to the one before. `cart`: what the website's cart must
 # receive (nothing, for an order without a yes). Run: uv run python talk_to_order_eval.py (uses Gemini).
 shop: demo_pizza
@@ -35,3 +35,6 @@ orders:
     lines: ["Is the chicken tikka pizza safe for a nut allergy?", "Okay, one medium chicken tikka then. That's all.",
             "Yes.", "Bye."]
     cart: [{id: chicken-tikka, size: medium, quantity: 1}]
+  - name: toppings  # added 2026-12-25 (FR-019)
+    lines: ["One large margherita with extra cheese and olives. That's everything.", "Yes.", "Bye."]
+    cart: [{id: margherita, size: large, quantity: 1, toppings: [extra-cheese, olives]}]

@@ -3,6 +3,7 @@
 
 limits:
   max_quantity_per_item: 20
+  max_toppings: 3          # on one pizza
   max_call_minutes: 5
   cart_answer_seconds: 10
 

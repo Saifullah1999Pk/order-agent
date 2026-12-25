@@ -72,3 +72,31 @@ def test_its_tool_and_words():
 def test_a_tool_call_without_a_query_is_refused_with_why():
     outcome = asyncio.run(CatalogCapability(MENU).dispatch("find_item", None))
     assert not outcome.ok and "query" in outcome.message
+
+
+# --- toppings (FR-019)
+
+
+def test_a_pizza_says_it_takes_toppings():
+    message = find("margherita").message
+    assert "Toppings can be added" in message and "toppings" in message
+
+
+def test_a_side_says_nothing_about_toppings():
+    assert "opping" not in find("fries").message
+
+
+@pytest.mark.parametrize("query", ["toppings", "extra toppings", "Toppings"])
+def test_the_toppings_are_listed_with_their_prices(query):
+    message = asyncio.run(CatalogCapability(MENU, max_toppings=3).dispatch("find_item", {"query": query})).message
+    assert "Extra Cheese (id extra-cheese) 200 PKR" in message and "Extra Chicken (id extra-chicken) 250 PKR" in message
+    assert "at most 3" in message and "per pizza" not in message  # the capability knows no shop's words
+
+
+def test_a_topping_by_its_name():
+    message = find("extra cheese").message
+    assert "Extra Cheese (id extra-cheese)" in message and "200 PKR" in message and "not on the menu" not in message
+
+
+def test_the_whole_menu_includes_the_toppings():
+    assert "Extra Cheese (id extra-cheese) 200 PKR" in find("menu").message

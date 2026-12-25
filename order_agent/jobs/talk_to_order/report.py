@@ -24,7 +24,8 @@ class ReportLine(BaseModel):
     name: str
     size: str | None
     quantity: int
-    price: Decimal  # each
+    toppings: list[str] = []  # their names (FR-019)
+    price: Decimal  # each, with its toppings
 
 
 class RefusedCall(BaseModel):
@@ -64,7 +65,11 @@ def customer_transcript(transcript: list[TranscriptLine]) -> list[CustomerLine]:
 
 
 def _line_text(line: ReportLine) -> str:
-    return f"{line.quantity} {line.size + ' ' if line.size else ''}{line.name}"
+    text = f"{line.quantity} {line.size + ' ' if line.size else ''}{line.name}"
+    if line.toppings:
+        names = line.toppings
+        text += " with " + (names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1])
+    return text
 
 
 def summarise(report: TalkToOrderReport, shop_name: str) -> str:

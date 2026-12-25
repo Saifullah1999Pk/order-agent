@@ -156,3 +156,39 @@ def test_finding_items_by_name():
     assert ids("sushi") == [] and ids("") == []
     assert menu.section("drinks").name == "Drinks" and menu.section("pizza").name == "Pizzas"
     assert menu.section("chicken tikka") is None
+
+
+# --- toppings (FR-019, Saif 2026-12-25)
+
+
+def test_the_pizzas_take_toppings_and_the_sides_do_not():
+    menu = load_vertical(PIZZA).catalogue
+    assert all(item.toppings for item in menu.sections[0].items)
+    assert not any(item.toppings for section in menu.sections[1:] for item in section.items)
+    cheese = menu.topping("extra-cheese")
+    assert cheese is not None and cheese.name == "Extra Cheese" and cheese.price == Decimal(200)
+    assert load_vertical(PIZZA).policies.limits.max_toppings == 3
+
+
+def test_a_topping_is_found_by_its_name_or_other_words():
+    menu = load_vertical(PIZZA).catalogue
+    assert menu.topping("Extra Cheese").id == "extra-cheese"
+    assert menu.topping("more cheese").id == "extra-cheese"
+    assert menu.topping("jalapeno").id == "jalapenos"
+    assert menu.topping("pineapple") is None
+
+
+@pytest.mark.parametrize(
+    "change, words",
+    [
+        (lambda d: d["toppings"].append(dict(d["toppings"][0])), "extra-cheese"),
+        (lambda d: d["toppings"].append({"id": "fries", "name": "Fries", "price": 1}), "fries"),
+        (lambda d: d["toppings"][0].update(price=0), "price"),
+        (lambda d: d.update(toppings=[]), "toppings"),
+    ],
+)
+def test_a_toppings_mistake_stops_loading(tmp_path, change, words):
+    folder = copy_of(tmp_path)
+    edit(folder, "menu.yaml", change)
+    with pytest.raises(VerticalError, match=words):
+        load_vertical(folder)

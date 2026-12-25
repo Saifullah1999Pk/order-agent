@@ -136,10 +136,11 @@ def test_after_the_read_back_and_a_yes_the_cart_gets_exactly_those_items_once():
     set_item(o, "coke", 1)
     outcome = confirmed(o)
     assert outcome.ok and "added" in outcome.message
+    # Changed test (reason): each item also carries its toppings since 2026-12-25 (FR-019), an empty list for none.
     assert [order.payload() for order in cart.orders] == [{
         "order_id": "order-1",
-        "items": [{"id": "chicken-tikka", "size": "medium", "quantity": 3},
-                  {"id": "cola-500ml", "size": None, "quantity": 1}],
+        "items": [{"id": "chicken-tikka", "size": "medium", "quantity": 3, "toppings": []},
+                  {"id": "cola-500ml", "size": None, "quantity": 1, "toppings": []}],
     }]
     assert o.state == "added" and o.answer == SubmitResult.added()
     again = run(o, "submit_order")
@@ -360,3 +361,92 @@ def test_a_failed_answer_needs_a_new_read_back_before_it_is_sent_again():
     outcome = run(o, "submit_order")
     assert not outcome.ok and "read_back" in outcome.message and len(cart.orders) == 1
     assert confirmed(o).ok and [order.order_id for order in cart.orders] == ["order-1", "order-1"]
+
+
+# --- toppings (FR-019)
+
+
+def with_toppings(o, item, quantity, size, *toppings):
+    return run(o, "set_item", item=item, quantity=quantity, size=size, toppings=list(toppings))
+
+
+def test_a_pizza_with_toppings_is_priced_with_them():
+    o = ordering()
+    outcome = with_toppings(o, "margherita", 2, "large", "extra cheese", "olives")
+    assert outcome.ok, outcome.message
+    assert o.total() == (Decimal(1700) + 200 + 150) * 2
+    assert o.lines()[0].toppings == ("extra-cheese", "olives")
+
+
+def test_the_same_pizza_with_other_toppings_is_another_line():
+    o = ordering()
+    with_toppings(o, "margherita", 1, "large", "extra-cheese")
+    set_item(o, "margherita", 1, "large")
+    assert {(line.toppings, line.quantity) for line in o.lines()} == {(("extra-cheese",), 1), ((), 1)}
+    assert o.total() == Decimal(1900) + Decimal(1700)
+
+
+def test_the_toppings_are_the_same_in_any_order():
+    o = ordering()
+    with_toppings(o, "margherita", 1, "large", "olives", "extra-cheese")
+    with_toppings(o, "margherita", 3, "large", "extra cheese", "olives")
+    assert [(line.toppings, line.quantity) for line in o.lines()] == [(("extra-cheese", "olives"), 3)]
+
+
+def test_the_read_back_names_the_toppings_and_the_total():
+    o = ordering()
+    with_toppings(o, "margherita", 1, "large", "extra-cheese")
+    set_item(o, "cola-500ml", 1)
+    run(o, "read_back")
+    assert o.read_back_text == "That's 1 large Margherita with Extra Cheese and 1 Cola: 2050 PKR, plus 150 PKR delivery."
+
+
+def test_a_read_back_without_the_toppings_is_not_heard_in_full():
+    o = ordering()
+    with_toppings(o, "margherita", 1, "large", "extra-cheese")
+    run(o, "read_back")
+    o.said("That's 1 large Margherita: 1900 PKR, plus 150 PKR delivery.")
+    o.heard("Yes.")
+    refused = run(o, "submit_order")
+    assert not refused.ok and "in full" in refused.message
+
+
+@pytest.mark.parametrize("toppings, words", [
+    (["pineapple"], "not a topping"),
+    (["extra-cheese", "olives", "mushrooms", "jalapenos"], "At most 3"),
+    (["extra-cheese", "extra cheese"], "once"),
+])
+def test_toppings_are_checked(toppings, words):
+    o = ordering()
+    refused = with_toppings(o, "margherita", 1, "large", *toppings)
+    assert not refused.ok and words in refused.message and o.lines() == ()
+
+
+def test_an_item_that_takes_no_toppings_is_refused_them():
+    o = ordering()
+    refused = run(o, "set_item", item="fries", quantity=1, toppings=["extra-cheese"])
+    assert not refused.ok and "no toppings" in refused.message and o.lines() == ()
+
+
+def test_toppings_must_be_a_list_of_names():
+    refused = run(ordering(), "set_item", item="margherita", quantity=1, size="large", toppings="extra-cheese")
+    assert not refused.ok and "list" in refused.message
+
+
+def test_a_yes_that_names_a_topping_is_not_a_clear_yes():
+    o = ordering()
+    set_item(o, "margherita", 1, "large")
+    read_back_heard(o)
+    o.heard("Yes, with extra cheese.")
+    assert not run(o, "submit_order").ok
+
+
+def test_the_website_receives_the_toppings():
+    cart = Cart()
+    o = ordering(cart)
+    with_toppings(o, "margherita", 1, "large", "extra-cheese")
+    set_item(o, "cola-500ml", 1)
+    assert confirmed(o).ok
+    assert cart.orders[0].payload()["items"] == [
+        {"id": "margherita", "size": "large", "quantity": 1, "toppings": ["extra-cheese"]},
+        {"id": "cola-500ml", "size": None, "quantity": 1, "toppings": []}]

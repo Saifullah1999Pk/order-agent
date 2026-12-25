@@ -45,6 +45,12 @@ def _hhmm(value: Any) -> Any:
     return value
 
 
+def _checked_id(value: str) -> str:
+    if not _ITEM_ID.match(value):
+        raise ValueError(f"item id {value!r} must be lowercase letters and digits joined by '-'")
+    return value
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -56,13 +62,9 @@ class Item(_Strict):
     description: str = ""
     sizes: dict[str, Decimal] | None = None
     price: Decimal | None = None
+    toppings: bool = False  # it may have extras from the catalogue's toppings (FR-019)
 
-    @field_validator("id")
-    @classmethod
-    def _id(cls, value: str) -> str:
-        if not _ITEM_ID.match(value):
-            raise ValueError(f"item id {value!r} must be lowercase letters and digits joined by '-'")
-        return value
+    _id = field_validator("id")(_checked_id)
 
     @field_validator("price", mode="before")
     @classmethod
@@ -92,7 +94,19 @@ class Item(_Strict):
         return self.sizes.get(size) if size is not None else None
 
 
-def _keys(item: Item) -> list[frozenset[str]]:
+class Topping(_Strict):
+    """An extra on an item that takes toppings, at one price per item (FR-019)."""
+
+    id: str
+    name: str = Field(min_length=1)
+    also: tuple[str, ...] = ()
+    price: Decimal = Field(gt=0)
+
+    _id = field_validator("id")(_checked_id)
+    _price = field_validator("price", mode="before")(lambda v: _exact(v))
+
+
+def _keys(item: Item | Topping) -> list[frozenset[str]]:
     keys = [normalise(item.name), normalise(item.id.replace("-", " ")), *(normalise(a) for a in item.also)]
     return [k for k in keys if k]
 
@@ -162,6 +176,7 @@ class Catalogue(_Strict):
     delivery_areas: tuple[str, ...] = ()
     opening_hours: Hours
     payment: str = ""
+    toppings: tuple[Topping, ...] = ()
 
     _minimum = field_validator("minimum_order", mode="before")(lambda v: _exact(v))
 
@@ -181,7 +196,26 @@ class Catalogue(_Strict):
             if item.id in seen:
                 raise ValueError(f"the item id {item.id} is used twice")
             seen.add(item.id)
+        for topping in self.toppings:
+            if topping.id in seen:
+                raise ValueError(f"the id {topping.id} is used twice (toppings and items need ids of their own)")
+            seen.add(topping.id)
+        taking = [item.id for item in self.items() if item.toppings]
+        if taking and not self.toppings:
+            raise ValueError(f"{taking[0]} takes toppings, but there are no toppings")
         return self
+
+    def topping(self, query: str) -> Topping | None:
+        """The topping a customer's words name: its id, or all the words of its name or other words, the most
+        specific first."""
+        query = query.strip()
+        found = next((t for t in self.toppings if t.id == query), None)
+        if found is not None:
+            return found
+        words = normalise(query)
+        scored = [(t, max((len(k) for k in _keys(t) if k and k <= words), default=0)) for t in self.toppings]
+        best = max((score for _, score in scored), default=0)
+        return next((t for t, score in scored if score == best), None) if best else None
 
     def items(self) -> list[Item]:
         return [item for section in self.sections for item in section.items]
@@ -233,6 +267,7 @@ class Policy(_Strict):
 
 class Limits(_Strict):
     max_quantity_per_item: int = Field(gt=0)
+    max_toppings: int = Field(default=3, gt=0)  # on one item (FR-019)
     max_call_minutes: float = Field(gt=0)
     cart_answer_seconds: float = Field(gt=0)
 

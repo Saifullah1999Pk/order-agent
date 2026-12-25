@@ -15,21 +15,25 @@ sections:
         also: [plain cheese, cheese pizza]
         description: tomato sauce and mozzarella
         sizes: {small: 700, medium: 1200, large: 1700}
+        toppings: true
       - id: chicken-tikka
         name: Chicken Tikka
         also: [tikka pizza]
         description: chicken tikka, onion and green pepper
         sizes: {small: 850, medium: 1450, large: 2050}
+        toppings: true
       - id: chicken-fajita
         name: Chicken Fajita
         also: [fajita]
         description: fajita chicken, onion and peppers
         sizes: {small: 850, medium: 1450, large: 2050}
+        toppings: true
       - id: veggie
         name: Veggie
         also: [vegetable pizza]
         description: mushroom, olive, onion and sweetcorn
         sizes: {small: 750, medium: 1300, large: 1850}
+        toppings: true
   - name: Sides
     items:
       - {id: garlic-bread, name: Garlic Bread, price: 350}
@@ -39,6 +43,14 @@ sections:
     items:
       - {id: cola-500ml, name: Cola, also: [coke], description: 500 ml, price: 150}
       - {id: water-500ml, name: Water, description: 500 ml, price: 80}
+
+# Extras on an item marked "toppings: true", each at one price per item (FR-019). The ids are what the cart receives.
+toppings:
+  - {id: extra-cheese, name: Extra Cheese, also: [more cheese, double cheese], price: 200}
+  - {id: mushrooms, name: Mushrooms, also: [mushroom], price: 150}
+  - {id: olives, name: Olives, also: [olive, black olives], price: 150}
+  - {id: jalapenos, name: Jalapenos, also: [jalapeno, jalapeño, jalapeños], price: 150}
+  - {id: extra-chicken, name: Extra Chicken, also: [more chicken], price: 250}
 
 fees:
   delivery: 150

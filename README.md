@@ -427,7 +427,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 3105 passing |
+| Unit tests | 3136 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -493,8 +493,8 @@ The eval tools in `order_agent/evaltools` sit beside these layers.
 | `order_agent/jobs/help_line/guard.py` | Help-line job | The spoken-price guard (the job's `spoken_text` hook): drops a sentence with an amount not in the restaurant file |
 | `order_agent/jobs/help_line/report.py` | Help-line job | `HelpLineReport` and `Lookup`, the text summary and the page's result card |
 | `order_agent/jobs/capabilities/base.py` | Capabilities | Spec 015: the `Capability` interface, `ConfirmedOrder` and `OrderLine` (what the website receives), `SubmitResult` and `OrderConnector`, `read_answer` (the website's answer: added, failed or unknown) |
-| `order_agent/jobs/capabilities/catalog.py` | Capabilities | `catalog`: `find_item` (an item's description, sizes and prices, a section, or the whole catalogue; never refused) |
-| `order_agent/jobs/capabilities/ordering.py` | Capabilities | `ordering`: `set_item`, `read_back`, `submit_order`, the order's states and `is_clear_yes`; checks the menu, sizes, quantity limit, read-back, yes and send-once policies |
+| `order_agent/jobs/capabilities/catalog.py` | Capabilities | `catalog`: `find_item` (an item's description, sizes and prices, a section, the toppings, or the whole catalogue; never refused) |
+| `order_agent/jobs/capabilities/ordering.py` | Capabilities | `ordering`: `set_item` (with toppings), `read_back`, `submit_order`, the order's states and `is_clear_yes`; checks the menu, sizes, toppings and their limit, quantity limit, read-back, yes and send-once policies |
 | `order_agent/jobs/talk_to_order/job.py` | Talk-to-order job | `TalkToOrderJob` (spec 015): the package's capabilities combined, opening hours, the call limit, the policy check at start (FR-013), the closing and time-limit lines |
 | `order_agent/jobs/talk_to_order/guard.py` | Talk-to-order job | What may be said: no amount the package does not hold, no discount, no "it's in your cart" before the website said so |
 | `order_agent/jobs/talk_to_order/report.py` | Talk-to-order job | `TalkToOrderReport` (the order, its state, the website's answer, refused tool calls), the summary and the page's card |

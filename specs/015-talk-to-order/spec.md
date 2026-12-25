@@ -161,6 +161,10 @@ Illustrative; the wording will vary.
 - **FR-016**: The agent MUST load only the capabilities listed in `vertical.yaml`, and refuse to start if one does not exist.
 - **FR-017**: Opening hours MUST be checked in code, in the shop's own time zone.
 - **FR-018**: The call report MUST record the final order, its state, the website's answer and any refused tool calls.
+- **FR-019** (added 2026-12-25, Saif's answer): An item marked as taking toppings MAY have extras from the catalogue's
+  `toppings`, each at one price per item, at most the package's `max_toppings` on one. Python MUST check each topping and
+  the limit, and price an item as its size plus its toppings. The same item and size with other toppings is another
+  line. Taking an ingredient off ("no onions") is not supported.
 
 ### What the website receives (proposed)
 
@@ -168,8 +172,9 @@ Illustrative; the wording will vary.
 {
   "order_id": "a unique id for this order",
   "items": [
-    {"id": "chicken-tikka", "size": "medium", "quantity": 3},
-    {"id": "cola-500ml", "size": null, "quantity": 1}
+    {"id": "chicken-tikka", "size": "medium", "quantity": 3, "toppings": []},
+    {"id": "margherita", "size": "large", "quantity": 1, "toppings": ["extra-cheese"]},
+    {"id": "cola-500ml", "size": null, "quantity": 1, "toppings": []}
   ]
 }
 ```
@@ -197,9 +202,15 @@ These are stages 0 to 3 of the [widget roadmap](widget.md#roadmap), which also c
 
 ## Not in this demo
 
-Real payment or delivery, half-and-half pizzas, extra toppings, deals, special requests, Urdu, phone calls, several calls at once, other verticals, and a plugin system for loading capabilities.
+Real payment or delivery, half-and-half pizzas, taking ingredients off, deals, special requests, Urdu, phone calls, several calls at once, other verticals, and a plugin system for loading capabilities.
 
 ## Decisions for Awais
+
+Answered by Saif on 2026-12-25 (Awais may still change them): 1. keep both limits; 2. yes, extra toppings (FR-019);
+3. no audio, and what was said appears only in the server's logs; 4. none: the shop is made up, so the agent refers the
+customer to the restaurant; 5. the demo shop is open all day (`00:00` to `00:00`), so a demo works at any hour; the
+rule stays for real shops. Also: no side or drink is offered after the customer says that is everything; replies stay
+about a second slower so a call fits Gemini's free per-minute quota.
 
 1. Are the policies right, especially the 20-item limit and the 5-minute call limit?
 2. Should the demo support extra toppings? It is left out because it makes the menu and checks more complex.

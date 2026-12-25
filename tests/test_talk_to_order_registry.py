@@ -41,11 +41,20 @@ def test_its_page_data_is_each_shop_and_its_menu():
     assert pizzas["name"] == "Pizzas"
     tikka = next(i for i in pizzas["items"] if i["id"] == "chicken-tikka")
     assert tikka == {"id": "chicken-tikka", "name": "Chicken Tikka", "description": "chicken tikka, onion and green pepper",
-                     "sizes": {"small": "850", "medium": "1450", "large": "2050"}, "price": None}
+                     "sizes": {"small": "850", "medium": "1450", "large": "2050"}, "price": None,
+                     "toppings": True}  # changed test (reason): items say whether they take toppings (FR-019)
     cola = shop["sections"][2]["items"][0]
     assert cola["price"] == "150" and cola["sizes"] is None
     assert {f["label"] for f in shop["facts"]} >= {"Delivery fee", "Minimum order", "Open"}
     assert {"label": "Open", "value": "All day"} in shop["facts"]  # 00:00 to 00:00 (since 2026-12-25)
+    # toppings (FR-019): the page prices them itself, and knows which items take them
+    assert {"id": "extra-cheese", "name": "Extra Cheese", "price": "200"} in shop["toppings"]
+    assert tikka_takes(shop) == (True, False)
+
+
+def tikka_takes(shop):
+    items = {i["id"]: i for section in shop["sections"] for i in section["items"]}
+    return items["chicken-tikka"]["toppings"], items["fries"]["toppings"]
 
 
 def test_a_call_request_names_a_shop_and_nothing_else():
@@ -89,8 +98,9 @@ def test_a_second_shop_that_sells_cakes_needs_only_its_package():
     job.said(job.ordering.read_back_text, spoken=False)
     job.heard("Yes please.")
     assert run("submit_order").ok
-    assert cart.orders[0].payload()["items"] == [{"id": "carrot-cake", "size": "whole", "quantity": 1},
-                                                 {"id": "flat-white", "size": None, "quantity": 2}]
+    # Changed test (reason): each item also carries its toppings since 2026-12-25 (FR-019), an empty list for none.
+    assert cart.orders[0].payload()["items"] == [{"id": "carrot-cake", "size": "whole", "quantity": 1, "toppings": []},
+                                                 {"id": "flat-white", "size": None, "quantity": 2, "toppings": []}]
     assert "pounds" in job.instructions() and "Demo Bakery" in job.instructions()
     assert job.max_call_secs == 240
 

@@ -39,6 +39,7 @@ def package_amounts(shop: Vertical) -> set[Decimal]:
     for item in menu.items():
         found |= set(item.sizes.values()) if item.sizes is not None else {item.price}
         found |= amounts_in(item.description)
+    found |= {topping.price for topping in menu.toppings} | {Decimal(limits.max_toppings)}
     for moment in (menu.opening_hours.opens, menu.opening_hours.closes):
         found |= {Decimal(moment.hour), Decimal(moment.hour % 12 or 12)}
         if moment.minute:

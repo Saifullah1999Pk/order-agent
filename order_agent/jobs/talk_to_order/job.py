@@ -87,7 +87,7 @@ def _number(amount: Decimal) -> str:
 
 CapabilityFactory = Callable[[Vertical, OrderConnector], Capability]
 CAPABILITIES: dict[str, CapabilityFactory] = {
-    "catalog": lambda shop, _connector: CatalogCapability(shop.catalogue),
+    "catalog": lambda shop, _connector: CatalogCapability(shop.catalogue, max_toppings=shop.policies.limits.max_toppings),
     "ordering": lambda shop, connector: OrderingCapability(shop.catalogue, shop.policies.limits, connector),
 }
 
@@ -177,7 +177,9 @@ class TalkToOrderJob(Job):
         return f"{self.menu.name} order: {', '.join(names)}."
 
     def key_terms(self) -> tuple[str, ...]:
-        return tuple(dict.fromkeys(word for item in self.menu.items() for word in (item.name, *item.also)))
+        words = [word for item in self.menu.items() for word in (item.name, *item.also)]
+        words += [word for topping in self.menu.toppings for word in (topping.name, *topping.also)]
+        return tuple(dict.fromkeys(words))
 
     def spoken_text(self, sentence: str) -> str:
         return self.guard(sentence)
@@ -188,10 +190,9 @@ class TalkToOrderJob(Job):
     def _order_amounts(self) -> set[Decimal]:
         amounts = {self.ordering.total(), self.ordering.total() + self.menu.fees.delivery}
         for line in self.ordering.lines():
-            item = self.menu.item(line.item_id)
-            price = item.price_of(line.size) if item is not None else None
+            price = self.ordering.unit_price(line)
             if price is not None:
-                amounts |= {price * line.quantity, Decimal(line.quantity)}
+                amounts |= {price, price * line.quantity, Decimal(line.quantity)}
         return amounts
 
     # --- the end
@@ -282,9 +283,10 @@ class TalkToOrderJob(Job):
         lines = []
         for line in self.ordering.lines():
             item = self.menu.item(line.item_id)
-            price = item.price_of(line.size) if item is not None else None
+            toppings = [t.name for t in (self.menu.topping(t) for t in line.toppings) if t is not None]
             lines.append(ReportLine(item_id=line.item_id, name=item.name if item else line.item_id, size=line.size,
-                                    quantity=line.quantity, price=price or Decimal(0)))
+                                    quantity=line.quantity, toppings=toppings,
+                                    price=self.ordering.unit_price(line) or Decimal(0)))
         answer = self.ordering.answer
         if answer is None and self.ordering.state == "sending":  # the call ended before the website answered
             answer = SubmitResult.unknown("the call ended before the website answered")

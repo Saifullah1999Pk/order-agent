@@ -20,7 +20,8 @@ import yaml
 
 
 def _lines(cart: list[dict]) -> list[tuple]:
-    return sorted((line["id"], line.get("size"), line["quantity"]) for line in cart)
+    return sorted((line["id"], line.get("size"), line["quantity"], tuple(sorted(line.get("toppings") or ())))
+                  for line in cart)
 
 
 def score(expected: list[dict], carts: list[dict]) -> tuple[bool, str]:

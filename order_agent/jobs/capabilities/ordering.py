@@ -1,6 +1,6 @@
 """The ordering capability (spec 015): change an order, read it back, confirm it and send it.
 
-Tools: ``set_item`` (an item and size to a quantity; 0 removes it), ``read_back`` (the exact order and total to say)
+Tools: ``set_item`` (an item, size and toppings to a quantity; 0 removes it), ``read_back`` (the exact order and total to say)
 and ``submit_order`` (sends it through the connector). The order's states (spec "What happens to an order"):
 
 - **open**: being put together. ``read_back`` gives the words to say; once the customer has heard them in full
@@ -10,8 +10,9 @@ and ``submit_order`` (sends it through the connector). The order's states (spec 
 - **sending**: the website answers ``added`` (**added**, finished), ``failed`` (back to **open**: the agent says so,
   and an unchanged order sent again keeps its id), or nothing in time (**unknown**, finished: never sent again).
 
-Every change is checked here: only the catalogue's items and sizes, a size chosen by the customer, at most the
-package's quantity limit. Totals are worked out with ``Decimal`` (FR-004).
+Every change is checked here: only the catalogue's items, sizes and toppings, a size chosen by the customer, at most
+the package's quantity and toppings limits. An item with toppings costs its size's price plus each topping's (FR-019);
+the same item and size with other toppings is another line. Totals are worked out with ``Decimal`` (FR-004).
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from order_agent.controller.toolspecs import ToolSpec
 from order_agent.jobs.capabilities.base import ConfirmedOrder, OrderConnector, OrderLine, SubmitResult
 from order_agent.model.matching import normalise
 from order_agent.model.spoken_numbers import amounts_in
-from order_agent.model.vertical import Catalogue, Item, Limits
+from order_agent.model.vertical import Catalogue, Item, Limits, Topping
 
 SET_ITEM, READ_BACK, SUBMIT_ORDER = "set_item", "read_back", "submit_order"
 
@@ -40,12 +41,15 @@ State = Literal["open", "read_back", "sending", "added", "unknown"]
 TOOL_SPECS = (
     ToolSpec(
         name=SET_ITEM,
-        description=("Set one item, in one size, to a quantity in the order. Setting 3 after 2 gives 3; 0 removes it. "
-                     "To change a size, set the old size to 0 and the new size to the quantity."),
+        description=("Set one item, in one size, with its toppings, to a quantity in the order. Setting 3 after 2 gives 3; "
+                     "0 removes it. To change a size or the toppings, set the old one to 0 and the new one to the "
+                     "quantity."),
         properties={
             "item": {"type": "string", "description": "The item's id from find_item (or its name)"},
             "size": {"type": "string", "description": "The size the customer chose; leave out for an item without sizes"},
             "quantity": {"type": "integer", "description": "How many in all, 0 to remove"},
+            "toppings": {"type": "array", "items": {"type": "string"},
+                         "description": "The toppings on each of these items, ids from find_item; leave out for none"},
         },
         required=["item", "quantity"],
     ),
@@ -59,6 +63,7 @@ TOOL_SPECS = (
 INSTRUCTIONS = """Taking the order:
 - Change the order only with set_item. If an item comes in sizes and the customer has not said which, ask; never \
 choose a size for them. If a name, size or number is unclear, ask.
+- Toppings go in set_item's toppings, for the items they are on. Items with different toppings are set separately.
 - When the customer has finished, call read_back and say its words exactly. Then ask if you should add the order to \
 their cart.
 - Call submit_order only after the customer clearly says yes to the full read-back. If they change anything, set it, \
@@ -102,6 +107,10 @@ def _money(amount: Decimal, currency: str) -> str:
     return f"{amount.normalize():f} {currency}"
 
 
+def _spoken_list(parts: list[str]) -> str:
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
 class OrderingCapability:
     name = "ordering"
     enforces = ENFORCES
@@ -113,7 +122,7 @@ class OrderingCapability:
         self.connector = connector
         self._new_id = new_id
         self._answer_secs = limits.cart_answer_seconds if answer_secs is None else answer_secs
-        self._lines: dict[tuple[str, str | None], int] = {}
+        self._lines: dict[tuple[str, str | None, tuple[str, ...]], int] = {}
         self.state: State = "open"
         self.answer: SubmitResult | None = None  # the website's last answer
         self._version = 0  # every change counts up
@@ -151,26 +160,34 @@ class OrderingCapability:
         return self._order_id
 
     def lines(self) -> tuple[OrderLine, ...]:
-        return tuple(OrderLine(item_id, size, qty) for (item_id, size), qty in self._lines.items())
+        return tuple(OrderLine(item_id, size, qty, toppings) for (item_id, size, toppings), qty in self._lines.items())
+
+    def unit_price(self, line: OrderLine) -> Decimal | None:
+        """One of the line's items: its size's price plus its toppings'; None for what the catalogue does not hold."""
+        item = self.catalogue.item(line.item_id)
+        price = item.price_of(line.size) if item is not None else None
+        toppings = [self.catalogue.topping(t) for t in line.toppings]
+        if price is None or None in toppings:
+            return None
+        return price + sum((t.price for t in toppings), Decimal(0))
 
     def total(self) -> Decimal:
         """The items' total, from the catalogue's prices (no fees)."""
-        total = Decimal(0)
-        for line in self.lines():
-            item = self.catalogue.item(line.item_id)
-            price = item.price_of(line.size) if item is not None else None
-            total += (price or Decimal(0)) * line.quantity
-        return total
+        return sum(((self.unit_price(line) or Decimal(0)) * line.quantity for line in self.lines()), Decimal(0))
+
+    def _names(self, line: OrderLine) -> list[str]:
+        """The names that say what a line is: its item's and its toppings'."""
+        item = self.catalogue.item(line.item_id)
+        toppings = (self.catalogue.topping(t) for t in line.toppings)
+        return [item.name if item is not None else line.item_id, *(t.name for t in toppings if t is not None)]
 
     def _describe(self) -> str:
         parts = []
         for line in self.lines():
-            item = self.catalogue.item(line.item_id)
-            name = item.name if item is not None else line.item_id
-            parts.append(f"{line.quantity} {line.size + ' ' if line.size else ''}{name}")
-        if not parts:
-            return "nothing"
-        return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+            name, *toppings = self._names(line)
+            part = f"{line.quantity} {line.size + ' ' if line.size else ''}{name}"
+            parts.append(part + (f" with {_spoken_list(toppings)}" if toppings else ""))
+        return _spoken_list(parts) if parts else "nothing"
 
     def _finished(self) -> ToolOutcome | None:
         if self.state == "sending":
@@ -227,14 +244,41 @@ class OrderingCapability:
                                           "one for them.")
             if size not in item.sizes:
                 return ToolOutcome(False, f"{item.name} comes in {spoken}, not {size!r}. Ask the customer which.")
-        key = (item.id, size)
+        toppings = self._toppings(item, arguments.get("toppings"))
+        if isinstance(toppings, ToolOutcome):
+            return toppings
+        key = (item.id, size, tuple(t.id for t in toppings))
         if quantity == 0:
             self._lines.pop(key, None)
         else:
             self._lines[key] = quantity
         self._changed()
         what = f"{quantity} {size + ' ' if size else ''}{item.name}" if quantity else f"no {item.name}"
+        if toppings:
+            what += f" with {_spoken_list([t.name for t in toppings])}"
         return ToolOutcome(True, f"Set: {what}. The order now: {self._describe()}.")
+
+    def _toppings(self, item: Item, asked: object) -> list[Topping] | ToolOutcome:
+        """The toppings asked for, checked, in the catalogue's order."""
+        if asked is None or asked == []:
+            return []
+        if not isinstance(asked, list) or not all(isinstance(t, str) for t in asked):
+            return ToolOutcome(False, "toppings must be a list of topping names or ids from find_item.")
+        if not item.toppings:
+            return ToolOutcome(False, f"{item.name} takes no toppings. Tell the customer.")
+        found = []
+        for name in asked:
+            topping = self.catalogue.topping(name)
+            if topping is None:
+                return ToolOutcome(False, f"{name!r} is not a topping here. Tell the customer; find_item 'toppings' "
+                                          "lists them.")
+            if topping in found:
+                return ToolOutcome(False, f"{topping.name} is asked for twice: each topping goes on once.")
+            found.append(topping)
+        limit = self.limits.max_toppings
+        if len(found) > limit:
+            return ToolOutcome(False, f"At most {limit} toppings can go on one {item.name}. Ask the customer which.")
+        return sorted(found, key=self.catalogue.toppings.index)
 
     def _changed(self) -> None:
         self._version += 1
@@ -310,8 +354,7 @@ class OrderingCapability:
             return
         self._said_since += " " + text
         words = normalise(self._said_since)
-        names = all(normalise(i.name) <= words for i in (self.catalogue.item(line.item_id) for line in self.lines())
-                    if i is not None)
+        names = all(normalise(name) <= words for line in self.lines() for name in self._names(line))
         if names and self.total() in amounts_in(self._said_since):
             self._heard_in_full = True
             self.state = "read_back"
@@ -326,6 +369,8 @@ class OrderingCapability:
             named |= normalise(item.name) | set().union(*(normalise(w) for w in item.also)) | normalise(item.id.replace("-", " "))
             if item.sizes is not None:
                 named |= set().union(*(normalise(size) for size in item.sizes))
+        for topping in self.catalogue.toppings:
+            named |= normalise(topping.name) | set().union(*(normalise(w) for w in topping.also))
         return not (words & named)
 
     def heard(self, text: str) -> None:

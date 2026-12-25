@@ -191,7 +191,7 @@ def _shop_choice(shop: Vertical) -> dict:
     sections = [{"name": section.name, "items": [
         {"id": item.id, "name": item.name, "description": item.description,
          "sizes": None if item.sizes is None else {size: _money(price) for size, price in item.sizes.items()},
-         "price": None if item.price is None else _money(item.price)}
+         "price": None if item.price is None else _money(item.price), "toppings": item.toppings}
         for item in section.items]} for section in menu.sections]
     hours = menu.opening_hours
     return {
@@ -201,6 +201,7 @@ def _shop_choice(shop: Vertical) -> dict:
         "label": "A made-up shop and menu" if menu.sample else "",
         "currency": menu.currency,
         "sections": sections,
+        "toppings": [{"id": t.id, "name": t.name, "price": _money(t.price)} for t in menu.toppings],
         "facts": [
             {"label": "Delivery fee", "value": f"{_money(menu.fees.delivery)} {menu.currency}"},
             {"label": "Minimum order", "value": f"{_money(menu.minimum_order)} {menu.currency}"},

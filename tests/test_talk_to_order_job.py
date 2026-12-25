@@ -106,8 +106,9 @@ def test_an_order_from_first_word_to_the_cart_and_its_report():
     j = job(cart)
     outcome = order_and_confirm(j)
     assert outcome.ok and len(cart.orders) == 1
-    assert cart.orders[0].payload()["items"] == [{"id": "chicken-tikka", "size": "medium", "quantity": 3},
-                                                  {"id": "cola-500ml", "size": None, "quantity": 1}]
+    # Changed test (reason): each item also carries its toppings since 2026-12-25 (FR-019), an empty list for none.
+    assert cart.orders[0].payload()["items"] == [{"id": "chicken-tikka", "size": "medium", "quantity": 3, "toppings": []},
+                                                  {"id": "cola-500ml", "size": None, "quantity": 1, "toppings": []}]
     j.heard("Thanks, bye!")
     j.said(j.closing_line, spoken=False)
     ended = run(j, "end_call", reason="the customer said goodbye")
@@ -354,3 +355,31 @@ def test_a_hang_up_while_the_order_is_being_sent_reports_no_answer():
     report, j = asyncio.run(scenario())
     assert report.state == "sending" and report.answer["status"] == "unknown"
     assert "Cart: unknown" in j.summary(report)
+
+
+# --- toppings (FR-019)
+
+
+def test_a_topping_price_may_be_spoken():
+    sentence = "Extra cheese is 200 rupees."
+    assert job().spoken_text(sentence) == sentence
+
+
+def test_a_pizza_with_toppings_may_be_priced_once_it_is_in_the_order():
+    j = job()
+    assert run(j, "set_item", item="margherita", size="large", quantity=2, toppings=["extra-cheese"]).ok
+    assert j.spoken_text("Each one is 1900 rupees.") == "Each one is 1900 rupees."
+    assert j.spoken_text("The two come to 3800 rupees.") == "The two come to 3800 rupees."
+
+
+def test_the_report_has_the_toppings_and_their_price():
+    j = job()
+    run(j, "set_item", item="margherita", size="large", quantity=2, toppings=["extra-cheese", "olives"])
+    report = j.build_report("no_order", "x", [], OPEN, OPEN)
+    (line,) = report.order
+    assert line.toppings == ["Extra Cheese", "Olives"] and line.price == 2050
+    assert "2 large Margherita with Extra Cheese and Olives" in j.summary(report)
+
+
+def test_the_recogniser_is_told_the_topping_names():
+    assert {"Extra Cheese", "Jalapenos", "jalapeno"} <= set(job().key_terms())

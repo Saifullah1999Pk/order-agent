@@ -24,6 +24,13 @@ Gemini or LiveKit and needs Saif's OK.
 - [x] T011 [LIVE] 10 scripted text orders through LiveKit text mode (SC-001, SC-002), results in research.md
 - [ ] T012 [LIVE] A spoken order on the demo page in a browser (stage 2's check)
 
+## Saif's answers (2026-12-25)
+
+- [x] T015 The demo shop open all day; no extras offer after "that's everything" (policies.yaml)
+- [x] T016 Extra toppings (FR-019): `toppings` in the catalogue and `max_toppings` in the limits; `find_item` lists
+  them; `set_item` takes them and checks them; prices, read-back, the price guard and the report include them; the cart
+  payload carries them; the demo page shows and prices them
+
 ## Finish
 
 - [ ] T013 README and spec status; review; PR

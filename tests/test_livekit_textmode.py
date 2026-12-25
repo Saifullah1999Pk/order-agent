@@ -348,8 +348,10 @@ async def test_scripted_lines_for_talk_to_order_fill_a_cart(tmp_path, monkeypatc
 
     result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
     assert result["error"] is None and result["outcome"] == "ordered"
+    # Changed test (reason): each item also carries its toppings since 2026-12-25 (FR-019), an empty list for none.
     assert [order["items"] for order in result["cart"]] == [[
-        {"id": "chicken-tikka", "size": "medium", "quantity": 2}, {"id": "cola-500ml", "size": None, "quantity": 1}]]
+        {"id": "chicken-tikka", "size": "medium", "quantity": 2, "toppings": []},
+        {"id": "cola-500ml", "size": None, "quantity": 1, "toppings": []}]]
     [path] = sorted(tmp_path.glob("[0-9]*-[0-9]*.json"))
     report = TalkToOrderReport.model_validate_json(path.read_text(encoding="utf-8"))
     assert report.state == "added" and report.refused == []
