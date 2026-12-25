@@ -114,3 +114,11 @@ pizza, please. That's everything." ... "Yes, please." ... "No, thank you. Bye."
   against 3.40, 3.13, 4.97, 2.64, 1.81 s before (the model starts only once the turn is committed). SC-003 (3 s)
   is missed more often. A paid Gemini tier, or turning preemptive generation back on with more quota, would win
   it back. **Question for Awais:** for the demo, is a slower reply better than the risk of a pause?
+
+## Saif's answers to the open questions (2026-12-25)
+
+Recorded in the spec's "Decisions for Awais". Built: the demo shop is open all day (787478f), no side or drink is
+offered after "that's everything" (787478f), and extra toppings (FR-019, fda9c28). A scripted text order on Gemini,
+"One large margherita with extra cheese and olives, and one cola. That's everything." ... "Yes.": the agent went
+straight to the read-back, "That's 1 large Margherita with Extra Cheese and Olives and 1 Cola: 2200 rupees, plus 150
+rupees delivery", and the cart got the margherita with `["extra-cheese", "olives"]` and the cola.
