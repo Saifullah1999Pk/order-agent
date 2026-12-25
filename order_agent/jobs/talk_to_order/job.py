@@ -27,7 +27,8 @@ from order_agent.jobs.capabilities.catalog import CatalogCapability
 from order_agent.jobs.capabilities.ordering import OrderingCapability
 from order_agent.jobs.help_line.tools import is_agents_goodbye, says_goodbye
 from order_agent.jobs.talk_to_order.guard import SpeechGuard
-from order_agent.jobs.talk_to_order.report import (DROPPED, NO_ORDER, ORDERED, OUTCOMES, UNCONFIRMED, RefusedCall,
+from order_agent.jobs.talk_to_order.report import (DROPPED, NO_ORDER, ORDERED, OUTCOMES, TIME_LIMIT, UNCONFIRMED,
+                                                   RefusedCall,
                                                    ReportLine, TalkToOrderReport, customer_transcript, result_message,
                                                    summarise)
 from order_agent.model.report import TranscriptLine
@@ -119,8 +120,7 @@ class TalkToOrderJob(Job):
         self._tools: dict[str, Capability] = {spec.name: c for c in self.capabilities for spec in c.tool_specs()}
         self.guard = SpeechGuard(shop, self._order_amounts, lambda: self.ordering.state == "added")
         self.closing_line = CLOSING_LINE.format(name=self.menu.name)
-        self.max_call_secs: float | None = shop.policies.limits.max_call_minutes * 60
-        self.time_limit_line = TIME_LIMIT_LINE.format(minutes=f"{shop.policies.limits.max_call_minutes:g}")
+        self._time_limit_line = TIME_LIMIT_LINE.format(minutes=f"{shop.policies.limits.max_call_minutes:g}")
         opened = self.menu.is_open(clock())
         greeting = (GREETING.format(name=self.menu.name) if opened
                     else CLOSED_GREETING.format(name=self.menu.name, opens=_hhmm(self.menu.opening_hours.opens)))
@@ -135,6 +135,14 @@ class TalkToOrderJob(Job):
 
     def bind(self, end_after_line: Callable[[str, str], bool]) -> None:
         self._end_after_line = end_after_line
+
+    @property
+    def max_call_secs(self) -> float | None:
+        return self.shop.policies.limits.max_call_minutes * 60
+
+    @property
+    def time_limit_line(self) -> str:
+        return self._time_limit_line
 
     # --- words
 
@@ -176,7 +184,7 @@ class TalkToOrderJob(Job):
         return self.guard(sentence)
 
     def once_lines(self) -> tuple[OnceLine, ...]:
-        return (OnceLine(self.closing_line, self._closing_line_said),)
+        return (OnceLine(self.closing_line, self._closing_line_said), OnceLine(self._time_limit_line, self._time_up))
 
     def _order_amounts(self) -> set[Decimal]:
         amounts = {self.ordering.total(), self.ordering.total() + self.menu.fees.delivery}
@@ -200,6 +208,16 @@ class TalkToOrderJob(Job):
             return False
         self._closing_said = True
         if not self._end_after_line(self._outcome(), "the closing line was said"):
+            return False
+        self._ended = True
+        return True
+
+    def _time_up(self) -> bool:
+        """The time-limit line was said (the session asked for it): the call ends as time_limit, nothing more sent."""
+        if self._ended or self._end_after_line is None:
+            return False
+        minutes = f"{self.shop.policies.limits.max_call_minutes:g}"
+        if not self._end_after_line(TIME_LIMIT, f"the call reached its limit of {minutes} minutes"):
             return False
         self._ended = True
         return True

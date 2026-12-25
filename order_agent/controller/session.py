@@ -42,6 +42,10 @@ class CallHooks(Protocol):
     # async def say_line(self, text: str) -> str: say the opening's exact line, without the LLM; what was played of it
 
 
+TIME_LIMIT = "time_limit"
+TIME_LIMIT_GRACE_SECS = 20.0  # after asking for the time-limit line: the call ends then even if it was never said
+
+
 class CallSession:
     def __init__(
         self,
@@ -77,6 +81,8 @@ class CallSession:
         self.goodbye_answered = False  # the caller has answered a goodbye: the next one ends the call
         self._opening = NudgeScheduler(self._fire_opening, delay=opening_wait_secs, sleep=sleep)
         self._nudge_scheduler = NudgeScheduler(self._fire_nudge, delay=nudge_delay_secs, sleep=sleep)
+        limit = getattr(job, "max_call_secs", None)
+        self._limit = NudgeScheduler(self._fire_time_limit, delay=limit, sleep=sleep) if limit else None
         job.bind(self.end_after_line)
 
     @property
@@ -147,6 +153,8 @@ class CallSession:
                 self.report = report
                 self._nudge_scheduler.cancel()  # nothing fires after the call ended
                 self._opening.cancel()
+                if self._limit is not None:
+                    self._limit.cancel()
             return self.report_path
 
     async def drop(self) -> Path:
@@ -326,6 +334,28 @@ class CallSession:
         self._opened = True
         if self.job.opening is not None:  # a job without an opening never speaks before the caller
             self._opening.schedule()
+        if self._limit is not None:
+            self._limit.schedule()
+
+    async def _fire_time_limit(self) -> None:
+        """The call has lasted the job's max_call_secs: the agent is asked for the job's time-limit line (a once-line of
+        the job may end the call through it), and the call ends as "time_limit" after a grace in any case."""
+        self._limit = None  # this task ends the call: finish() must not cancel it
+        if self._hooks is None or self.finished:
+            return
+        secs = getattr(self.job, "max_call_secs", None) or 0.0
+        line = getattr(self.job, "time_limit_line", self.job.unavailable_line)
+        reason = f"the call reached its limit of {secs:g} s"
+        logger.info(f"Call limit reached ({secs:g} s): asking for the time-limit line")
+        try:
+            await self._hooks.inject(f'The call has reached its time limit. Say exactly: "{line}" '
+                                     "Say nothing else and call no tool.")
+        except Exception:
+            logger.exception("Could not ask for the time-limit line; ending the call")
+        await self._sleep(TIME_LIMIT_GRACE_SECS)
+        if not self.finished:
+            await self._end_call(ToolOutcome(ok=True, message=reason, run_llm=False, ended=True,
+                                             end=(TIME_LIMIT, reason)), None)
 
     async def _fire_opening(self) -> None:
         if self._hooks is None or self.finished or self._restaurant_has_spoken or self.job.opening is None:

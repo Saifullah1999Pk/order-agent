@@ -256,8 +256,17 @@ def test_the_closing_line_ends_the_call_once_the_customer_has_finished():
     ended = []
     j.bind(lambda outcome, reason: ended.append(outcome) or True)
     j.said(j.closing_line, spoken=False)
-    (closing,) = j.once_lines()
+    closing, _ = j.once_lines()
     assert closing.text == j.closing_line and closing.on_said() is False and ended == []  # not finished yet
     j.heard("That's all, bye.")
     assert closing.on_said() is True and ended == ["no_order"]
     assert not run(j, "end_call", reason="again").ok
+
+
+def test_the_time_limit_line_ends_the_call_as_time_limit():
+    j = job()
+    ended = []
+    j.bind(lambda outcome, reason: ended.append((outcome, reason)) or True)
+    (_, time_up) = j.once_lines()
+    assert time_up.text == j.time_limit_line and time_up.on_said() is True
+    assert ended == [("time_limit", "the call reached its limit of 5 minutes")]

@@ -417,7 +417,7 @@ Each test call involves three roles:
 | Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
 | Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
 | Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 2869 passing |
+| Unit tests | 3027 passing |
 
 Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
 
@@ -458,6 +458,7 @@ The eval tools in `order_agent/evaltools` sit beside these layers.
 | `order_agent/model/spoken_numbers.py` | Model | Every amount a line of speech could mean (digits, number words, lakh/crore); domain-free |
 | `order_agent/model/rules.py` | Model | The rules engine; every tool call is checked here |
 | `order_agent/model/report.py` | Model | The per-call report (JSON and plain-English summary) |
+| `order_agent/model/vertical.py` | Model | Spec 015: a vertical package (`vertical.yaml`, the catalogue, the policies) read and checked with plain errors; items found by name; opening hours in the shop's time zone |
 | `order_agent/controller/job.py` | Controller | The `Job` interface (what a call is for: words, tool checks, report), `Opening` and `OnceLine` (spec 011) |
 | `order_agent/controller/session.py` | Controller | `CallSession`: one conversation, independent of the channel and of the job (timers, transcript, report written once, end-of-call order) |
 | `order_agent/controller/tools.py` | Controller | `ToolOutcome`: what a tool call returns to the LLM (a job's successful ending carries its outcome in `end`) |
@@ -481,6 +482,12 @@ The eval tools in `order_agent/evaltools` sit beside these layers.
 | `order_agent/jobs/help_line/tools.py` | Help-line job | `lookup_menu` (answers from the restaurant file, records each lookup) and `end_call` (only after the caller said goodbye; outcome `answered`) |
 | `order_agent/jobs/help_line/guard.py` | Help-line job | The spoken-price guard (the job's `spoken_text` hook): drops a sentence with an amount not in the restaurant file |
 | `order_agent/jobs/help_line/report.py` | Help-line job | `HelpLineReport` and `Lookup`, the text summary and the page's result card |
+| `order_agent/jobs/capabilities/base.py` | Capabilities | Spec 015: the `Capability` interface, `ConfirmedOrder` and `OrderLine` (what the website receives), `SubmitResult` and `OrderConnector`, `read_answer` (the website's answer: added, failed or unknown) |
+| `order_agent/jobs/capabilities/catalog.py` | Capabilities | `catalog`: `find_item` (an item's description, sizes and prices, a section, or the whole catalogue; never refused) |
+| `order_agent/jobs/capabilities/ordering.py` | Capabilities | `ordering`: `set_item`, `read_back`, `submit_order`, the order's states and `is_clear_yes`; checks the menu, sizes, quantity limit, read-back, yes and send-once policies |
+| `order_agent/jobs/talk_to_order/job.py` | Talk-to-order job | `TalkToOrderJob` (spec 015): the package's capabilities combined, opening hours, the call limit, the policy check at start (FR-013), the closing and time-limit lines |
+| `order_agent/jobs/talk_to_order/guard.py` | Talk-to-order job | What may be said: no amount the package does not hold, no discount, no "it's in your cart" before the website said so |
+| `order_agent/jobs/talk_to_order/report.py` | Talk-to-order job | `TalkToOrderReport` (the order, its state, the website's answer, refused tool calls), the summary and the page's card |
 | `order_agent/heads/shared/call_request.py` | Shared head helpers | Each call's brief: from the page's `/start` body (restaurant id and goal, a menu-mode brief timed in Karachi), or the brief file when there is no body (`/client/`); `menu_request` is re-exported from the restaurant job |
 | `order_agent/heads/shared/call_slot.py` | Shared head helpers | Guards `POST /start`: one call at a time (409 and "Someone is on a call right now, try again in a minute" while a call runs; the slot is freed however the call ends), and 400 for an invalid call request, before any bot starts |
 | `order_agent/heads/shared/hearing.py` | Shared head helpers | Pure text checks on what Whisper heard: drop an echoed hint, drop silence phantoms, keep segments that are probably speech |

@@ -92,6 +92,17 @@ class Job(Protocol):
     # --- optional members, with their defaults
 
     @property
+    def max_call_secs(self) -> float | None:
+        """At most this long from the channel's opening: then the session asks the agent for ``time_limit_line`` and
+        ends the call as "time_limit" (spec 015). None, the default: no limit."""
+        return None
+
+    @property
+    def time_limit_line(self) -> str:
+        """Said when the call reaches ``max_call_secs``."""
+        return self.unavailable_line
+
+    @property
     def silence_line(self) -> str:
         """Said before hanging up on a line where nobody has spoken for a long time."""
         return self.unavailable_line
