@@ -27,4 +27,4 @@ Gemini or LiveKit and needs Saif's OK.
 ## Finish
 
 - [ ] T013 README and spec status; review; PR
-- [ ] T014 [LIVE] Deploy to the trial server (Saif's OK)
+- [x] T014 [LIVE] Deploy to the trial server (Saif's OK)
