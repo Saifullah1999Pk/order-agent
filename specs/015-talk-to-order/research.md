@@ -52,3 +52,21 @@ bound is 30 s, so the package's `cart_answer_seconds` decides.
 Left as they are: the read-back counts as heard in full once its words have all been said since `read_back`, also
 over two turns; the shop page's own cart rules (a repeated order id, its own prices) have no JavaScript test; the
 call-limit tests use short real timers.
+
+## T011: ten scripted text orders (2026-12-25, Gemini free tier, on 4ec124e)
+
+`uv run python talk_to_order_eval.py`: the orders of `evals/talk_to_order/orders.yaml` through the job on LiveKit in
+text mode, each scored by code from what reached the cart.
+
+- **Run 1** sent the orders back to back. Gemini's free tier (15 requests a minute) refused orders 3 to 5, which
+  the script counted as wrong carts; it was stopped after order 6 (orders 1, 2 and 6 right). Since then orders are
+  60 s apart (`--pause`), and a call that ends on the job's unavailable line is reported as not measured.
+- **Run 2: 9 of 10 right, none not measured** (SC-001 asks for at least 9). All nine had the right items, sizes and
+  quantities, read back with the right total; the order without a yes sent nothing (SC-002), and nothing was sent
+  twice.
+- **The one miss (order 3, "size asked for")** was a safe miss. After "Medium. That's everything." the agent offered
+  a drink or side, as the package's guidance allows once. The script's next line, "Yes.", meant for the read-back,
+  answered that offer instead, so the read-back came after the script had run out of lines and nothing was sent:
+  a yes counts only after the read-back. A fixed script cannot react to an offer; the order file is left as it is.
+  **Question for Awais:** should the agent still offer a side or drink once the customer has said that is
+  everything?

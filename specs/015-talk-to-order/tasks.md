@@ -21,7 +21,7 @@ Gemini or LiveKit and needs Saif's OK.
 
 - [x] T009 `heads/livekit/cart.py`: the RPC connector (added, failed, unknown) and the job's join pass with data (FR-015)
 - [x] T010 `widget.js`: the button, the call, the live text, `onOrder` answered by RPC (FR-007)
-- [ ] T011 [LIVE] 10 scripted text orders through LiveKit text mode (SC-001, SC-002), results in research.md
+- [x] T011 [LIVE] 10 scripted text orders through LiveKit text mode (SC-001, SC-002), results in research.md
 - [ ] T012 [LIVE] A spoken order on the demo page in a browser (stage 2's check)
 
 ## Finish
