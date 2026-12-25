@@ -70,3 +70,20 @@ text mode, each scored by code from what reached the cart.
   a yes counts only after the read-back. A fixed script cannot react to an offer; the order file is left as it is.
   **Question for Awais:** should the agent still offer a side or drink once the customer has said that is
   everything?
+
+## T012 (first part): a spoken order on the deployed page (2026-12-25, on 775a97e)
+
+Headless Chrome opened `/shop/demo_pizza` through an SSH tunnel to the server's web app (localhost may use the
+microphone), with a recording of Windows' built-in voice as its microphone: "I would like one large margherita
+pizza, please. That's everything." ... "Yes, please." ... "No, thank you. Bye."
+
+- Deepgram heard every line; the agent read back "1 large Margherita: 1700 rupees, plus 150 rupees delivery",
+  the yes was taken, the page's cart got 1 large Margherita (1,700 PKR), and the agent said it was added, then
+  goodbye. Call outcome `ordered`.
+- Reply times 3.40 s and 3.13 s (end of turn 0.58, recognition 0.3, LLM first token 0.8-0.9, voice first audio
+  0.85-0.92): just over SC-003's 3 s.
+- **Found:** after the goodbye the widget kept saying "Listening". The call-end freed the slot, but a browser
+  call's room was never deleted, and LiveKit keeps a room while the caller is in it, so the page never heard that
+  the call was over (the `/livekit` page waits for the same event). Fixed in 7fff6ab: a call-end deletes a browser
+  call's room. After the call the panel's End call becomes Close, so the cart is not left covered.
+- Still to do: the same check after deploying 7fff6ab, and spoken orders by a person (the stage 2 check counts 10).
