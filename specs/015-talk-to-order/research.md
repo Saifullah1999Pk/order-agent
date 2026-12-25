@@ -86,4 +86,9 @@ pizza, please. That's everything." ... "Yes, please." ... "No, thank you. Bye."
   call's room was never deleted, and LiveKit keeps a room while the caller is in it, so the page never heard that
   the call was over (the `/livekit` page waits for the same event). Fixed in 7fff6ab: a call-end deletes a browser
   call's room. After the call the panel's End call becomes Close, so the cart is not left covered.
-- Still to do: the same check after deploying 7fff6ab, and spoken orders by a person (the stage 2 check counts 10).
+- **After deploying 5a759c3 (with the fix):** a second recorded order, "Two medium chicken tikka pizzas and one
+  cola, please. That's all." ... "Yes, that's right." ... "No thanks, goodbye.": read back as 3050 rupees plus
+  delivery, the cart got 2 medium Chicken Tikka (2,900 PKR) and 1 Cola (150 PKR), and the widget showed "Added to
+  the cart." when the call ended (68 s); Close hid the panel. Replies 4.97 s (the read-back, after the menu
+  look-ups), 2.64 s and 1.81 s.
+- Still to do: spoken orders by people (the stage 2 check counts 10, with typical replies of 3 s or less).
