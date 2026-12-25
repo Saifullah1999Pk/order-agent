@@ -1,0 +1,6 @@
+# A second made-up shop for spec 015's SC-005: the same job, only its package files differ.
+id: demo_bakery
+kind: bakery
+capabilities: [catalog, ordering]
+catalogue: catalogue.yaml
+policies: policies.yaml

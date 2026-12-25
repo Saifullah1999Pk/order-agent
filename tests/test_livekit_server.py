@@ -275,3 +275,30 @@ def test_main_module_runs_the_cli(monkeypatch):
     main = importlib.import_module("order_agent.heads.livekit.__main__")
     main.main()
     assert ran == [True]
+
+
+async def test_a_talk_to_order_call_gets_the_pages_cart(tmp_path):
+    """Spec 015 T009: the job is built with a connector that asks this call's caller (its page) by RPC."""
+    from order_agent.heads.livekit.cart import RpcCart
+    from order_agent.jobs.talk_to_order.job import TalkToOrderJob
+
+    rig = Rig(tmp_path)
+    ctx = FakeCtx(json.dumps({"call_id": "c-1", "job_id": "talk_to_order", "choice_id": "demo_pizza", "fields": {}}))
+    await rig.server.entrypoint(ctx)
+    (_, call, _) = rig.started[0]
+    assert isinstance(call.job, TalkToOrderJob)
+    connector = call.job.ordering.connector
+    assert isinstance(connector, RpcCart) and connector.caller == "caller-c-1" and connector._room is ctx.room
+
+
+def test_a_broken_shop_package_stops_the_agent_from_starting(tmp_path):
+    """Spec 015 FR-009, FR-013, FR-016: checked when the agent starts, not only when a call comes."""
+    import shutil
+
+    folder = tmp_path / "verticals" / "pizza"
+    shutil.copytree(ROOT / "verticals" / "pizza", folder)
+    text = (folder / "vertical.yaml").read_text(encoding="utf-8").replace("[catalog, ordering]", "[catalog, ordering, magic]")
+    (folder / "vertical.yaml").write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="magic"):
+        CallServer(Settings(reports_dir=tmp_path), registry=JobRegistry(RESTAURANTS, tmp_path / "verticals"),
+                   callbacks=FakeCallbacks())

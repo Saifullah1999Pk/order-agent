@@ -47,7 +47,7 @@ from order_agent.heads.livekit.phone.results import ANSWERED, ATTEMPT_RESULTS, C
 from order_agent.heads.livekit.phone.rooms import delete_room, incoming_call_id, incoming_room_prefix
 from order_agent.heads.shared.call_request import karachi_now
 from order_agent.heads.shared.call_slot import BUSY_TEXT, CALL_SLOT, CallSlot, read_body
-from order_agent.jobs.registry import HELP_LINE, RESTAURANT_ORDER, CallRequest, JobRegistry
+from order_agent.jobs.registry import HELP_LINE, RESTAURANT_ORDER, TALK_TO_ORDER, CallRequest, JobRegistry
 
 TOKEN_TTL = timedelta(seconds=60)
 ROOM_EMPTY_TIMEOUT_SECS = 30
@@ -115,11 +115,14 @@ def livekit_api(settings: Settings) -> Any:
     return api.LiveKitAPI(settings.livekit_url, settings.livekit_api_key, settings.livekit_api_secret)
 
 
-def join_token(settings: Settings, call_id: str, room: str) -> str:
-    grants = api.VideoGrants(room_join=True, room=room, can_publish=True, can_subscribe=True, can_publish_data=False)
+def join_token(settings: Settings, call_id: str, room: str, *, can_publish_data: bool = False) -> str:
+    """The caller's pass for one room. ``can_publish_data``: only a talk-to-order page, which answers the agent's
+    add-to-cart request (spec 015 research R2); every other job's caller sends no data."""
+    grants = api.VideoGrants(room_join=True, room=room, can_publish=True, can_subscribe=True,
+                             can_publish_data=can_publish_data)
     return (
         api.AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
-        .with_identity(f"caller-{call_id}")
+        .with_identity(f"caller-{call_id}")  # cart.CALLER_PREFIX: the agent asks this identity
         .with_name("Caller")
         .with_grants(grants)
         .with_ttl(TOKEN_TTL)
@@ -255,7 +258,10 @@ class LiveKitCalls:
                 call_id, phone, job_id=request.job_id, choice_id=request.choice_id,
                 attempts_allowed=settings.phone_attempts)
         try:
-            token = (join_token if phone is None else watcher_token)(settings, call_id, room)
+            if phone is None:
+                token = join_token(settings, call_id, room, can_publish_data=request.job_id == TALK_TO_ORDER)
+            else:
+                token = watcher_token(settings, call_id, room)
             await self._open_call(settings, request, call_id, room, phone)
         except Exception as exc:
             logger.error(f"LiveKit call {call_id} not set up ({type(exc).__name__}); slot released")
@@ -319,7 +325,8 @@ class LiveKitCalls:
 
     def call_ended(self, call_id: str, room: str, outcome: str = "", report: str = "") -> bool:
         """Frees the slot when this is the current call; an unknown or already-ended call is ignored. A phone call's
-        room goes first, so its line is released before the next call starts."""
+        room goes first, so its line is released before the next call starts. A browser call's room is deleted after
+        the slot is freed: the agent has left, and the page learns the call is over only when its room goes."""
         current = self.reservation
         if current is None or current.call_id != call_id or current.room != room or current.state == "ending":
             if current is not None and current.call_id == call_id:
@@ -328,8 +335,9 @@ class LiveKitCalls:
                 self._records().late_report(call_id, outcome, report)
             return False
         logger.info(f"LiveKit call {call_id} ended")
-        if current.record is None:
+        if current.record is None:  # a browser call: its page is still in the room and hears the end when it goes
             self._clear(current)
+            self._spawn(self._delete_room(current.room))
             return True
         if current.handed_over and outcome == HANDED_OVER:  # only the agent's part is over
             current.agent_left = True
@@ -927,6 +935,72 @@ class LiveKitPageFile:
         await _respond(scope, send, 200, content_type, (PAGE_DIR / name).read_bytes(), cache)
 
 
+SHOP_DIR = PAGE_DIR / "shop"  # spec 015: the demo shop page and the talk-to-order widget
+_SHOP_FILES = {
+    "shop.js": "text/javascript; charset=utf-8",
+    "shop.css": "text/css; charset=utf-8",
+    "widget.js": "text/javascript; charset=utf-8",
+}
+
+
+def _shop_choice(calls: LiveKitCalls, shop_id: str) -> dict | None:
+    choices = calls.registry.descriptor(TALK_TO_ORDER).page_data(calls.karachi_now())["choices"]
+    return next((c for c in choices if c["id"] == shop_id), None)
+
+
+class ShopPage:
+    """GET /shop/{shop_id}: a made-up shop's page with its own cart and the talk-to-order widget (404 for another id)."""
+
+    def __init__(self, calls: LiveKitCalls) -> None:
+        self.calls = calls
+
+    async def __call__(self, scope, receive, send) -> None:
+        shop_id = scope.get("path_params", {}).get("shop_id", "")
+        try:
+            known = _shop_choice(self.calls, shop_id) is not None
+        except (ValueError, OSError) as exc:
+            logger.error(f"Shops not loaded: {exc}")
+            known = False
+        if not known:
+            await _respond(scope, send, 404, "text/plain; charset=utf-8", b"Not found")
+            return
+        await _respond(scope, send, 200, "text/html; charset=utf-8", (SHOP_DIR / "index.html").read_bytes(), _NO_CACHE)
+
+
+class ShopFile:
+    """GET /shop-files/{name}: only the names in _SHOP_FILES."""
+
+    async def __call__(self, scope, receive, send) -> None:
+        name = scope.get("path_params", {}).get("name", "")
+        content_type = _SHOP_FILES.get(name)
+        if content_type is None:
+            await _respond(scope, send, 404, "text/plain; charset=utf-8", b"Not found")
+            return
+        await _respond(scope, send, 200, content_type, (SHOP_DIR / name).read_bytes(), _NO_CACHE)
+
+
+class ShopApi:
+    """GET /api/shop/{shop_id}: the shop's catalogue and facts, as the talk-to-order job's page data has it. The
+    demo page takes its own prices from here (FR-006)."""
+
+    def __init__(self, calls: LiveKitCalls) -> None:
+        self.calls = calls
+
+    async def __call__(self, scope, receive, send) -> None:
+        shop_id = scope.get("path_params", {}).get("shop_id", "")
+        try:
+            shop = _shop_choice(self.calls, shop_id)
+        except (ValueError, OSError) as exc:
+            logger.error(f"Shops not loaded: {exc}")
+            await _respond_json(scope, send, 500, {"error": "shops_unavailable", "message": "The shop could not be loaded"},
+                                _NO_CACHE)
+            return
+        if shop is None:
+            await _respond_json(scope, send, 404, {"error": "not_found", "message": "There is no such shop"}, _NO_CACHE)
+            return
+        await _respond_json(scope, send, 200, shop, _NO_CACHE)
+
+
 class JobsApi:
     """GET /api/livekit/jobs: every job's pre-call panel (contracts/page-data.md), with ``phones`` (id and name) for a
     job that can call a saved phone."""
@@ -996,6 +1070,9 @@ def register_livekit(app, calls: LiveKitCalls | None = None, restaurants_dir: Pa
     add("/livekit", LiveKitPageFile("index.html"), methods=["GET"], include_in_schema=False)
     add("/livekit/{name:path}", LiveKitPageFile(), methods=["GET"], include_in_schema=False)
     add("/api/livekit/jobs", JobsApi(calls), methods=["GET"], include_in_schema=False)
+    add("/shop/{shop_id}", ShopPage(calls), methods=["GET"], include_in_schema=False)
+    add("/shop-files/{name}", ShopFile(), methods=["GET"], include_in_schema=False)
+    add("/api/shop/{shop_id}", ShopApi(calls), methods=["GET"], include_in_schema=False)
     add("/api/livekit/join", JoinApi(calls), methods=["POST"], include_in_schema=False)
     add("/api/livekit/phone-call", PhoneCallApi(calls), methods=["POST"], include_in_schema=False)
     add("/api/livekit/phone-call/{call_id}", PhoneCallItemApi(calls), methods=["GET", "DELETE"],

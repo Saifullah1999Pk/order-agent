@@ -130,10 +130,14 @@ class PriceGuard:
         near = [t.lower() for t in tokens[max(0, number.start - 2):number.start] + tokens[number.end:number.end + 1]]
         return not any(t in _CURRENCY for t in near)  # "Rs 5" is a price, "two naans" a count
 
-    def __call__(self, sentence: str) -> str:
+    def unknown_amounts(self, sentence: str) -> list[str]:
+        """The numbers in the sentence that the file does not ground (none: the sentence may be said)."""
         tokens = [t.group(0) for t in _TOKEN.finditer(sentence)]
         about_minutes = bool(_MINUTES.search(sentence))
-        unknown = [n.text for n in _numbers(tokens) if not self._known(n, tokens, about_minutes)]
+        return [n.text for n in _numbers(tokens) if not self._known(n, tokens, about_minutes)]
+
+    def __call__(self, sentence: str) -> str:
+        unknown = self.unknown_amounts(sentence)
         if not unknown:
             return sentence
         logger.warning(f"Help line: dropped a sentence with an amount not in the restaurant file "

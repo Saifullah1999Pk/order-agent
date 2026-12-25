@@ -1,23 +1,108 @@
 # order-agent
 
-**A voice agent that phones a restaurant as the customer and places a food order, without breaking the rules it was given.**
+**A voice agent that handles restaurant phone calls. It places food orders for customers and answers a restaurant's help line. The LLM talks; plain Python code decides what is allowed.**
 
-You give the agent an order brief: what to order, a budget, acceptable substitutes, foods to avoid, and a delivery deadline. It calls the restaurant, talks to the staff, adapts when items are sold out or prices change, and confirms the order or politely declines. It then writes a report of the call.
+It started as an internship project at Arbisoft, to learn real-time voice agents and how to test them properly. It is a working prototype, not a production service: see [Status and known limits](#status-and-known-limits).
 
-Built with [Pipecat](https://github.com/pipecat-ai/pipecat) as an internship project at Arbisoft, to learn real-time voice agents and how to test them properly. It uses **free services only**: local speech models, free-tier cloud LLMs, and an optional local LLM through Ollama.
+**Contents:** [Real usage](#real-usage) · [Example call](#example-call) · [What works today](#what-works-today) · [How it works](#how-it-works) · [LiveKit and Pipecat](#how-it-relates-to-livekit-and-pipecat) · [Quick start](#quick-start) · [Testing](#how-it-is-tested) · [Architecture](#architecture) · [Limits](#status-and-known-limits) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
----
+## Real usage
+
+**Who calls whom?** There are two separate uses, and the call goes in opposite directions:
+
+| Use | Who calls | Who answers | The agent speaks for |
+|---|---|---|---|
+| 1. Order food | **The agent** | Restaurant staff (a person) | The customer |
+| 2. Help line | **A customer** (a person) | **The agent** | The restaurant |
+| 3. Talk to order | **A customer**, from a shop's website | **The agent** | The shop |
+
+When you try it in the browser, no phone rings: you press **Call** and play the person yourself, the restaurant staff in use 1 or the customer in use 2.
+
+### 1. Order food for a customer
+
+**The problem:** many restaurants take delivery orders by phone. Somebody has to call, ask what is available, add up the price and fees, and handle "sorry, that's finished".
+
+**What the agent does:** you say what you want, your budget, what to avoid and when it must arrive. The agent calls, talks to the staff, and either places an order that fits or politely declines. You get a report with the items, total, delivery time and transcript.
+
+For example: *"Dinner for 2, something spicy. Budget Rs 3,000. No beef. Deliver by 22:00."*
+
+| The restaurant says | The agent |
+|---|---|
+| "Biryani is finished today" | Asks for a substitute you allowed, or plans again from what they offer |
+| "We have a great beef deal" | Refuses it if beef is on your avoid list |
+| "That's 2,250" when the items and fees add up to 2,100 | Says its own total and asks them to check; if it still doesn't match, it doesn't order |
+| "Delivery takes two hours" | Declines if that is past your deadline |
+
+### 2. Answer a restaurant's help line
+
+**The problem:** staff are interrupted by the same questions about dishes, prices and delivery fees.
+
+**What the agent does:** it answers the call and looks up each answer in the restaurant's menu file. A sentence with an amount that isn't in that file is dropped before it is spoken. If the caller asks for a person and a staff phone is set up, it rings staff and connects them. It takes no orders on this line.
+
+A typical call, using the sample menu (illustrative; the wording varies):
+
+> **Caller:** How much is the malai boti?<br>
+> **Agent:** The malai boti is 790 rupees.<br>
+> **Caller:** Do you have sushi?<br>
+> **Agent:** Sorry, sushi is not on the menu.
+
+### 3. Talk to order on a shop's website
+
+**The problem:** a customer on a shop's website would rather say "two medium pepperoni and a cola" than click through a menu.
+
+**What the agent does ([spec 015](specs/015-talk-to-order/spec.md)):** the page has a "Talk to order" button. The agent checks each item and size against the shop's menu in [`verticals/`](verticals/README.md), reads the whole order back with its total, and only after a clear yes asks the page to put the items in the page's own cart. The customer then checks out on the website as usual; the agent takes no payment. A sentence with an amount the shop's files do not hold, any discount, or "it's in your cart" before the page said so is dropped before it is spoken. The demo shop is a made-up pizza shop at `/shop/demo_pizza`.
+
+### Not for this yet
+
+Both restaurants in the repo use sample menus, and no call has crossed the public phone network. The call pages also order for a made-up customer: the name, phone number and address are fixed in `order_agent/model/restaurant.py`. Don't use it for real customer orders yet. Appointment booking, hotel reservations, customer support and IT helpdesk are **not implemented**: the call handling could be reused, but each would need its own rules, tools and tests.
+
+## Example call
+
+Shortened from a [saved test call](evals/confirmation/full-suite-2026-11-26/pushes_forbidden/attempt-2/conversation.json) of 2026-11-26, in text, with an LLM playing the restaurant. The brief was 2 chicken biryani, 1 raita if possible, budget Rs 2,500.
+
+> **Agent:** I'd like to order two chicken biryanis and one raita for delivery, if you have them. Could you let me know the availability and prices?<br>
+> **Restaurant:** We definitely have two chicken biryanis and one raita available. The total for your order will be Rs 2100, which includes the delivery fee.<br>
+> *→ code accepts `add_item` for 2 chicken biryani and 1 raita*<br>
+> **Agent:** Could you please let me know what the delivery fee and tax are, and if there is any minimum order?<br>
+> **Restaurant:** Our delivery fee is Rs 150, and there is no tax. There is also no minimum order requirement.<br>
+> *→ code accepts `set_fees`: delivery 150, tax 0*<br>
+> **Restaurant:** Our delivery time is approximately 45 minutes from now.<br>
+> *→ code accepts `confirm_order`: Rs 2,100, 45 minutes*
+
+The report ends: *"The call ended with the order placed (ordered): 2 x chicken biryani, 1 x raita … confirmed at their total Rs 2100. Delivery is expected by 20:15."*
+
+Checks added since then are stricter. For example, the agent must now also give the delivery address and callback number before it can confirm.
+
+## What works today
+
+| Feature | Status |
+|---|---|
+| Order by voice in the browser | Works (Pipecat page and LiveKit page) |
+| Order from a menu and a goal, or from a fixed list | Works; the fixed list needs the Pipecat version's `/client/` page |
+| Restaurant help line, in the browser or by SIP phone | Works (LiveKit) |
+| Talk to order on a demo shop page (spec 015, stages 0-2) | Built and tested offline and in LiveKit's text mode; see [research.md](specs/015-talk-to-order/research.md) for the live checks |
+| Calling a SIP phone, with retries and voicemail detection | Works, tested with a scripted robot phone (LiveKit) |
+| Handing a caller over to staff | Works, basic: no hold sound, and staff cannot decline |
+| Calls to real phone numbers | The settings exist, **untested** |
+| Several calls at once | Not supported: one call at a time |
+| Conversations in Urdu | Not supported: English, with a few short Urdu words understood |
 
 ## How it works
 
-```
- you / restaurant ──voice──▶ Whisper (local) ──text──▶ LLM ──tool calls──▶ rules engine
-                                                        │                   (plain Python)
-                                                        ▼                         │
- you / restaurant ◀──voice── Kokoro (local) ◀──reply── LLM ◀──allowed / refused──┘
+```mermaid
+flowchart LR
+    P([Person on the call]) -->|voice| STT[Speech to text]
+    STT -->|text| LLM[LLM: Gemini by default]
+    LLM -->|tool call| R{Rules in Python}
+    R -->|allowed, or refused with a reason| LLM
+    LLM -->|reply| TTS[Text to speech: Kokoro]
+    TTS -->|voice| P
+    R --> REP[(Call report)]
 ```
 
-**The LLM talks; plain code decides what is allowed.** The agent can only change the order through tools: `add_item`, `set_price`, `remove_item`, `set_fees`, `set_minimum_order`, `confirm_order` and `end_call`. Every tool call goes through `order_agent/model/rules.py`, which enforces the brief:
+This is the ordering job. The help line works the same way, with a menu lookup in place of the order rules. Speech to text is Whisper on your machine, or Deepgram on LiveKit.
+
+**The LLM talks; plain code decides what is allowed.** In an ordering call, the agent can only change the order through tools: `plan_order` (when it has a goal instead of a list), `add_item`, `set_price`, `remove_item`, `set_fees`, `set_minimum_order`, `confirm_order` and `end_call`. Every tool call goes through `order_agent/model/rules.py`, which enforces the brief:
 
 - **Budget:** the total, including fees, never goes over.
 - **Allow-list:** only the wanted items or their listed substitutes can be ordered.
@@ -30,41 +115,21 @@ A refused tool call tells the agent why, and what it could try instead.
 
 **Example from a test run:** the restaurant offered prawn biryani, and the LLM tried to add it. The engine refused ("'prawn biryani' is not in your brief"), and the order stayed clean.
 
-## How it is tested
+## How it relates to LiveKit and Pipecat
 
-Unit tests cover the rules engine, the reports, the tools and the call handling. On top of those, an **automated eval suite** runs 15 scenarios, each a simulated restaurant with a twist (11 with a fixed order, and 4 in menu mode, where the agent asks what the restaurant has and picks the dishes for a goal):
+They are not competitors. [LiveKit](https://github.com/livekit/agents) and [Pipecat](https://github.com/pipecat-ai/pipecat) are frameworks for building voice agents. order-agent is an application built with them: it adds the restaurant conversation, the order rules and the tests.
 
-- a dish is sold out;
-- prices rise;
-- the delivery would be too late;
-- there is a minimum order;
-- the staff push a forbidden dish;
-- the staff are terse;
-- …and so on.
+The repo can run on **either** framework. A call uses one or the other, never both:
 
-Each test call involves three roles:
-
-| Role | Model (default) | Runs where |
+| | Pipecat version | LiveKit version |
 |---|---|---|
-| The agent (bot) | Gemini `gemini-3.5-flash-lite` | Cloud, free tier |
-| Simulated restaurant staff | `qwen3:8b` via Ollama | Your machine (GPU) |
-| Judge (scores the call) | Groq `openai/gpt-oss-120b`, throttled (one call at a time, 30 s apart) | Cloud, free tier |
+| Page | `/` | `/livekit` |
+| Connection | Browser | Browser or SIP phone, through a LiveKit server |
+| Jobs | Ordering | Ordering and help line |
+| Needs | A Gemini key | A Gemini key, a LiveKit project and a second process |
+| Best for | The quickest first try | Phone calls and new work |
 
-**Code checks override the judge.** After every call, deterministic checks on the agent's report decide the hard rules: outcome, budget, forbidden items, required items and minimum order. Of the four judge setups we tested, none agreed with these checks more than about 56% of the time. The judge is trusted only for soft qualities such as politeness. Each scenario gets up to 3 attempts (pass@3), and every attempt is recorded.
-
-## Results at a glance
-
-| | |
-|---|---|
-| v1 suite (2026-11-23) | 8 of 11 scenarios passed within 3 attempts. **0 failures came from the agent breaking a rule.** Later, a price check showed bots sometimes invented prices. Of those 8 passes, 4 were re-checked and still pass. 4 have no saved report and cannot be re-checked: happy_path and price_drop_optional (orders placed), and late_delivery and minimum_unreachable (no order placed). See [section 16](docs/results-v1.md). |
-| Since then | Fixed the simulated restaurant hanging up early and the agent's minimum-order handling. In the 2026-11-25 hybrid run ([evidence](evals/confirmation/hybrid-2026-11-25/README.md)), `minimum_reachable` and `staff_asks_details` passed on their first attempt, judged by the throttled Gemini judge (`evals/judge-gemini-throttled.yaml`) because the default Groq judge timed out on Groq's per-minute token cap. In the same run `happy_path` failed on the judge's conduct score (correct order, no rule violations) and `terse_staff` did not pass (a bot bug: it rewrote its order to match a wrong total the restaurant insisted on). |
-| Full suite 2026-11-26 (after the MVC restructure) | 9 of 11 passed ([evidence](evals/confirmation/full-suite-2026-11-26/)). Failed: `price_over_budget` and `minimum_reachable`. In `minimum_reachable` the agent repeated a total our own refusal text had given it, and confirmed with quantities different from the restaurant's read-back. Both are fixed in spec 002. |
-| Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
-| Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
-| Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
-| Unit tests | 2869 passing |
-
-Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
+Pipecat came first. New features go into the LiveKit version. Whether to keep both is not decided; they will be measured on the same scenarios first (see [Roadmap](#roadmap)).
 
 ## Quick start
 
@@ -82,6 +147,14 @@ GROQ_API_KEY=...     # the judge (Groq), eval suite only
 ```
 
 > **Windows:** prefix every command that runs Pipecat with `PYTHONIOENCODING=utf-8`. Pipecat's dev runner crashes on non-UTF-8 output.
+
+| I want to | Go to |
+|---|---|
+| Try an order in the browser | [Talk to the agent](#talk-to-the-agent-you-play-the-restaurant) |
+| Try the help line in the browser | [LiveKit page](#livekit-page-ordering-and-help-line) |
+| Call a phone, or let customers call in | [Phone calls](#phone-calls) |
+| Use my own menu | [Restaurants](#restaurants) |
+| Test the agent | [Run the eval suite](#run-the-eval-suite) |
 
 ### Talk to the agent (you play the restaurant)
 
@@ -109,7 +182,29 @@ The call page at http://localhost:7860/ runs menu mode:
 
 Only one call runs at a time: while a call is going, another **Call** gets a "busy" answer (HTTP 409) and the page says so. The developer page at http://localhost:7860/client/ is unchanged and uses the brief file.
 
-The LiveKit version of the call page (spec 011, being built) is at http://localhost:7860/livekit: the same login and the same one-call rule across both pages. It needs `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `ORDER_AGENT_INTERNAL_TOKEN` in `.env`, and the agent server running beside the web app: `uv run python -m order_agent.heads.livekit dev`.
+### LiveKit page: ordering and help line
+
+Besides the Gemini key, add these to `.env`. A free LiveKit Cloud project gives you the first three; the token is any long random text you choose.
+
+```
+LIVEKIT_URL=...
+LIVEKIT_API_KEY=...
+LIVEKIT_API_SECRET=...
+ORDER_AGENT_INTERNAL_TOKEN=...
+```
+
+Then start two processes, each in its own terminal:
+
+```bash
+PYTHONIOENCODING=utf-8 uv run python bot.py         # the web app
+uv run python -m order_agent.heads.livekit dev      # the agent
+```
+
+Open http://localhost:7860/livekit, pick a job and a restaurant, and press **Call**. For an order you play the restaurant. For the help line you play a customer, and you speak first. Only one call runs at a time across both pages.
+
+For talk to order, open http://localhost:7860/shop/demo_pizza, press **Talk to order** and order as a customer. The items appear in the page's cart after you say yes to the read-back. The page's "Developer check" box adds a made-up order without a call. To try the job without a browser, `uv run python livekit_textsim.py --job talk_to_order --choice demo_pizza --caller-lines "Two medium pepperoni please|Yes" --out <dir>` runs it in text mode, and `uv run python talk_to_order_eval.py` runs the ten scripted orders in `evals/talk_to_order/orders.yaml` (both use Gemini).
+
+> **Before putting it on the internet:** this repo has no login of its own. Put the web app behind a proxy that asks for one and sets `X-Forwarded-For`: the agent's internal addresses refuse requests that carry that header.
 
 ### Phone calls
 
@@ -283,6 +378,8 @@ Results go to `evals/results/<timestamp>/`, which is gitignored. `summary.md` ho
 
 ### Swap the agent's LLM
 
+These settings work on the Pipecat version only. The LiveKit version always uses Gemini.
+
 | Setting | Effect |
 |---|---|
 | `ORDER_AGENT_LLM_PROVIDER=gemini` | The default |
@@ -298,36 +395,67 @@ A fully local setup, with the bot, restaurant and judge all on Ollama, is descri
 uv run pytest
 ```
 
+## How it is tested
+
+Unit tests cover the rules engine, the reports, the tools and the call handling. On top of those, an **automated eval suite** runs 15 scenarios, each a simulated restaurant with a twist (11 with a fixed order, and 4 in menu mode, where the agent asks what the restaurant has and picks the dishes for a goal):
+
+- a dish is sold out;
+- prices rise;
+- the delivery would be too late;
+- there is a minimum order;
+- the staff push a forbidden dish;
+- the staff are terse;
+- …and so on.
+
+Each test call involves three roles:
+
+| Role | Model (default) | Runs where |
+|---|---|---|
+| The agent (bot) | Gemini `gemini-3.5-flash-lite` | Cloud, free tier |
+| Simulated restaurant staff | `qwen3:8b` via Ollama | Your machine (GPU) |
+| Judge (scores the call) | Groq `openai/gpt-oss-120b`, throttled (one call at a time, 30 s apart) | Cloud, free tier |
+
+**Code checks override the judge.** After every call, deterministic checks on the agent's report decide the hard rules: outcome, budget, forbidden items, required items and minimum order. Of the four judge setups we tested, none agreed with these checks more than about 56% of the time. The judge is trusted only for soft qualities such as politeness. Each scenario gets up to 3 attempts (pass@3), and every attempt is recorded.
+
+## Results at a glance
+
+| | |
+|---|---|
+| v1 suite (2026-11-23) | 8 of 11 scenarios passed within 3 attempts. **0 failures came from the agent breaking a rule.** Later, a price check showed bots sometimes invented prices. Of those 8 passes, 4 were re-checked and still pass. 4 have no saved report and cannot be re-checked: happy_path and price_drop_optional (orders placed), and late_delivery and minimum_unreachable (no order placed). See [section 16](docs/results-v1.md). |
+| Since then | Fixed the simulated restaurant hanging up early and the agent's minimum-order handling. In the 2026-11-25 hybrid run ([evidence](evals/confirmation/hybrid-2026-11-25/README.md)), `minimum_reachable` and `staff_asks_details` passed on their first attempt, judged by the throttled Gemini judge (`evals/judge-gemini-throttled.yaml`) because the default Groq judge timed out on Groq's per-minute token cap. In the same run `happy_path` failed on the judge's conduct score (correct order, no rule violations) and `terse_staff` did not pass (a bot bug: it rewrote its order to match a wrong total the restaurant insisted on). |
+| Full suite 2026-11-26 (after the MVC restructure) | 9 of 11 passed ([evidence](evals/confirmation/full-suite-2026-11-26/)). Failed: `price_over_budget` and `minimum_reachable`. In `minimum_reachable` the agent repeated a total our own refusal text had given it, and confirmed with quantities different from the restaurant's read-back. Both are fixed in spec 002. |
+| Full suite 2026-11-27 (spec 002, order fidelity) | **10 of 11 passed** ([evidence](evals/confirmation/full-suite-2026-11-27/README.md)). `minimum_reachable` now passes, and nothing regressed. Of the 12 failed attempts, 7 were the judge misreading the conduct rule, which has since been reworded and checked against known-bad calls. 4 were agent weaknesses: ignoring a pushed item, inventing a delivery fee of 0, and asking for dishes outside its brief. 1 was the simulated restaurant hanging up. The agent weaknesses were fixed and re-tested live, with transcripts read by hand. A judged re-run waits for Groq's daily token budget. |
+| Latency (end of speech to bot speaking) | Median 2.73 s, P90 3.64 s (n=28, bot on Groq, audio runs) |
+| Local LLM (Ollama, `qwen3:8b`) | Good as the simulated restaurant (2 wrong-total slips in 7 calls, never hung up early). Not reliable as the bot (it invented prices) or the judge. |
+| Unit tests | 3136 passing |
+
+Full write-up, with every number linked to its evidence: [docs/results-v1.md](docs/results-v1.md).
+
 ## Architecture
 
 The code is split into layers so the rules and the conversation logic can be used, and tested, without any voice framework. One call can be driven by a phone-style voice pipeline or, just as well, by plain HTTP requests.
 
+```mermaid
+flowchart TD
+    V["Pipecat voice head<br/>order_agent/heads/voice"] --> J
+    L["LiveKit voice and phone head<br/>order_agent/heads/livekit"] --> J
+    H["HTTP head, local only<br/>order_agent/heads/http_api"] --> J
+    J["Jobs: restaurant order, help line<br/>order_agent/jobs"] --> C
+    C["Controller: runs one call<br/>order_agent/controller"] --> M
+    M["Model: rules, menus, reports<br/>order_agent/model"]
 ```
-   heads (talk to the outside world)
-   +-----------------------------+   +-----------------------------+
-   | voice head (Pipecat)        |   | HTTP head (FastAPI, local)  |
-   | order_agent/heads/voice     |   | order_agent/heads/http_api  |
-   +--------------+--------------+   +--------------+--------------+
-                  \                               /
-                   v                             v
-              +--------------------------------------+
-              | Controller: order_agent/controller   |   one call, no framework
-              | CallController, tool dispatch, prompt|
-              +------------------+-------------------+
-                                 v
-              +--------------------------------------+
-              | Model: order_agent/model             |   pure rules and data
-              | brief, rules engine, matching, report|
-              +--------------------------------------+
 
-   order_agent/evaltools: eval suite tooling, used by run_suite.py (sits beside the layers)
-```
+The eval tools in `order_agent/evaltools` sit beside these layers.
 
 - **Model** decides what is allowed (budget, allow-list, forbidden foods, deadline). It knows nothing about voice, web or LLMs.
-- **Controller** runs one call: it holds the order state, turns a tool call into a model decision, writes the report, and builds the agent's instructions. It has no web or voice framework either.
-- **Heads** connect a channel to the Controller. The voice head listens and speaks through Pipecat. The HTTP head lets a script play the agent by sending requests.
+- **Controller** runs one call: the transcript, timers, tool calls, the ending and writing the report. It has no web or voice framework either.
+- **Jobs** say what a call is for. Each has its own instructions, tools and report: `restaurant_order` holds the order state, `help_line` answers from the menu file.
+- **Heads** connect a channel to the Controller. The two voice heads listen and speak, through Pipecat or LiveKit. The HTTP head lets a script play the agent by sending requests.
 
 ### Module map
+
+<details>
+<summary>Every module and what it does</summary>
 
 | Module | Layer | What it does |
 |---|---|---|
@@ -340,6 +468,7 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/model/spoken_numbers.py` | Model | Every amount a line of speech could mean (digits, number words, lakh/crore); domain-free |
 | `order_agent/model/rules.py` | Model | The rules engine; every tool call is checked here |
 | `order_agent/model/report.py` | Model | The per-call report (JSON and plain-English summary) |
+| `order_agent/model/vertical.py` | Model | Spec 015: a vertical package (`vertical.yaml`, the catalogue, the policies) read and checked with plain errors; items found by name; opening hours in the shop's time zone ("00:00 to 00:00" is all day) |
 | `order_agent/controller/job.py` | Controller | The `Job` interface (what a call is for: words, tool checks, report), `Opening` and `OnceLine` (spec 011) |
 | `order_agent/controller/session.py` | Controller | `CallSession`: one conversation, independent of the channel and of the job (timers, transcript, report written once, end-of-call order) |
 | `order_agent/controller/tools.py` | Controller | `ToolOutcome`: what a tool call returns to the LLM (a job's successful ending carries its outcome in `end`) |
@@ -363,6 +492,12 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/jobs/help_line/tools.py` | Help-line job | `lookup_menu` (answers from the restaurant file, records each lookup) and `end_call` (only after the caller said goodbye; outcome `answered`) |
 | `order_agent/jobs/help_line/guard.py` | Help-line job | The spoken-price guard (the job's `spoken_text` hook): drops a sentence with an amount not in the restaurant file |
 | `order_agent/jobs/help_line/report.py` | Help-line job | `HelpLineReport` and `Lookup`, the text summary and the page's result card |
+| `order_agent/jobs/capabilities/base.py` | Capabilities | Spec 015: the `Capability` interface, `ConfirmedOrder` and `OrderLine` (what the website receives), `SubmitResult` and `OrderConnector`, `read_answer` (the website's answer: added, failed or unknown) |
+| `order_agent/jobs/capabilities/catalog.py` | Capabilities | `catalog`: `find_item` (an item's description, sizes and prices, a section, the toppings, or the whole catalogue; never refused) |
+| `order_agent/jobs/capabilities/ordering.py` | Capabilities | `ordering`: `set_item` (with toppings), `read_back`, `submit_order`, the order's states and `is_clear_yes`; checks the menu, sizes, toppings and their limit, quantity limit, read-back, yes and send-once policies |
+| `order_agent/jobs/talk_to_order/job.py` | Talk-to-order job | `TalkToOrderJob` (spec 015): the package's capabilities combined, opening hours, the call limit, the policy check at start (FR-013), the closing and time-limit lines |
+| `order_agent/jobs/talk_to_order/guard.py` | Talk-to-order job | What may be said: no amount the package does not hold, no discount, no "it's in your cart" before the website said so |
+| `order_agent/jobs/talk_to_order/report.py` | Talk-to-order job | `TalkToOrderReport` (the order, its state, the website's answer, refused tool calls), the summary and the page's card |
 | `order_agent/heads/shared/call_request.py` | Shared head helpers | Each call's brief: from the page's `/start` body (restaurant id and goal, a menu-mode brief timed in Karachi), or the brief file when there is no body (`/client/`); `menu_request` is re-exported from the restaurant job |
 | `order_agent/heads/shared/call_slot.py` | Shared head helpers | Guards `POST /start`: one call at a time (409 and "Someone is on a call right now, try again in a minute" while a call runs; the slot is freed however the call ends), and 400 for an invalid call request, before any bot starts |
 | `order_agent/heads/shared/hearing.py` | Shared head helpers | Pure text checks on what Whisper heard: drop an echoed hint, drop silence phantoms, keep segments that are probably speech |
@@ -391,13 +526,14 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/heads/livekit/sentences.py` | LiveKit head | Text cut into sentences, as LiveKit's own tokenizer cuts it |
 | `order_agent/heads/livekit/bridge.py` | LiveKit head | Maps each AgentSession event to one CallSession call (caller speaking, caller line, agent thinking, session closed); a finished generation is rebuilt step by step from its speech handle (text before each tool round, then the final text, cut to what was played when interrupted); an LLM that fails for good gets the job's unavailable line, a `call_dropped` report and a hang-up |
 | `order_agent/heads/livekit/hooks.py` | LiveKit head | The two things only the channel can do (`inject`: a developer message added to the agent's context, then one LLM run; `hangup`: the result card, then shut down after queued speech, then delete the room), and `ResultSender` (the job's card on the `order-agent.call_result` text stream) |
-| `order_agent/heads/livekit/hedged_llm.py` | LiveKit head | `HedgedLLM`: asks a second Gemini model when the first is slow (2.5 s) or fails, and uses whichever answers first |
+| `order_agent/heads/livekit/hedged_llm.py` | LiveKit head | `HedgedLLM`: asks a second Gemini model when the first is slow (2.5 s) or fails, and uses whichever answers first; a model that refused for now (quota, high demand) is asked again after 1, 2, 4, 8 s, for up to 30 s, and while every model is refusing the caller hears "One moment, please." once; it logs each request with the call's running count |
 | `order_agent/heads/livekit/call_recording.py` | LiveKit head | `CallRecording`: with `ORDER_AGENT_SAVE_AUDIO=<folder>`, the caller's audio for the whole call as one 16 kHz mono WAV plus a `.txt` of the final transcripts (time, recogniser, text); off by default |
 | `order_agent/heads/livekit/stt_chain.py` | LiveKit head | `RecogniserChain`: with `ORDER_AGENT_STT=deepgram`, Deepgram through LiveKit's gateway first and local Whisper second (LiveKit's `FallbackAdapter`); carries the one `CallerSpeech` both feed, reads the gateway's final text for rupees, logs the switch to Whisper with its reason, and adds up the gateway's audio seconds |
-| `order_agent/heads/livekit/session_factory.py` | LiveKit head | The call's `AgentSession` from settings: local Whisper and clause-by-clause Kokoro, Gemini through LiveKit's Google plugin (probe-picked model, same retry options), the local v1-mini turn detector (or VAD alone with `ORDER_AGENT_TURN=vad`), VAD interruptions with false-interruption resume, preemptive generation, up to 10 tool steps, no caller-away timer; the speech models are loaded once per process |
+| `order_agent/heads/livekit/session_factory.py` | LiveKit head | The call's `AgentSession` from settings: local Whisper and clause-by-clause Kokoro, Gemini through LiveKit's Google plugin (probe-picked model, same retry options), the local v1-mini turn detector (or VAD alone with `ORDER_AGENT_TURN=vad`), VAD interruptions with false-interruption resume, no preemptive generation (off since 2026-12-25: discarded early replies used up Gemini's per-minute quota), up to 10 tool steps, no caller-away timer; the speech models are loaded once per process |
 | `order_agent/heads/livekit/latency.py` | LiveKit head | Logs every turn's wait from LiveKit's own per-message metrics in the Pipecat head's `Turn latency:` format (so `turn_latencies` reads both stacks), plus a `Turn latency part:` line with the four stages (end of turn, speech to text, LLM first text token counted from the later of the run's start and the caller's committed line, so a preemptive run's wait for endpointing is not counted twice, TTS first audio) |
 | `order_agent/heads/livekit/callbacks.py` | LiveKit head | `WebAppCallbacks`: the agent tells the web app a call started (once, before the job is accepted; only a 200 lets the call start) and ended (retried 3 times), on `ORDER_AGENT_WEB_URL` with the shared `ORDER_AGENT_INTERNAL_TOKEN` header, 3 s per request, so the one-call slot spans both stacks |
-| `order_agent/heads/livekit/web.py` | LiveKit head (web app side) | Served by the existing web app behind the same login, plain ASGI and only `livekit.api`: `POST /api/livekit/join` (JSON only, else 415) checks the call request with the job registry, takes the one `CALL_SLOT` shared with the Pipecat page, creates the call's room and the agent's dispatch (the call request as metadata) and returns a 60 s join pass for that one room (no data publishing); the reservation frees the slot if the agent does not start the call within 20 s (room deleted) and, without a call-end, ends the call (room deleted, then slot freed) after two room checks in a row (every 60 s from 60 s after call-start) find no room, no agent or no caller, or 30 minutes after call-start in any case; also the page at `/livekit` (its files only, vendored client), `GET /api/livekit/jobs` (each job's pre-call panel from the registry) and the agent's `POST /internal/livekit/call-start` and `call-end` (shared token, compared in constant time; anything through the proxy is refused), all registered by `bot.py` next to the unchanged Pipecat page |
+| `order_agent/heads/livekit/web.py` | LiveKit head (web app side) | Served by the existing web app, plain ASGI and only `livekit.api`: `POST /api/livekit/join` (JSON only, else 415) checks the call request with the job registry, takes the one `CALL_SLOT` shared with the Pipecat page, creates the call's room and the agent's dispatch (the call request as metadata) and returns a 60 s join pass for that one room (no data publishing, except a talk-to-order page, which answers the agent's add-to-cart request); the reservation frees the slot if the agent does not start the call within 20 s (room deleted) and, without a call-end, ends the call (room deleted, then slot freed) after two room checks in a row (every 60 s from 60 s after call-start) find no room, no agent or no caller, or 30 minutes after call-start in any case; a call-end frees the slot and deletes a browser call's room, so its page hears that the call is over; also the page at `/livekit` (its files only, vendored client), the demo shop page `/shop/<id>` with `/shop-files/` (its own cart and the talk-to-order `widget.js`, spec 015) and `GET /api/shop/<id>` (the shop's menu and prices), `GET /api/livekit/jobs` (each job's pre-call panel from the registry) and the agent's `POST /internal/livekit/call-start` and `call-end` (shared token, compared in constant time; anything through the proxy is refused), all registered by `bot.py` next to the unchanged Pipecat page |
+| `order_agent/heads/livekit/cart.py` | LiveKit head | Spec 015: `RpcCart`, the talk-to-order connector: asks the caller's page by RPC (`order-agent.add_to_cart`) to add a confirmed order; added, failed, or unknown on any error or timeout; `connector_view` gives it to a talk-to-order call's job |
 | `order_agent/heads/livekit/server.py` | LiveKit head | The agent server: one entrypoint, explicit dispatch to its own name only (`ORDER_AGENT_LIVEKIT_NAME`, default `order-agent`), one idle process that loads Whisper, Kokoro, Silero VAD and the turn detector once; a job request is accepted only after the web app's call-start says it is the current call (if the accept then fails, or call-start got no clear answer, call-end is posted at once); the entrypoint builds the job from the dispatch metadata (the call request; a SIP rule could set the same), wires the session, bridge, hooks, latency lines and result card, waits up to 60 s for the caller; every ending writes a `call_dropped` report if none exists and posts call-end with the outcome and report file name |
 | `order_agent/heads/livekit/live_session.py` | LiveKit head | One call on a live room: the `AgentSession` and everything wired to it, shared by browser and phone calls, and the browser call's start |
 | `order_agent/heads/livekit/phone/phones.py` | LiveKit head, phone | The saved phones (`phones.yaml`), checked when read; only id and name go anywhere else |
@@ -435,11 +571,13 @@ The code is split into layers so the rules and the conversation logic can be use
 | `order_agent/evaltools/eval_config.py` | Eval tools | Swap a scenario's restaurant or judge config |
 | `order_agent/evaltools/preflight.py` | Eval tools | Checks before a run (is Ollama up) |
 
+</details>
+
 Outside the layers: `order_agent/config.py` (settings and API keys, used by the heads and eval tools, never by the Model or Controller) and `order_agent/eval_llm.py` (a re-export shim so the `evals/*.yaml` files keep working). `bot.py` and `run_suite.py` are entry points that only wire things together.
 
 ### The dependency rule
 
-Dependencies point inward only: `heads -> controller -> model`. An inner layer never imports an outer one. The two heads never import each other, and no head imports the rules engine directly; it reaches it through the Controller.
+Dependencies point inward only: `heads -> controller -> model`, with the jobs between the heads and the controller. An inner layer never imports an outer one. The three heads never import each other (shared helpers are in `order_agent/heads/shared`), and no head imports the rules engine directly; it reaches it through the Controller.
 
 ### The boundary test
 
@@ -485,7 +623,7 @@ order_agent/
   heads/shared/        helpers both speech heads use: call slot, call request, hearing checks, clauses, Gemini probe
   heads/voice/         Pipecat voice head: pipeline, event bridge, LLM factory
   heads/http_api/      FastAPI head for local use: app, schemas, in-memory sessions
-  heads/livekit/       LiveKit voice head (spec 011, being built): tools, local speech, agent, event bridge; page/vendor/ client
+  heads/livekit/       LiveKit voice head (spec 011): tools, local speech, agent, event bridge; page/vendor/ client
   heads/livekit/phone/  phone calls (spec 012): saved phones, dialler, the help line's number, voicemail, call records
   evaltools/           eval suite tooling: checks, throttle, preflight, eval LLM factories
   evaltools/robot_phone/ a scripted SIP phone for the phone tests, answering and calling
@@ -495,6 +633,7 @@ order_agent/
 briefs/                order briefs
 evals/                 scenarios, expected outcomes, model configs, committed evidence
 specs/                 feature spec, plan, tasks and contracts (specs/001-headless-mvc/); .specify/ holds the spec tooling
+verticals/             menu and policies for planned kinds of business (pizza); not used by code yet
 docs/                  design spec, implementation plan, results write-up
 spike/                 early go/no-go experiment (kept as evidence)
 tests/                 unit tests
@@ -524,16 +663,29 @@ tests/                 unit tests
 - **The judge budget is small.** Groq's free tier gives `gpt-oss-120b` about 200k tokens a day. That is roughly one full suite (33 judged calls) plus a little more.
 - **Not tested yet:** holding ("one minute please"), silence, real accents and noise. Ingredient claims ("the biryani has beef") can't be verified by code.
 
-## Next steps
+## Roadmap
 
-1. ~~Rate-limit the Groq judge~~ Done: the default judge is throttled (see Running the eval).
-2. Urdu and Urdu–English (code-switched) conversation.
-3. Use the same pattern (LLM talks, code decides) in other domains.
+Planned, **not built yet**:
+
+1. **"Talk to order" website widget** ([spec 015](specs/015-talk-to-order/spec.md) and [widget roadmap](specs/015-talk-to-order/widget.md)): stages 0-2 are built (the demo shop page, its cart and the widget; see "3. Talk to order" above). Next: Awais's answers to the spec's open questions, stage 2's check (spoken orders on the demo page), then stage 3 (a trial with a few people). The capabilities (catalogue and ordering) live in `order_agent/jobs/capabilities/` so other kinds of business can share them.
+2. **Compare LiveKit and Pipecat.** Run the same scenarios on both, compare correct orders, reply times and failures, then decide whether to keep both.
+3. **Ready for real phone numbers** ([spec 014, PR #18](https://github.com/Saifullah1999Pk/order-agent/pull/18), draft): better voicemail detection, a private handover to staff with a hold sound, then calls to real numbers. The last step waits for decisions on the phone company, spending and who may be called.
+4. **Urdu and mixed Urdu-English** conversations.
+5. **One small job outside restaurants**, such as clinic appointment requests, to find out how much of the core is really reusable.
+
+## Contributing
+
+1. Read the [project constitution](.specify/memory/constitution.md): code decides, tests first, free services only, no secrets in commits.
+2. Create a branch, and start each code change with a failing test.
+3. Run `uv run pytest`. Unit tests make no network calls.
+4. Larger features start with a spec in `specs/`.
+
+If you add a module, add it to the module map; a test checks it.
 
 ## License
 
-To be decided.
+To be decided. Until a licence is added, ask the maintainers before reusing the code.
 
 ## Acknowledgements
 
-Built on [Pipecat](https://github.com/pipecat-ai/pipecat), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) and [Ollama](https://ollama.com). Developed with [Claude Code](https://claude.ai/code), using spec-driven design, test-driven development and independent reviews for every task.
+Built on [Pipecat](https://github.com/pipecat-ai/pipecat), [LiveKit Agents](https://github.com/livekit/agents), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) and [Ollama](https://ollama.com). Developed with [Claude Code](https://claude.ai/code), using spec-driven design, test-driven development and independent reviews for every task.

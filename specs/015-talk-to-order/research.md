@@ -1,0 +1,130 @@
+# Research: Talk to Order
+
+## R1. How the page answers the agent
+
+**Decision**: LiveKit RPC. The agent calls `perform_rpc(destination_identity=<caller>, method="order-agent.add_to_cart",
+payload=<order JSON>, response_timeout=10)`; the widget registers the method with `room.localParticipant.registerRpcMethod`
+and returns `{"status": "added"}` or `{"status": "failed", "reason": ...}`.
+
+**Why**: it is one request and one answer, with a timeout, in both installed libraries (`livekit.rtc` with
+`livekit-agents` 1.9.1: `LocalParticipant.perform_rpc`; the vendored `livekit-client` 2.26.3: `registerRpcMethod`). An
+error, a timeout or a page that has left raises `RpcError` on the agent's side, which is `unknown` (FR-015).
+
+**Alternatives**: the page posts its answer to the web app, which passes it on to the agent (two processes and a new
+internal route for one answer); a data message with our own request ids and timer (RPC already is that).
+
+## R2. The page's permission to answer
+
+The join pass gives callers `can_publish_data=False` today, and an RPC answer is a data packet. **Decision**: the
+pass for `talk_to_order` allows data; every other job's pass stays as it is. The agent acts only on the answer to its
+own pending request; other data from the page is ignored.
+
+## R3. A clear yes
+
+**Decision**: a caller line after the read-back is a yes when its first clause is a yes word or phrase ("yes", "yeah",
+"yep", "sure", "okay", "go ahead", "please do", "that's right", "correct", "add it"), with no "no", "not", "wait",
+"but", "change", "remove" or "add" (another item) in the line, and no question. Anything else is not a yes, and the
+agent asks again. Rules in code, tested on the spec's examples; the LLM cannot send without one.
+
+## R4. The call limit
+
+There is no call-length timer today. **Decision**: an optional job member `max_call_secs`, read by the session, which
+starts one timer when the channel opens (as the opening timer). At the limit the job's wrap-up line is said and the
+call ends as `time_limit`; an order without a yes is not sent.
+
+## Independent review (2026-12-25, on 414cf7f)
+
+1 critical and 5 important findings, each fixed test-first (the test seen failing on the old code):
+
+| Found | Now |
+| --- | --- |
+| The time-limit line said "…is in your cart…", which the job's own cart guard dropped, so the line never ended the call | a line with nothing the guard drops; a test runs both lines through the session's speech filter |
+| The cart guard dropped true sentences ("Nothing was added to your cart", "I'll put it in your cart once you say yes"), and "free from nuts" counted as a discount | a negation or something still to happen is not a claim; discounts are offers ("a free cola", "on the house", "half price", "complimentary") |
+| `is_clear_yes` took "yes, with a coke", "ok let me check", "please"; refused "yes go ahead and add it", "of course" | hold, question, number and addition words are not a yes; "go ahead and", "add the order" and "of course" are; a yes that names an item or size of the catalogue changes the order (`heard_as_yes`) |
+| After `failed`, any later words re-marked the old read-back as heard: a yes resent it with no new read-back | `failed` clears the read-back: a new `read_back` and yes are needed (same id for the same order) |
+| A hang-up or time limit while sending reported "not sent" | the report says `unknown`: the call ended before the website answered (FR-018) |
+| Allowing the page to send data also let it type to the agent (`lk.chat`) | the session takes no typed input (`text_input=False`) |
+
+Also: the call-limit timer is cancelled by `drop` and `_end_call` even when the report cannot be written; every package
+is checked when the agent starts (a broken one stops it, FR-009, FR-013, FR-016), not only per call; the RPC's own
+bound is 30 s, so the package's `cart_answer_seconds` decides.
+
+Left as they are: the read-back counts as heard in full once its words have all been said since `read_back`, also
+over two turns; the shop page's own cart rules (a repeated order id, its own prices) have no JavaScript test; the
+call-limit tests use short real timers.
+
+## T011: ten scripted text orders (2026-12-25, Gemini free tier, on 4ec124e)
+
+`uv run python talk_to_order_eval.py`: the orders of `evals/talk_to_order/orders.yaml` through the job on LiveKit in
+text mode, each scored by code from what reached the cart.
+
+- **Run 1** sent the orders back to back. Gemini's free tier (15 requests a minute) refused orders 3 to 5, which
+  the script counted as wrong carts; it was stopped after order 6 (orders 1, 2 and 6 right). Since then orders are
+  60 s apart (`--pause`), and a call that ends on the job's unavailable line is reported as not measured.
+- **Run 2: 9 of 10 right, none not measured** (SC-001 asks for at least 9). All nine had the right items, sizes and
+  quantities, read back with the right total; the order without a yes sent nothing (SC-002), and nothing was sent
+  twice.
+- **The one miss (order 3, "size asked for")** was a safe miss. After "Medium. That's everything." the agent offered
+  a drink or side, as the package's guidance allows once. The script's next line, "Yes.", meant for the read-back,
+  answered that offer instead, so the read-back came after the script had run out of lines and nothing was sent:
+  a yes counts only after the read-back. A fixed script cannot react to an offer; the order file is left as it is.
+  **Question for Awais:** should the agent still offer a side or drink once the customer has said that is
+  everything?
+
+## T012 (first part): a spoken order on the deployed page (2026-12-25, on 775a97e)
+
+Headless Chrome opened `/shop/demo_pizza` through an SSH tunnel to the server's web app (localhost may use the
+microphone), with a recording of Windows' built-in voice as its microphone: "I would like one large margherita
+pizza, please. That's everything." ... "Yes, please." ... "No, thank you. Bye."
+
+- Deepgram heard every line; the agent read back "1 large Margherita: 1700 rupees, plus 150 rupees delivery",
+  the yes was taken, the page's cart got 1 large Margherita (1,700 PKR), and the agent said it was added, then
+  goodbye. Call outcome `ordered`.
+- Reply times 3.40 s and 3.13 s (end of turn 0.58, recognition 0.3, LLM first token 0.8-0.9, voice first audio
+  0.85-0.92): just over SC-003's 3 s.
+- **Found:** after the goodbye the widget kept saying "Listening". The call-end freed the slot, but a browser
+  call's room was never deleted, and LiveKit keeps a room while the caller is in it, so the page never heard that
+  the call was over (the `/livekit` page waits for the same event). Fixed in 7fff6ab: a call-end deletes a browser
+  call's room. After the call the panel's End call becomes Close, so the cart is not left covered.
+- **After deploying 5a759c3 (with the fix):** a second recorded order, "Two medium chicken tikka pizzas and one
+  cola, please. That's all." ... "Yes, that's right." ... "No thanks, goodbye.": read back as 3050 rupees plus
+  delivery, the cart got 2 medium Chicken Tikka (2,900 PKR) and 1 Cola (150 PKR), and the widget showed "Added to
+  the cart." when the call ended (68 s); Close hid the panel. Replies 4.97 s (the read-back, after the menu
+  look-ups), 2.64 s and 1.81 s.
+- Still to do: spoken orders by people (the stage 2 check counts 10, with typical replies of 3 s or less).
+
+## T012: Saif's first spoken order, and Gemini's per-minute quota (2026-12-25)
+
+- **Saif's order (call 9c36b5a4, on 5a759c3):** the read-back was right ("1 large Chicken Tikka, 1 Fries and 1
+  Cola: 2500 rupees, plus 150 rupees delivery"), but at his "Yes. Thank you." both Gemini models answered 429,
+  "You exceeded your current quota". It was the per-minute quota (about 15 requests a minute on the free tier),
+  not the daily one: a request a few minutes later was answered. The hedged LLM asked both models again every
+  second for 20 s, each refusal counted too, and the call ended on the unavailable line. Saif's turns were many and
+  short, so replies started before he had finished (preemptive generation) and replies held for his next words
+  were thrown away and asked again, and the read-back took several tool steps.
+- **Fixed in 26ca774:** a refused model is asked again after 1, 2, 4, 8 s, for up to 30 s, and while every model
+  refuses the caller hears "One moment, please." once; preemptive generation is off; each request is logged with
+  the call's running count.
+- **Measured on 26ca774** (the recorded orders, through the tunnel): the second recorded order again filled the
+  cart right with 10 requests in 63 s; a new recording that changes its mind while the agent speaks ("Two large
+  margherita pizzas." ... "Actually, make that one large margherita and one cola.") was heard as the change, read
+  back as 1850 rupees plus delivery, and the cart got 1 large Margherita and 1 Cola: 12 requests in 58 s. Both fit
+  one call in a minute's quota; two calls at once would not.
+- **The cost:** replies are slower without preemptive generation: 5.98, 4.55, 5.00 s and 4.02, 4.17, 3.16, 1.98 s,
+  against 3.40, 3.13, 4.97, 2.64, 1.81 s before (the model starts only once the turn is committed). SC-003 (3 s)
+  is missed more often. A paid Gemini tier, or turning preemptive generation back on with more quota, would win
+  it back. **Question for Awais:** for the demo, is a slower reply better than the risk of a pause?
+
+## Saif's answers to the open questions (2026-12-25)
+
+Recorded in the spec's "Decisions for Awais". Built: the demo shop is open all day (787478f), no side or drink is
+offered after "that's everything" (787478f), and extra toppings (FR-019, fda9c28). A scripted text order on Gemini,
+"One large margherita with extra cheese and olives, and one cola. That's everything." ... "Yes.": the agent went
+straight to the read-back, "That's 1 large Margherita with Extra Cheese and Olives and 1 Cola: 2200 rupees, plus 150
+rupees delivery", and the cart got the margherita with `["extra-cheese", "olives"]` and the cola.
+- **On the server (5f478ac)**, a recorded spoken order through the page: "One medium chicken tikka pizza with extra
+  cheese and mushrooms, please. That's everything." ... "Yes, that's right.": read back as "1 medium Chicken Tikka
+  with Extra Cheese and Mushrooms: 1800 rupees, plus 150 rupees delivery", and the page's cart showed "1 × medium
+  Chicken Tikka with Extra Cheese, Mushrooms, 1,800 PKR". A first try with shorter pauses was cut off: Gemini was
+  slow (13 s, three hedges for the order's tool steps), the recording's fixed "yes" came during the read-back, and,
+  as it should, nothing was sent for a read-back not heard in full.
