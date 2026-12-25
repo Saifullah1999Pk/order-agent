@@ -325,3 +325,48 @@ def test_rules_accept_intended_imports():
     assert violations(job, "jobs", package="order_agent.jobs") == []
     shared = "from order_agent.jobs.restaurant import x\nfrom order_agent.heads.shared.stt import y\nimport numpy\n"
     assert violations(shared, "heads/shared", package="order_agent.heads.shared") == []
+
+
+# --- spec 015: capabilities (FR-011, FR-012)
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "import livekit",
+        "import pipecat",
+        "from order_agent.heads.livekit.cart import RpcConnector",
+        "from order_agent.jobs.talk_to_order.job import TalkToOrderJob",
+        "from order_agent.jobs.help_line.guard import PriceGuard",
+        "from order_agent.config import Settings",
+        "import loguru",
+    ],
+)
+def test_checker_catches_forbidden_capability_imports(src):
+    assert violations(src, "jobs/capabilities", package="order_agent.jobs.capabilities") != []
+
+
+def test_checker_accepts_clean_capability_snippet():
+    src = (
+        "from decimal import Decimal\nfrom pydantic import BaseModel\n"
+        "from order_agent.model.vertical import Catalogue\nfrom order_agent.controller.toolspecs import ToolSpec\n"
+        "from order_agent.controller.tools import ToolOutcome\nfrom order_agent.jobs.capabilities.base import Capability\n"
+    )
+    assert violations(src, "jobs/capabilities", package="order_agent.jobs.capabilities") == []
+
+
+def test_capabilities_name_no_shop_and_no_industry():
+    """FR-012: a capability's code holds no shop's or industry's names, items or wording; they come from the package."""
+    import re
+
+    from order_agent.model.vertical import list_verticals
+
+    words = {"pizza", "restaurant", "rupee", "rupees", "pkr", "biryani", "clinic", "hotel", "doctor"}
+    for vertical in list_verticals(ROOT.parent / "verticals"):
+        words |= {vertical.id, vertical.kind, vertical.catalogue.name.lower(), vertical.catalogue.currency.lower()}
+        for item in vertical.catalogue.items():
+            words |= {item.id, item.name.lower(), *(w.lower() for w in item.also)}
+    for path in sorted((ROOT / "jobs" / "capabilities").rglob("*.py")):
+        text = path.read_text(encoding="utf-8").lower()
+        found = sorted(w for w in words if re.search(rf"(?<![\w-]){re.escape(w)}(?![\w-])", text))
+        assert found == [], f"{path.name} names {found}"

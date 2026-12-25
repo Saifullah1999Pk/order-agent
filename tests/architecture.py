@@ -31,6 +31,13 @@ LAYERS = {
         "forbidden": tuple(m for m in _THIRD_PARTY_BANNED if m not in ("loguru",))
         + ("order_agent.heads", "order_agent.evaltools", "order_agent.config"),
     },
+    "jobs/capabilities": {
+        # spec 015 FR-011: reusable business abilities; no channel, speech framework, connector implementation or job.
+        "third_party": {"pydantic"},
+        "internal": ("order_agent.model", "order_agent.controller.tools", "order_agent.controller.toolspecs",
+                     "order_agent.jobs.capabilities"),
+        "forbidden": _THIRD_PARTY_BANNED + ("order_agent.heads", "order_agent.evaltools", "order_agent.config"),
+    },
     "heads/shared": {
         # Helpers both speech heads use (spec 011): no framework, no web stack.
         "third_party": {"google", "loguru", "numpy"},
