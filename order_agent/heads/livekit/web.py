@@ -325,7 +325,8 @@ class LiveKitCalls:
 
     def call_ended(self, call_id: str, room: str, outcome: str = "", report: str = "") -> bool:
         """Frees the slot when this is the current call; an unknown or already-ended call is ignored. A phone call's
-        room goes first, so its line is released before the next call starts."""
+        room goes first, so its line is released before the next call starts. A browser call's room is deleted after
+        the slot is freed: the agent has left, and the page learns the call is over only when its room goes."""
         current = self.reservation
         if current is None or current.call_id != call_id or current.room != room or current.state == "ending":
             if current is not None and current.call_id == call_id:
@@ -334,8 +335,9 @@ class LiveKitCalls:
                 self._records().late_report(call_id, outcome, report)
             return False
         logger.info(f"LiveKit call {call_id} ended")
-        if current.record is None:
+        if current.record is None:  # a browser call: its page is still in the room and hears the end when it goes
             self._clear(current)
+            self._spawn(self._delete_room(current.room))
             return True
         if current.handed_over and outcome == HANDED_OVER:  # only the agent's part is over
             current.agent_left = True

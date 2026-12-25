@@ -86,7 +86,10 @@
     root.append(panel, button);
     (options.mount || document.body).append(root);
     button.addEventListener("click", startCall);
-    end.addEventListener("click", () => endCall("You ended the call."));
+    end.addEventListener("click", () => {
+      if (call && !call.done) endCall("You ended the call.");
+      else panel.hidden = true; // after the call: Close
+    });
     return { root, button, panel, status: statusLine, lines, audio, end };
   }
 
@@ -144,6 +147,7 @@
     call = current;
     ui.lines.textContent = "";
     ui.panel.hidden = false;
+    ui.end.textContent = "End call";
     ui.button.disabled = true;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       return endCall("The microphone needs a secure (https) page.", current);
@@ -222,6 +226,7 @@
     status(message);
     ui.button.disabled = false;
     ui.button.textContent = "Talk to order again";
+    ui.end.textContent = "Close";
   }
 
   window.TalkToOrder = {

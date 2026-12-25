@@ -396,3 +396,23 @@ async def test_two_overlapping_joins_second_gets_409():
     gate.set()
     assert (await first).status == 200
     assert len(rig.lk.calls("create_room")) == 1
+
+
+async def test_a_call_end_deletes_the_browser_call_room():
+    """Found on the server 2026-12-25 (spec 015 browser check): after the agent's goodbye its session closed and
+    call-end came, but the room stayed with the caller alone in it, so the page never heard that the call was over
+    (LiveKit keeps a room while anyone is in it). Deleting the room disconnects the page."""
+    rig = Rig()
+    data = await _active(rig, ["caller-x", "agent-y"])
+    assert rig.calls.call_ended(data["call_id"], data["room"])
+    await settle()
+    assert [r.room for r in rig.lk.calls("delete_room")] == [data["room"]]
+    assert not rig.slot.busy and rig.calls.reservation is None
+
+
+async def test_a_late_or_unknown_call_end_deletes_nothing():
+    rig = Rig()
+    data = await _active(rig, ["caller-x", "agent-y"])
+    assert not rig.calls.call_ended("someone-else", data["room"])
+    await settle()
+    assert rig.lk.calls("delete_room") == [] and rig.slot.busy
