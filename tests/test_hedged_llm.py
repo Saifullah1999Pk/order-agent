@@ -1,5 +1,6 @@
 """The first of two LLMs to answer is used (Saif's calls 20261214-162227 and 163124 ended on slow Gemini replies)."""
 
+import asyncio
 import time
 
 import pytest
@@ -211,3 +212,34 @@ async def test_every_request_is_counted_so_a_call_can_be_measured():
             async for _chunk in stream:
                 pass
     assert hedged.requests == first.asked + len(second.requests) == 3
+
+
+async def _one(hedged):
+    ctx = llm.ChatContext()
+    ctx.add_message(role="user", content="Yes.")
+    text = ""
+    # no LiveKit retries, as in a call (session_factory.LLM_CONN_OPTIONS): the hedged LLM's own are under test
+    async with hedged.chat(chat_ctx=ctx, conn_options=APIConnectOptions(max_retry=0, timeout=5)) as stream:
+        async for chunk in stream:
+            text += (chunk.delta.content or "") if chunk.delta else ""
+    return text
+
+
+async def test_a_model_out_of_quota_is_asked_last_for_a_while():
+    """2026-12-26: two of the three models were out of their daily quota, and every request asked both of them first:
+    two refusals and about a second lost before each reply."""
+    first, second = _Flaky(99, status=429), ScriptedLLM([(0, [_say("One.")]), (0, [_say("Two.")])])
+    hedged = HedgedLLM([first, second], hedge_secs=5, limit_secs=0.6, retry_secs=5, rest_secs=0.3)
+    assert await _one(hedged) == "One." and first.asked == 1
+    assert await _one(hedged) == "Two." and first.asked == 1  # resting: the other one is asked first
+    await asyncio.sleep(0.35)
+    second.scripts.append((0, [_say("Three.")]))
+    assert await _one(hedged) == "Three." and first.asked == 2  # rested: asked first again
+
+
+async def test_a_resting_model_is_still_asked_when_the_others_fail():
+    first, second = _Flaky(1, status=429), _Flaky(99, status=429)
+    hedged = HedgedLLM([first, second], hedge_secs=5, limit_secs=0.6, retry_secs=10, rest_secs=10)
+    with pytest.raises(APIConnectionError):
+        await _one(hedged)  # both refuse: both rest
+    assert await _one(hedged) == "Go ahead."  # first answers its second request

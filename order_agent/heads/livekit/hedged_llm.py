@@ -8,8 +8,10 @@ request. A model that refused for now ("high demand", a rate limit) is asked aga
 long each time: on 2026-12-14 both models refused within 2 s and were fine moments later, and on 2026-12-25 (call
 9c36b5a4) both were out of their per-minute quota, asking every second for 20 s kept them out (a refusal counts too),
 and the call was ended. Refused models are waited for up to ``refused_secs`` (a minute's quota comes back within the
-minute); while every model is refusing, the caller hears ``wait_line`` once. The request fails only when every model
-has failed, or said nothing for ``limit_secs``. A reply counts once it has a whole sentence or a tool call: one that breaks off
+minute); while every model is refusing, the caller hears ``wait_line`` once. A model that refused with a rate limit
+(429) is asked last for ``rest_secs`` after (on 2026-12-26 two models were out of their daily quota, and asking them
+first cost two refusals before every reply). The request fails only when every model has failed, or said nothing for
+``limit_secs``. A reply counts once it has a whole sentence or a tool call: one that breaks off
 before that (phone call 20261216-105406) is a refusal, and one that breaks off later ends there.
 """
 
@@ -37,7 +39,8 @@ def _try_again(error: Exception) -> bool:
 
 class HedgedLLM(llm.LLM):
     def __init__(self, models: list[llm.LLM], *, hedge_secs: float, limit_secs: float,
-                 retry_secs: float = 1.0, refused_secs: float | None = None, wait_line: str = "") -> None:
+                 retry_secs: float = 1.0, refused_secs: float | None = None, wait_line: str = "",
+                 rest_secs: float = 60.0) -> None:
         super().__init__()
         if not models:
             raise ValueError("at least one LLM is needed")
@@ -48,6 +51,13 @@ class HedgedLLM(llm.LLM):
         self.refused_secs = limit_secs if refused_secs is None else max(limit_secs, refused_secs)
         self.wait_line = wait_line
         self.requests = 0  # every request to every model; one HedgedLLM serves one call, so the log can say what it used
+        self.rest_secs = rest_secs
+        self.resting_until: dict[int, float] = {}  # model: asked last until then (it said 429)
+
+    def order(self, now: float) -> list[int]:
+        """The models in the order to ask them: those resting after a rate limit last, each group as configured."""
+        rested = [m for m in range(len(self.models)) if self.resting_until.get(m, 0.0) <= now]
+        return rested + [m for m in range(len(self.models)) if m not in rested]
 
     @property
     def model(self) -> str:
@@ -90,6 +100,7 @@ class _HedgedStream(llm.LLMStream):
     async def _run(self) -> None:
         models, hedge_secs = self._hedged.models, self._hedged.hedge_secs
         clock = asyncio.get_running_loop().time
+        order = self._hedged.order(clock())
         limit = self._hedged.limit_secs
         give_up_at = clock() + limit  # no new attempt after this, and none lasts much longer
         refused_until = give_up_at - limit + self._hedged.refused_secs  # the same for a model that refused for now
@@ -121,7 +132,7 @@ class _HedgedStream(llm.LLMStream):
             delta = chunk.delta
             return delta is not None and bool(delta.tool_calls or cutters[attempt].push(delta.content or ""))
 
-        ask(0)
+        ask(order[0])
         next_hedge = clock() + hedge_secs
         try:
             while True:
@@ -135,7 +146,7 @@ class _HedgedStream(llm.LLMStream):
                     attempt, item = await asyncio.wait_for(out.get(), wait)
                 except TimeoutError:
                     if hedge and clock() >= next_hedge:
-                        ask(len(set(asked)), f"No reply from {models[asked[-1]].model} in {hedge_secs:g} s")
+                        ask(order[len(set(asked))], f"No reply from {models[asked[-1]].model} in {hedge_secs:g} s")
                         next_hedge = clock() + hedge_secs
                     for when, model in [entry for entry in again if clock() >= entry[0]]:
                         again.remove((when, model))
@@ -151,13 +162,15 @@ class _HedgedStream(llm.LLMStream):
                     running.pop(attempt)
                     model = asked[attempt]
                     errors[model] = f"{models[model].model}: {item!r}"[:200]
+                    if getattr(item, "status_code", 0) == 429:  # a rate limit: asked last for a while
+                        self._hedged.resting_until[model] = clock() + self._hedged.rest_secs
                     if _try_again(item):
                         delay = self._hedged.retry_secs * 2 ** refusals.get(model, 0)
                         refusals[model] = refusals.get(model, 0) + 1
                         if clock() + delay < refused_until:
                             again.append((clock() + delay, model))
                     if unasked:
-                        ask(len(set(asked)), f"{models[model].model} failed ({type(item).__name__})")
+                        ask(order[len(set(asked))], f"{models[model].model} failed ({type(item).__name__})")
                         next_hedge = clock() + hedge_secs
                     elif not running and not again:
                         raise APIConnectionError("every model failed: " + "; ".join(errors.values()))
