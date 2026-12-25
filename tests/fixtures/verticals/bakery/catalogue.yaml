@@ -1,0 +1,27 @@
+# Made up: a bakery, not a pizza shop. Prices in pounds.
+id: demo_bakery
+name: Demo Bakery
+sample: true
+currency: GBP
+timezone: Europe/London
+sections:
+  - name: Cakes
+    items:
+      - id: carrot-cake
+        name: Carrot Cake
+        also: [carrot]
+        description: with cream cheese icing
+        sizes: {slice: 4.5, whole: 28}
+      - id: lemon-drizzle
+        name: Lemon Drizzle
+        sizes: {slice: 3.75, whole: 24}
+  - name: Coffee
+    items:
+      - {id: flat-white, name: Flat White, price: 3.4}
+      - {id: espresso, name: Espresso, price: 2.6}
+fees:
+  delivery: 3
+minimum_order: 10
+delivery_minutes: 30
+opening_hours: {from: "07:30", to: "18:00"}
+payment: On the website, at checkout

@@ -23,7 +23,7 @@ def _body(**over) -> dict:
 def test_registry_lists_restaurant_order():
     registry = JobRegistry(RESTAURANTS)
     descriptors = registry.descriptors()
-    assert [d.job_id for d in descriptors] == ["restaurant_order", "help_line"]  # Stage 2 (T082) adds the help line
+    assert [d.job_id for d in descriptors] == ["restaurant_order", "help_line", "talk_to_order"]  # Stage 2 (T082) adds the help line; spec 015 talk to order
     assert isinstance(descriptors[0], JobDescriptor)
     assert descriptors[0].title == "Order from a restaurant"
     assert registry.descriptor("restaurant_order") is descriptors[0]

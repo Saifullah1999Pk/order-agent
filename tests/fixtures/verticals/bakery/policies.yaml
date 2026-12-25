@@ -1,0 +1,16 @@
+limits:
+  max_quantity_per_item: 12
+  max_call_minutes: 4
+  cart_answer_seconds: 8
+enforced:
+  - {id: menu-only, rule: Only items and sizes in the catalogue can be ordered.}
+  - {id: size-needed, rule: A cake is added only once the customer has chosen a slice or a whole one.}
+  - {id: menu-prices, rule: Every price comes from the catalogue.}
+  - {id: quantity-limit, rule: No more than max_quantity_per_item of one item.}
+  - {id: read-back-first, rule: The full order and total are read back before the customer is asked to agree.}
+  - {id: clear-yes, rule: Nothing goes to the basket without a clear yes after the read-back.}
+  - {id: send-once, rule: An order goes to the basket once.}
+  - {id: open-hours, rule: No order outside opening hours.}
+guidance:
+  - {id: tone, rule: Warm and brief.}
+  - {id: allergies, rule: Never say a cake is safe for an allergy; advise asking the bakery.}
