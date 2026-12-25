@@ -139,6 +139,11 @@ class OrderingCapability:
 
     # --- the order
 
+    @property
+    def order_id(self) -> str | None:
+        """The id of the order last sent (or being sent)."""
+        return self._order_id
+
     def lines(self) -> tuple[OrderLine, ...]:
         return tuple(OrderLine(item_id, size, qty) for (item_id, size), qty in self._lines.items())
 
