@@ -122,3 +122,9 @@ offered after "that's everything" (787478f), and extra toppings (FR-019, fda9c28
 "One large margherita with extra cheese and olives, and one cola. That's everything." ... "Yes.": the agent went
 straight to the read-back, "That's 1 large Margherita with Extra Cheese and Olives and 1 Cola: 2200 rupees, plus 150
 rupees delivery", and the cart got the margherita with `["extra-cheese", "olives"]` and the cola.
+- **On the server (5f478ac)**, a recorded spoken order through the page: "One medium chicken tikka pizza with extra
+  cheese and mushrooms, please. That's everything." ... "Yes, that's right.": read back as "1 medium Chicken Tikka
+  with Extra Cheese and Mushrooms: 1800 rupees, plus 150 rupees delivery", and the page's cart showed "1 × medium
+  Chicken Tikka with Extra Cheese, Mushrooms, 1,800 PKR". A first try with shorter pauses was cut off: Gemini was
+  slow (13 s, three hedges for the order's tool steps), the recording's fixed "yes" came during the read-back, and,
+  as it should, nothing was sent for a read-back not heard in full.
