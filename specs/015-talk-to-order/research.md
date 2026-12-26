@@ -167,3 +167,19 @@ Checked:
 
 Still seen: the agent sometimes offers a side after "that's it" (guidance it follows loosely). With only one model
 left, a reply can wait 15 s for its per-minute quota ("One moment, please.").
+
+## More checks and reply time (2026-12-27)
+
+- Scripted text orders, now 21 (five more edge cases): 18 of 21 right. The three misses were all the agent asking
+  something extra before the read-back (a side offer after "that's all", "Just one cola, that's all?"), which the
+  scripted yes answered. After "that's all" the instructions and `set_item`'s answer now say to read back next;
+  re-run, "one item" and "below the minimum" read back at once. Still seen: after starting to give card details the
+  customer is told to stop, and then offered a side (3 of 3); a real "no" then gets the read-back.
+- The eight example orders as recordings in the browser (PC, `order-agent-local`): 8 of 8 right, but the typical
+  reply took 3.8 s (2 of 24 at 3 s or less, SC-003). The parts came to 2-3 s; the rest was tool steps in silence.
+  Now (c6c9d93): a short "Okay." when a customer turn starts by changing the order, fewer steps (`set_item` needs no
+  lookup first; several items in one step), a later change after "that's all" still reads back next, and
+  `First words after:` logs the wait until the caller hears anything.
+- Run again: the wait until the first words was typically 2.7 s (13 of 25 at 3 s or less); 6 of 8 right, the two
+  others ran into the daily quota ("One moment, please."): both main models were out again after about 600 requests
+  in the day. The quota, not the code, limits how much can be tested in one day on one key.
