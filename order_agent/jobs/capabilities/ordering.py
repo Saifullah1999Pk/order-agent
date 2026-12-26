@@ -279,6 +279,8 @@ class OrderingCapability:
                                       "customer to contact the shop directly.")
         size = arguments.get("size")
         size = size.strip().lower() if isinstance(size, str) and size.strip() else None
+        if quantity == 0:
+            return self._remove(item, size, arguments.get("toppings"))
         if item.sizes is None and size is not None:
             return ToolOutcome(False, f"{item.name} has no sizes. Set it again without a size.")
         if item.sizes is not None:
@@ -293,13 +295,7 @@ class OrderingCapability:
         if isinstance(toppings, ToolOutcome):
             return toppings
         key = (item.id, size, tuple(t.id for t in toppings))
-        if quantity == 0:
-            if key not in self._lines:
-                return ToolOutcome(False, f"That is not in the order, so nothing was removed. The order now: "
-                                          f"{self._describe()}. To remove a line, give its size and toppings as listed.")
-            self._lines.pop(key)
-        else:
-            self._lines[key] = quantity
+        self._lines[key] = quantity
         self._changed()
         what = f"{quantity} {size + ' ' if size else ''}{item.name}" if quantity else f"no {item.name}"
         if toppings:
@@ -308,6 +304,34 @@ class OrderingCapability:
         if self._customer_done:
             message += " The customer said that is all: call read_back next, and offer nothing else."
         return ToolOutcome(True, message)
+
+    def _remove(self, item: Item, size: str | None, toppings: object) -> ToolOutcome:
+        """Quantity 0: the item's line, picked by the size and toppings given; with one line of the item, neither is
+        needed (call "a topping taken back off": a removal without a size was refused, and both pizzas were sent)."""
+        lines = [key for key in self._lines if key[0] == item.id and (size is None or key[1] == size)]
+        if isinstance(toppings, list):
+            wanted = sorted(t.id for t in (self.catalogue.topping(str(name)) for name in toppings) if t is not None)
+            lines = [key for key in lines if sorted(key[2]) == wanted]
+        if not lines:
+            return ToolOutcome(False, f"That is not in the order, so nothing was removed. The order now: "
+                                      f"{self._describe()}.")
+        if len(lines) > 1:
+            which = _spoken_list([self._line_text(key) for key in lines])
+            return ToolOutcome(False, f"The order has {which}. Ask the customer which to remove, then set it to 0 "
+                                      "with its size and toppings.")
+        (key,) = lines
+        self._lines.pop(key)
+        self._changed()
+        message = f"Removed: {self._line_text(key)}. The order now: {self._describe()}."
+        if self._customer_done:
+            message += " The customer said that is all: call read_back next, and offer nothing else."
+        return ToolOutcome(True, message)
+
+    def _line_text(self, key: tuple[str, str | None, tuple[str, ...]]) -> str:
+        item_id, size, toppings = key
+        name, *tops = self._names(OrderLine(item_id, size, self._lines.get(key, 1), toppings))
+        text = f"{size + ' ' if size else ''}{name}"
+        return text + (f" with {_spoken_list(tops)}" if tops else "")
 
     def _toppings(self, item: Item, asked: object) -> list[Topping] | ToolOutcome:
         """The toppings asked for, checked, in the catalogue's order."""

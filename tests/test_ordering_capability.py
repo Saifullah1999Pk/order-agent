@@ -587,9 +587,11 @@ def test_a_read_back_with_the_cart_question_in_the_same_words():
 # Scripted order "too many toppings" (2026-12-26): refused four toppings, the agent picked three itself, made a second
 # line, and "removed" lines that were not there (each said "Set: no Chicken Tikka"): nine set_item calls in a row.
 def test_removing_a_line_that_is_not_in_the_order_is_refused_with_the_real_lines():
+    # Changed test (reason): since 2026-12-27 a removal without toppings removes the item's only line (the agent's
+    # removal without a size had been refused, and both pizzas were sent); one with other toppings still is refused.
     o = ordering()
     with_toppings(o, "chicken-tikka", 1, "large", "extra-cheese", "olives")
-    refused = run(o, "set_item", item="chicken-tikka", size="large", quantity=0)
+    refused = with_toppings(o, "chicken-tikka", 0, "large", "extra-cheese", "mushrooms")
     assert not refused.ok and "not in the order" in refused.message
     assert "1 large Chicken Tikka with Extra Cheese and Olives" in refused.message
     assert len(o.lines()) == 1
@@ -629,3 +631,28 @@ def test_a_change_after_the_customer_was_done_still_says_to_read_back():
     o.heard("No. Make it a large.")
     set_item(o, "margherita", 0, "small")
     assert "call read_back next" in set_item(o, "margherita", 1, "large").message
+
+
+# Scripted order "a topping taken back off" (2026-12-27): to change the toppings the agent set "margherita" to 0
+# without a size, which was refused as a missing size, then set the new one: both pizzas reached the cart.
+def test_setting_an_item_to_zero_removes_its_only_line_without_size_or_toppings():
+    o = ordering()
+    with_toppings(o, "margherita", 1, "large", "extra-cheese", "olives")
+    outcome = run(o, "set_item", item="margherita", quantity=0)
+    assert outcome.ok and o.lines() == ()
+
+
+def test_setting_an_item_to_zero_with_several_lines_asks_which():
+    o = ordering()
+    with_toppings(o, "margherita", 1, "large", "extra-cheese")
+    set_item(o, "margherita", 1, "large")
+    refused = run(o, "set_item", item="margherita", size="large", quantity=0)
+    assert not refused.ok and "with Extra Cheese" in refused.message and len(o.lines()) == 2
+
+
+def test_setting_an_item_to_zero_by_its_size_and_toppings_removes_that_line():
+    o = ordering()
+    with_toppings(o, "margherita", 1, "large", "extra-cheese")
+    set_item(o, "margherita", 1, "large")
+    assert with_toppings(o, "margherita", 0, "large", "extra-cheese").ok
+    assert [(line.toppings, line.quantity) for line in o.lines()] == [((), 1)]
