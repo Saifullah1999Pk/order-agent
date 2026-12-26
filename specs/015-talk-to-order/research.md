@@ -183,3 +183,9 @@ left, a reply can wait 15 s for its per-minute quota ("One moment, please.").
 - Run again: the wait until the first words was typically 2.7 s (13 of 25 at 3 s or less); 6 of 8 right, the two
   others ran into the daily quota ("One moment, please."): both main models were out again after about 600 requests
   in the day. The quota, not the code, limits how much can be tested in one day on one key.
+- On the test key (a second free project, Saif, 2026-12-27; its gemini-3.5-flash-lite is slower, so its timings are
+  worse than the demo key's): the eight browser orders 8 of 8 right, first words typically 2.7 s; 21 scripted orders
+  19 of 21 right. One miss was a real wrong order: "no olives" left both pizzas in the cart, because the agent's
+  removal without a size was refused and it added the new one. Fixed (4683d6e): quantity 0 removes the item's only
+  line without size or toppings, and asks which when there are several; re-run 2 of 2 right. The other miss is the
+  card-details side offer above.
