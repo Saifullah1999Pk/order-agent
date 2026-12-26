@@ -600,3 +600,21 @@ def test_too_many_toppings_says_to_ask_and_set_nothing():
     refused = with_toppings(o, "chicken-tikka", 1, "large", "extra-cheese", "olives", "mushrooms", "jalapenos")
     assert not refused.ok and "Set nothing" in refused.message and "which 3" in refused.message
     assert "never choose" in refused.message
+
+
+# Scripted orders (2026-12-26/27): after "That's all." the agent still offered a side, or asked "Just one cola, that's
+# all?", and the customer's yes answered that. The tool's answer says what to do next.
+@pytest.mark.parametrize("line", ["One large veggie. That's all.", "that's it", "That's everything, thanks.",
+                                  "Nothing else.", "That is all.", "That'll be all."])
+def test_set_item_after_the_customer_is_done_says_to_read_back(line):
+    o = ordering()
+    o.heard(line)
+    outcome = set_item(o, "veggie", 1, "large")
+    assert outcome.ok and "call read_back next" in outcome.message
+
+
+@pytest.mark.parametrize("line", ["One large veggie.", "Is that all you have?", "Two of those please."])
+def test_set_item_while_the_customer_is_still_ordering_says_nothing_of_it(line):
+    o = ordering()
+    o.heard(line)
+    assert "read_back" not in set_item(o, "veggie", 1, "large").message

@@ -119,6 +119,15 @@ def is_clear_yes(text: str) -> bool:
     return not _changes_or_doubts(words)
 
 
+_DONE = re.compile(r"\b(?:that's|thats|that is|that'll be|that will be) (?:all|it|everything)\b|\bnothing else\b")
+
+
+def says_done(text: str) -> bool:
+    """The customer says the order is complete ("That's all.", "Nothing else."), and asks nothing."""
+    line = text.lower().replace("\u2019", "'")
+    return "?" not in line and bool(_DONE.search(line))
+
+
 def takes_back(text: str) -> bool:
     """A line after a yes that changes or doubts the order ("wait", "and one more", a question); "Cart." or "Thank you."
     (the recogniser often splits one answer in two) does not."""
@@ -158,6 +167,7 @@ class OrderingCapability:
         self._heard_in_full = False
         self._yes = False
         self._cart_asked = False  # the agent's last question since the read-back is about the cart
+        self._customer_done = False  # the customer's last line said the order is complete
         self._order_id: str | None = None
         self._id_version: int | None = None
 
@@ -292,7 +302,10 @@ class OrderingCapability:
         what = f"{quantity} {size + ' ' if size else ''}{item.name}" if quantity else f"no {item.name}"
         if toppings:
             what += f" with {_spoken_list([t.name for t in toppings])}"
-        return ToolOutcome(True, f"Set: {what}. The order now: {self._describe()}.")
+        message = f"Set: {what}. The order now: {self._describe()}."
+        if self._customer_done:
+            message += " The customer said that is all: call read_back next, and offer nothing else."
+        return ToolOutcome(True, message)
 
     def _toppings(self, item: Item, asked: object) -> list[Topping] | ToolOutcome:
         """The toppings asked for, checked, in the catalogue's order."""
@@ -423,6 +436,7 @@ class OrderingCapability:
     def heard(self, text: str) -> None:
         """The customer's line after a read-back heard in full: a clear yes, or a line that takes a yes back (one that
         changes nothing, after a yes, leaves it)."""
+        self._customer_done = says_done(text)
         if self.state != "read_back":
             return
         if self._cart_asked and self.heard_as_yes(text):
