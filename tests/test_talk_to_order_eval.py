@@ -29,8 +29,8 @@ def test_the_order_file_names_only_real_items_and_sizes():
     plan = yaml.safe_load(Path("evals/talk_to_order/orders.yaml").read_text(encoding="utf-8"))
     menu = load_vertical(Path("verticals/pizza")).catalogue
     # Changed test (reason): an 11th order, with toppings, since 2026-12-25 (FR-019), and five that could get stuck
-    # before the cart since 2026-12-26 (call 4fa58a7d).
-    assert plan["shop"] == "demo_pizza" and len(plan["orders"]) == 16
+    # before the cart since 2026-12-26 (call 4fa58a7d), and five more edge cases since 2026-12-27.
+    assert plan["shop"] == "demo_pizza" and len(plan["orders"]) == 21
     for order in plan["orders"]:
         assert order["lines"] and isinstance(order["cart"], list)
         for line in order["cart"]:

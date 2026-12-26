@@ -65,8 +65,8 @@ INSTRUCTIONS = """Taking the order:
 choose a size for them. If a name, size or number is unclear, ask.
 - Toppings go in set_item's toppings, for the items they are on. Items with different toppings are set separately. \
 If the customer asks for more toppings than one item may have, ask which ones they want; never drop one yourself.
-- When the customer has finished, call read_back and say its words exactly. Then ask if you should add the order to \
-their cart.
+- When the customer has finished ("that's it", "that's all", "that's everything", "nothing else"), call read_back \
+straight away, offering nothing first, and say its words exactly. Then ask if you should add the order to their cart.
 - If they say not to add it, ask what they would like to change. If they then want it added after all, ask again: \
 "Should I add it to your cart?"
 - Call submit_order only after the customer clearly says yes to the full read-back. If they change anything, set it, \

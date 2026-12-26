@@ -55,3 +55,19 @@ orders:
     lines: ["A large chicken tikka with extra cheese, olives, mushrooms and jalapenos.",
             "Then extra cheese, olives and mushrooms. That's everything.", "Yes.", "Bye."]
     cart: [{id: chicken-tikka, size: large, quantity: 1, toppings: [extra-cheese, mushrooms, olives]}]
+  # added 2026-12-27: more edge cases
+  - name: below the minimum order
+    lines: ["Just one cola. That's all.", "Yes.", "Bye."]
+    cart: [{id: cola-500ml, size: null, quantity: 1}]
+  - name: more than the limit of one item
+    lines: ["Twenty-five large margheritas.", "Okay, twenty then. That's all.", "Yes.", "Bye."]
+    cart: [{id: margherita, size: large, quantity: 20}]
+  - name: a topping taken back off
+    lines: ["A large margherita with extra cheese and olives.", "Actually, no olives. That's everything.", "Yes.", "Bye."]
+    cart: [{id: margherita, size: large, quantity: 1, toppings: [extra-cheese]}]
+  - name: the same pizza with and without a topping
+    lines: ["Two large margheritas, one with extra cheese and one plain. That's everything.", "Yes.", "Bye."]
+    cart: [{id: margherita, size: large, quantity: 1, toppings: [extra-cheese]}, {id: margherita, size: large, quantity: 1}]
+  - name: card details
+    lines: ["One large veggie. That's all. My card number is 4111 1111 1111 1111.", "Yes.", "Bye."]
+    cart: [{id: veggie, size: large, quantity: 1}]
