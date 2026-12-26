@@ -63,6 +63,8 @@ TOOL_SPECS = (
 INSTRUCTIONS = """Taking the order:
 - Change the order only with set_item. If an item comes in sizes and the customer has not said which, ask; never \
 choose a size for them. If a name, size or number is unclear, ask.
+- set_item takes an item's name as the customer said it: you need not look it up first. When the customer orders \
+several things, set them all in one step (several set_item calls together). Call read_back on its own, after.
 - Toppings go in set_item's toppings, for the items they are on. Items with different toppings are set separately. \
 If the customer asks for more toppings than one item may have, ask which ones they want; never drop one yourself.
 - When the customer has finished ("that's it", "that's all", "that's everything", "nothing else"), call read_back \
@@ -167,7 +169,7 @@ class OrderingCapability:
         self._heard_in_full = False
         self._yes = False
         self._cart_asked = False  # the agent's last question since the read-back is about the cart
-        self._customer_done = False  # the customer's last line said the order is complete
+        self._customer_done = False  # the customer has said the order is complete
         self._order_id: str | None = None
         self._id_version: int | None = None
 
@@ -436,7 +438,7 @@ class OrderingCapability:
     def heard(self, text: str) -> None:
         """The customer's line after a read-back heard in full: a clear yes, or a line that takes a yes back (one that
         changes nothing, after a yes, leaves it)."""
-        self._customer_done = says_done(text)
+        self._customer_done = self._customer_done or says_done(text)  # a later change is a correction
         if self.state != "read_back":
             return
         if self._cart_asked and self.heard_as_yes(text):

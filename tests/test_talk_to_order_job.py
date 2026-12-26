@@ -383,3 +383,42 @@ def test_the_report_has_the_toppings_and_their_price():
 
 def test_the_recogniser_is_told_the_topping_names():
     assert {"Extra Cheese", "Jalapenos", "jalapeno"} <= set(job().key_terms())
+
+
+# --- a short "Okay." while a turn's tools run (2026-12-27: replies took 3.8 s typically, most of it tool steps in
+# silence; the restaurant job has said one since 2026-12-06)
+
+
+def test_an_okay_when_the_customers_turn_starts_by_changing_the_order():
+    j = job()
+    j.heard("One large margherita, please.")
+    assert j.acknowledgement(["set_item"], call_over=False) == "Okay."
+    assert j.acknowledgement(["read_back"], call_over=False) is None  # once a turn
+
+
+def test_no_okay_for_a_question_or_the_goodbye_or_before_the_customer_speaks():
+    j = job()
+    assert j.acknowledgement(["set_item"], call_over=False) is None  # nobody has spoken
+    j.heard("How much are the wings?")
+    assert j.acknowledgement(["find_item"], call_over=False) is None
+    j.heard("Bye.")
+    assert j.acknowledgement(["set_item", "end_call"], call_over=False) is None
+    j.heard("Yes.")
+    assert j.acknowledgement(["submit_order"], call_over=True) is None
+
+
+def test_the_next_okay_waits_for_the_customer_to_speak_again():
+    j = job()
+    j.heard("One large margherita.")
+    assert j.acknowledgement(["set_item"], call_over=False) == "Okay."
+    j.said("Would you like anything else?")
+    assert j.acknowledgement(["set_item"], call_over=False) is None
+
+
+def test_the_agents_own_okay_after_it_is_not_said_twice():
+    j = job()
+    j.heard("One large margherita.")
+    j.acknowledgement(["set_item"], call_over=False)
+    assert j.after_acknowledgement("Sure.") == ""  # only a filler: dropped
+    assert j.after_acknowledgement("Okay, that's 1 large Margherita.") == "That's 1 large Margherita."
+    assert j.after_acknowledgement("Okay, anything else?") == "Okay, anything else?"  # only until one is kept

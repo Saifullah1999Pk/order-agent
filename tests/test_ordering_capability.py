@@ -618,3 +618,14 @@ def test_set_item_while_the_customer_is_still_ordering_says_nothing_of_it(line):
     o = ordering()
     o.heard(line)
     assert "read_back" not in set_item(o, "veggie", 1, "large").message
+
+
+def test_a_change_after_the_customer_was_done_still_says_to_read_back():
+    """Local browser order (2026-12-27): "That's all." ... "No. Make it a large." and the agent offered fries."""
+    o = ordering()
+    o.heard("1 small Margherita. That's all.")
+    set_item(o, "margherita", 1, "small")
+    read_back_heard(o)
+    o.heard("No. Make it a large.")
+    set_item(o, "margherita", 0, "small")
+    assert "call read_back next" in set_item(o, "margherita", 1, "large").message

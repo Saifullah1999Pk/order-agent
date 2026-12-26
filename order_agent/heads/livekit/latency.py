@@ -7,6 +7,10 @@ the agent started speaking, the interval Pipecat's UserBotLatencyObserver measur
 ``Turn latency part:`` line with the four stages (FR-009). A reply that answers no caller turn (the opening, a nudge)
 has no e2e latency and logs nothing.
 
+``First words after:`` is what the caller waits until they hear anything: from when they stopped speaking to when
+the agent starts speaking, a short "Okay." said while the tools run included (e2e_latency counts only the model's
+reply; 2026-12-27). Once per caller turn.
+
 The LLM stage comes from the agent when it is given (JobAgent.llm_stage_secs: the first raw text token, from the
 later of the node's start and the commit of the caller's line); LiveKit's llm_node_ttft would count the time a
 preemptive run waits for the turn to be committed, which is endpointing, not the LLM.
@@ -22,6 +26,7 @@ from loguru import logger
 
 LINE = "Turn latency: {:.2f}s"
 PART_LINE = "Turn latency part: EOU {}, STT {}, LLM TTFT {}, TTS TTFB {}"
+HEARD_LINE = "First words after: {:.2f}s"
 PART_RE = re.compile(
     r"Turn latency part: EOU (?:([\d.]+)s|n/a), STT (?:([\d.]+)s|n/a), LLM TTFT (?:([\d.]+)s|n/a), "
     r"TTS TTFB (?:([\d.]+)s|n/a)"
@@ -39,9 +44,23 @@ class LatencyLogger:
         self._user_metrics: dict = {}
         self._user_id: str | None = None
         self._llm_stage = llm_stage
+        self._stopped_at: float | None = None  # when the caller last stopped speaking, until the agent speaks
 
     def attach(self, session: Any) -> None:
         session.on("conversation_item_added", self._on_item)
+        session.on("user_state_changed", self._on_user_state)
+        session.on("agent_state_changed", self._on_agent_state)
+
+    def _on_user_state(self, ev: Any) -> None:
+        if ev.old_state == "speaking" and ev.new_state == "listening":
+            self._stopped_at = ev.created_at
+        elif ev.new_state == "speaking":
+            self._stopped_at = None  # counted from their next stop
+
+    def _on_agent_state(self, ev: Any) -> None:
+        if ev.new_state == "speaking" and self._stopped_at is not None:
+            logger.info(HEARD_LINE.format(ev.created_at - self._stopped_at))
+            self._stopped_at = None
 
     def _on_item(self, ev: Any) -> None:
         item = ev.item

@@ -14,6 +14,7 @@ end_call before it is refused once with the line to say.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from decimal import Decimal
@@ -47,6 +48,10 @@ UNAVAILABLE_LINE = "I'm sorry, I can't take orders right now. Please order on th
 SILENCE_LINE = "I can't hear you, so I'll end the call. Goodbye."
 NUDGE_TEXT = "Your last turn said nothing out loud. Answer the customer now in one or two short sentences."
 ORDER_TOOLS = frozenset({"set_item", "read_back", "submit_order"})
+ACK_TOOLS = ORDER_TOOLS  # a turn that starts with one of these gets a short "Okay." while they run
+ACK_WORD = "Okay."
+_LEADING = re.compile(r"^\s*(?:okay|ok|alright|all\s+right|sure)\s*[,.!]\s*", re.I)
+_FILLER_ONLY = re.compile(r"\s*(?:okay|ok|alright|all\s+right|sure)\s*[.!]?\s*", re.I)
 
 END_CALL_SPEC = ToolSpec(
     name=END_CALL,
@@ -127,6 +132,8 @@ class TalkToOrderJob(Job):
         self._open_at_start = opened
         self.refused: list[RefusedCall] = []
         self._goodbye_heard = False
+        self._turn_open = False  # the customer has spoken and the agent has not answered yet
+        self._strip_next = False  # the "Okay." was said: the agent's own filler after it is not
         self._closing_said = False
         self._closing_asked = False
         self._ended = False
@@ -226,15 +233,37 @@ class TalkToOrderJob(Job):
 
     def heard(self, text: str) -> None:
         self._goodbye_heard = says_goodbye(text)
+        self._turn_open, self._strip_next = True, False
         self._closing_said = self._closing_asked = False
         for capability in self.capabilities:
             capability.heard(text)
 
     def said(self, text: str, *, spoken: bool = True) -> None:
+        self._turn_open = False
         for capability in self.capabilities:
             capability.said(text)
         if self._finished() and is_agents_goodbye(text):
             self._closing_said = True
+
+    # --- a short "Okay." while the tools run (replies were mostly tool steps in silence, 2026-12-27)
+
+    def acknowledgement(self, tools: list[str], call_over: bool) -> str | None:
+        """ "Okay.", once a customer turn, when it starts by changing the order; not for a question or the goodbye."""
+        if call_over or not self._turn_open or END_CALL in tools or not ACK_TOOLS & set(tools):
+            return None
+        self._turn_open, self._strip_next = False, True
+        return ACK_WORD
+
+    def after_acknowledgement(self, text: str) -> str:
+        """The agent's next sentence: dropped if it is only a filler, else without a leading "Okay,"; until one is
+        kept."""
+        if not self._strip_next or not text.strip():
+            return text
+        if _FILLER_ONLY.fullmatch(text):
+            return ""
+        self._strip_next = False
+        rest = _LEADING.sub("", text, count=1)
+        return rest[:1].upper() + rest[1:] if rest != text else text
 
     # --- tools
 
